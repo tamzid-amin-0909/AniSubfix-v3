@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -11,6 +12,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -27,24 +32,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.remote.network.CloudflareChallengeCoordinator
 import com.example.data.remote.network.CloudflareClearance
@@ -56,16 +66,19 @@ import com.example.ui.theme.AniLabSurface
 import com.example.ui.theme.AniLabTextPrimary
 import com.example.util.AniLabDiagnosticLogger
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.delay
 
 @Composable
 fun CloudflareChallengeHost() {
     val challenge by CloudflareChallengeCoordinator.challenge.collectAsStateWithLifecycle()
     challenge?.let { current ->
-        CloudflareChallengeDialog(
-            challenge = current,
-            onSolved = { CloudflareChallengeCoordinator.submit(current.id, it) },
-            onCancel = { CloudflareChallengeCoordinator.cancel(current.id) }
-        )
+        androidx.compose.runtime.key(current.id) {
+            CloudflareChallengeDialog(
+                challenge = current,
+                onSolved = { CloudflareChallengeCoordinator.submit(current.id, it) },
+                onCancel = { CloudflareChallengeCoordinator.cancel(current.id) }
+            )
+        }
     }
 }
 
@@ -75,17 +88,46 @@ private fun CloudflareChallengeDialog(
     onSolved: (CloudflareClearance) -> Unit,
     onCancel: () -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onCancel,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    // Keep the challenge WebView hidden and solving silently in the background first.
+    // Only surface the popup if the verification is still unresolved after 10 seconds.
+    var showOverlay by remember(challenge.id) { mutableStateOf(false) }
+    LaunchedEffect(challenge.id) {
+        delay(CHALLENGE_POPUP_DELAY_MS)
+        showOverlay = true
+    }
+
+    val configuration = LocalConfiguration.current
+    val hiddenWidth = configuration.screenWidthDp.coerceAtLeast(320).dp
+    val hiddenHeight = configuration.screenHeightDp.coerceAtLeast(568).dp
+
+    BackHandler(enabled = showOverlay) {
+        onCancel()
+    }
+
+    Box(
+        modifier = if (showOverlay) {
+            Modifier
+                .fillMaxSize()
+                .zIndex(999f)
+        } else {
+            Modifier
+                .size(1.dp)
+                .clipToBounds()
+        }
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = AniLabObsidian
-        ) {
-            Column(
-                modifier = Modifier
+        if (showOverlay) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = AniLabObsidian
+            ) {
+                Box(modifier = Modifier.fillMaxSize())
+            }
+        }
+        Column(
+            modifier = if (showOverlay) {
+                Modifier
                     .fillMaxSize()
+                    .systemBarsPadding()
                     .padding(16.dp)
                     .onPreviewKeyEvent { event ->
                         val isBack = event.key == Key.Back || event.key == Key.Escape
@@ -95,9 +137,13 @@ private fun CloudflareChallengeDialog(
                         } else {
                             isBack
                         }
-                    },
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+                    }
+            } else {
+                Modifier.requiredSize(hiddenWidth, hiddenHeight)
+            },
+            verticalArrangement = if (showOverlay) Arrangement.spacedBy(12.dp) else Arrangement.Top
+        ) {
+            if (showOverlay) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -112,31 +158,38 @@ private fun CloudflareChallengeDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
 
-                Surface(
-                    modifier = Modifier
+            Surface(
+                modifier = if (showOverlay) {
+                    Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .heightIn(min = 260.dp),
-                    color = AniLabSurface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, AniLabBorder)
+                        .heightIn(min = 260.dp)
+                } else {
+                    Modifier.requiredSize(hiddenWidth, hiddenHeight)
+                },
+                color = AniLabSurface,
+                shape = if (showOverlay) RoundedCornerShape(14.dp) else RoundedCornerShape(0.dp),
+                border = if (showOverlay) BorderStroke(1.dp, AniLabBorder) else null
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (showOverlay) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CloudflareWebView(
-                            host = challenge.host,
-                            url = challenge.url,
-                            onSolved = onSolved,
-                            onCancel = onCancel
-                        )
-                    }
+                    CloudflareWebView(
+                        host = challenge.host,
+                        url = challenge.url,
+                        visible = showOverlay,
+                        onSolved = onSolved,
+                        onCancel = onCancel
+                    )
                 }
+            }
 
+            if (showOverlay) {
                 Button(
                     onClick = onCancel,
                     colors = ButtonDefaults.buttonColors(
@@ -164,18 +217,20 @@ private fun CloudflareChallengeDialog(
 private fun CloudflareWebView(
     host: String,
     url: String,
+    visible: Boolean,
     onSolved: (CloudflareClearance) -> Unit,
     onCancel: () -> Unit
 ) {
     val currentOnCancel by rememberUpdatedState(onCancel)
     val currentOnSolved by rememberUpdatedState(onSolved)
+    val currentVisible by rememberUpdatedState(visible)
 
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             WebView(context).apply {
                 setOnKeyListener { _, keyCode, event ->
-                    if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                    if (currentVisible && keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
                         currentOnCancel()
                         true
                     } else {
@@ -183,8 +238,6 @@ private fun CloudflareWebView(
                     }
                 }
                 setBackgroundColor(AndroidColor.rgb(245, 245, 245))
-                isFocusable = true
-                isFocusableInTouchMode = true
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -207,7 +260,7 @@ private fun CloudflareWebView(
                         runCatching { CookieManager.getInstance().flush() }
                         AniLabDiagnosticLogger.logWatchingEpisode(
                             "CF_CHALLENGE_CLEARED",
-                            "host=$host at=$from"
+                            "host=$host at=$from visible=$currentVisible"
                         )
                         currentOnSolved(clearance)
                     }
@@ -225,7 +278,9 @@ private fun CloudflareWebView(
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                         super.onPageFinished(view, finishedUrl)
-                        view?.requestFocus()
+                        if (currentVisible) {
+                            view?.requestFocus()
+                        }
                         harvest("pageFinished")
                         view?.postDelayed({
                             if (!completed.get()) {
@@ -251,13 +306,28 @@ private fun CloudflareWebView(
                 loadUrl(url)
             }
         },
+        update = { view ->
+            view.importantForAccessibility = if (visible) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+            view.isFocusable = visible
+            view.isFocusableInTouchMode = visible
+            view.isClickable = visible
+            if (visible) {
+                view.requestFocus()
+            }
+        },
         onRelease = { view ->
-            view.stopLoading()
-            view.webChromeClient = null
-            view.webViewClient = WebViewClient()
-            view.settings.javaScriptEnabled = false
-            view.clearHistory()
-            view.destroy()
+            runCatching {
+                view.stopLoading()
+                view.webChromeClient = null
+                view.webViewClient = WebViewClient()
+                view.settings.javaScriptEnabled = false
+                view.clearHistory()
+                view.destroy()
+            }
         }
     )
 }
@@ -293,3 +363,4 @@ private val CHALLENGE_SELECTORS = listOf(
 
 private const val PROGRESS_HARVEST_AT = 90
 private const val CHALLENGE_SETTLE_MS = 4_500L
+internal const val CHALLENGE_POPUP_DELAY_MS = 10_000L

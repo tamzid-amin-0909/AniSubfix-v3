@@ -714,7 +714,7 @@ fun AniLabApp(
                             )
                         ) { entry ->
                             val genre = entry.arguments?.getString("genre")?.let { raw ->
-                                android.net.Uri.decode(raw)
+                                if (raw.contains('%')) android.net.Uri.decode(raw) else raw
                             }
                             val targetVm: ExploreViewModel = if (!genre.isNullOrBlank()) {
                                 viewModel(

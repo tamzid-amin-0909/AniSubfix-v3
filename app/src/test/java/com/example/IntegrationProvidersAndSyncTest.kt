@@ -10,7 +10,6 @@ import com.example.data.model.WatchlistStatus
 import com.example.data.remote.anilist.AniListGraphQlClient
 import com.example.data.remote.anilist.AniListMapper
 import com.example.data.remote.anilist.AniZipEpisodeClient
-import com.example.data.remote.anilist.JikanFillerClient
 import com.example.data.remote.providers.ProviderCatalog
 import com.example.data.remote.providers.ProviderCryptoAndParsers
 import com.example.data.remote.sync.AniListSyncClient
@@ -197,8 +196,7 @@ class IntegrationProvidersAndSyncTest {
         val client = OkHttpClient()
         val aniListClient = AniListGraphQlClient(
             client = client,
-            aniZipClient = AniZipEpisodeClient(client),
-            jikanFillerClient = JikanFillerClient(client)
+            aniZipClient = AniZipEpisodeClient(client)
         )
         val malClient = MalListSyncClient(client, aniListClient)
 
@@ -251,8 +249,7 @@ class IntegrationProvidersAndSyncTest {
         val client = OkHttpClient()
         val aniListClient = AniListGraphQlClient(
             client = client,
-            aniZipClient = AniZipEpisodeClient(client),
-            jikanFillerClient = JikanFillerClient(client)
+            aniZipClient = AniZipEpisodeClient(client)
         )
         val syncClient = AniListSyncClient(aniListClient)
         assertEquals(WatchlistStatus.COMPLETED, syncClient.mapAniListStatus("COMPLETED"))
@@ -561,8 +558,7 @@ class IntegrationProvidersAndSyncTest {
             .build()
         val gql = AniListGraphQlClient(
             client = client,
-            aniZipClient = AniZipEpisodeClient(client),
-            jikanFillerClient = JikanFillerClient(client)
+            aniZipClient = AniZipEpisodeClient(client)
         )
         val resolvedId = gql.resolveAniListIdByMalId(21)
         assertEquals(21, resolvedId)

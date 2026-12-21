@@ -288,6 +288,10 @@ object StreamPlaylistParser {
             )
             val req = Request.Builder()
                 .url(effectiveUrl)
+                .header(
+                    com.example.data.remote.network.CloudflareInterceptor.NO_CF_PROMPT_HEADER,
+                    "1"
+                )
                 .header("User-Agent", PlayerMediaCache.STREAM_USER_AGENT)
                 .apply {
                     reqHeaders.forEach { (k, v) ->
@@ -319,10 +323,15 @@ object StreamPlaylistParser {
         preferredServerId: String,
         subtitles: List<SubtitleTrack>,
         requestedAudio: String = "",
-        extraAudioOptions: List<DetectedAudioOption> = emptyList()
+        extraAudioOptions: List<DetectedAudioOption> = emptyList(),
+        excludeEmbeds: Boolean = false
     ): StreamDownloadOptions = withContext(Dispatchers.IO) {
         val eligibleServers = servers.filter {
-            it.url.isNotBlank() || it.kind.equals("ondemand", ignoreCase = true)
+            val isEmbed = it.kind.equals("embed", ignoreCase = true) ||
+                it.kind.equals("iframe", ignoreCase = true) ||
+                it.url.contains("/embed", ignoreCase = true)
+            (!excludeEmbeds || !isEmbed) &&
+                (it.url.isNotBlank() || it.kind.equals("ondemand", ignoreCase = true))
         }.sortedWith(
             compareBy<StreamServer> { it.kind.equals("ondemand", ignoreCase = true) }
                 .thenBy { it.kind.equals("embed", ignoreCase = true) || it.kind.equals("iframe", ignoreCase = true) }

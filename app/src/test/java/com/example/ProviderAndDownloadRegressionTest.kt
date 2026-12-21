@@ -5,7 +5,6 @@ import com.example.data.model.SubtitleTrack
 import com.example.data.player.SubtitleValidator
 import com.example.data.remote.anilist.AniListGraphQlClient
 import com.example.data.remote.anilist.AniZipEpisodeClient
-import com.example.data.remote.anilist.JikanFillerClient
 import com.example.data.remote.providers.AllAnimeBundleParser
 import com.example.data.remote.providers.AllAnimeMkissaCrypto
 import com.example.data.remote.providers.AnimeAv1SvelteParser
@@ -187,8 +186,7 @@ class ProviderAndDownloadRegressionTest {
             .build()
 
         val aniZip = AniZipEpisodeClient(mockHttp)
-        val filler = JikanFillerClient(mockHttp)
-        val gql = AniListGraphQlClient(mockHttp, aniZip, filler)
+        val gql = AniListGraphQlClient(mockHttp, aniZip)
         val repo = StreamAggregatorRepository(mockHttp, gql)
 
         val flixServer = StreamServer(

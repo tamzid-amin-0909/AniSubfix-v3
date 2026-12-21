@@ -3,7 +3,6 @@ package com.example
 import com.example.data.model.StreamServer
 import com.example.data.remote.anilist.AniListGraphQlClient
 import com.example.data.remote.anilist.AniZipEpisodeClient
-import com.example.data.remote.anilist.JikanFillerClient
 import com.example.data.remote.network.CloudflareChallengeCoordinator
 import com.example.data.remote.network.CloudflareClearance
 import com.example.data.remote.network.CloudflareClearanceStore
@@ -188,7 +187,7 @@ class UpstreamProviderParityTest {
             .build()
         val repo = StreamAggregatorRepository(
             mockHttp,
-            AniListGraphQlClient(mockHttp, AniZipEpisodeClient(mockHttp), JikanFillerClient(mockHttp))
+            AniListGraphQlClient(mockHttp, AniZipEpisodeClient(mockHttp))
         )
 
         val cfEmbed = StreamServer(
@@ -667,7 +666,7 @@ class UpstreamProviderParityTest {
             .build()
         val repo = StreamAggregatorRepository(
             mockHttp,
-            AniListGraphQlClient(mockHttp, AniZipEpisodeClient(mockHttp), JikanFillerClient(mockHttp))
+            AniListGraphQlClient(mockHttp, AniZipEpisodeClient(mockHttp))
         )
 
         val flixServer = StreamServer(

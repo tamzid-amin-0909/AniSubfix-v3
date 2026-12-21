@@ -531,7 +531,6 @@ data class PlayerUiState(
     val effectiveReferer: String
         get() = selectedServer?.referer?.ifBlank { null }
             ?: selectedServer?.extraHeaders?.entries?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value?.ifBlank { null }
-            ?: stream?.servers?.firstOrNull { it.referer.isNotBlank() }?.referer
             ?: ""
 
     val effectiveHeaders: Map<String, String>

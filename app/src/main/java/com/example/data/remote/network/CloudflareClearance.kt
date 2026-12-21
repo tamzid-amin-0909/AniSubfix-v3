@@ -269,7 +269,7 @@ class CloudflareInterceptor : Interceptor {
 
     companion object {
         const val NO_CF_PROMPT_HEADER = "X-AniLab-No-Cf-Prompt"
-        const val SOLVE_WAIT_MS = 25_000L
+        const val SOLVE_WAIT_MS = 35_000L
         private const val CHALLENGE_PEEK_BYTES = 64L * 1024L
         private val CHALLENGE_CODES = setOf(403, 503)
         private val CLOUDFLARE_SERVERS = listOf("cloudflare", "cloudflare-nginx")

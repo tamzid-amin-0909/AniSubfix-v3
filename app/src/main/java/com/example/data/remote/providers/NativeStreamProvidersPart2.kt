@@ -680,16 +680,18 @@ internal class NativeStreamProvidersPart2(
             val resolved = runCatching { babaClient.resolve(embedUrl, referer) }.getOrNull()
             if (resolved != null && resolved.url.isNotBlank()) {
                 val orig = resolved.origin.ifBlank { ProviderHttpHelper.originFrom(embedUrl) }
+                val isHls = resolved.type.equals("hls", ignoreCase = true)
+                val streamReferer = if (isHls && orig.isNotBlank()) "$orig/" else ""
                 streams += StreamServer(
                     id = "2dhive_baba_${channel}_$idx",
                     name = "2Dhive (BabaStream)",
                     quality = "1080p",
                     audioType = audioLabel,
                     latencyMs = 75 + idx * 5,
-                    kind = if (resolved.type == "hls") "hls" else if (resolved.type == "embed") "embed" else "mp4",
+                    kind = if (isHls) "hls" else if (resolved.type.equals("embed", ignoreCase = true)) "embed" else "mp4",
                     url = resolved.url,
-                    referer = if (orig.isNotBlank()) "$orig/" else "",
-                    extraHeaders = if (orig.isNotBlank()) mapOf("Referer" to "$orig/") else emptyMap(),
+                    referer = streamReferer,
+                    extraHeaders = if (streamReferer.isNotBlank()) mapOf("Referer" to streamReferer) else emptyMap(),
                     providerId = "2dhive",
                     audioCode = channel
                 )

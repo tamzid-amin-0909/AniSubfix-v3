@@ -84,6 +84,20 @@ private fun subtitleOptionUniqueKey(opt: DetectedSubtitleOption, index: Int): St
     return opt.id.ifBlank { opt.url.trim().ifBlank { "${opt.label}|${opt.language}|$index" } }
 }
 
+internal fun isDubAudioOption(opt: com.example.data.model.DetectedAudioOption): Boolean =
+    opt.audioType.equals("Dub", ignoreCase = true) ||
+        opt.language.equals("en", ignoreCase = true) ||
+        opt.language.equals("eng", ignoreCase = true) ||
+        opt.label.contains("english", ignoreCase = true) ||
+        opt.label.contains("dub", ignoreCase = true)
+
+internal fun isDownloadableServerOption(server: com.example.data.model.StreamServer): Boolean {
+    val isEmbed = server.kind.equals("embed", ignoreCase = true) ||
+        server.kind.equals("iframe", ignoreCase = true) ||
+        server.url.contains("/embed", ignoreCase = true)
+    return !isEmbed && (server.url.isNotBlank() || server.kind.equals("ondemand", ignoreCase = true))
+}
+
 /**
  * Matches AniLab bottom_sheet_download.xml + item_select_episode.xml + expandable Advanced Settings
  */
@@ -131,16 +145,15 @@ fun DownloadEpisodesBottomSheet(
     var userSelectedOffSub by remember { mutableStateOf(false) }
     var qualityMenuOpen by remember { mutableStateOf(false) }
 
-    val hasDubAvailable = remember(anime.dubEpisodes, downloadOptions.servers, downloadOptions.audioOptions) {
-        anime.dubEpisodes > 0 ||
-            downloadOptions.servers.any { it.audioType.equals("Dub", ignoreCase = true) } ||
-            downloadOptions.audioOptions.any {
-                it.audioType.equals("Dub", ignoreCase = true) ||
-                    it.language.equals("en", ignoreCase = true) ||
-                    it.language.equals("eng", ignoreCase = true) ||
-                    it.label.contains("english", ignoreCase = true) ||
-                    it.label.contains("dub", ignoreCase = true)
-            }
+    val downloadableServers = remember(downloadOptions.servers) {
+        downloadOptions.servers.filter(::isDownloadableServerOption)
+    }
+
+    val hasDubAvailable = remember(downloadableServers, downloadOptions.audioOptions) {
+        downloadableServers.any {
+            !it.kind.equals("ondemand", ignoreCase = true) &&
+                it.audioType.equals("Dub", ignoreCase = true)
+        } || downloadOptions.audioOptions.any(::isDubAudioOption)
     }
 
     val selectedNumbers = remember {
@@ -154,15 +167,15 @@ fun DownloadEpisodesBottomSheet(
         onProbeOptions(firstSelectedEp, selectedServerId, selectedTab.label)
     }
 
-    LaunchedEffect(hasDubAvailable, downloadOptions.isProbing, downloadOptions.servers) {
-        if (!downloadOptions.isProbing && downloadOptions.servers.isNotEmpty() && !hasDubAvailable && selectedTab == AudioType.DUB) {
+    LaunchedEffect(hasDubAvailable, downloadOptions.isProbing, downloadableServers) {
+        if (!downloadOptions.isProbing && !hasDubAvailable && selectedTab == AudioType.DUB) {
             selectedTab = AudioType.SUB
             selectedAudioLabel = AudioType.SUB.label
         }
     }
 
-    val serversForTab = remember(downloadOptions.servers, selectedTab) {
-        downloadOptions.servers.filter {
+    val serversForTab = remember(downloadableServers, selectedTab) {
+        downloadableServers.filter {
             it.audioType.equals(selectedTab.label, ignoreCase = true)
         }
     }
@@ -170,9 +183,7 @@ fun DownloadEpisodesBottomSheet(
     val activeServerObj = remember(serversForTab, selectedServerId) {
         serversForTab.firstOrNull { it.id == selectedServerId } ?: serversForTab.firstOrNull()
     }
-    val isSelectedServerEmbed = activeServerObj?.let {
-        it.kind.equals("embed", ignoreCase = true) || it.kind.equals("iframe", ignoreCase = true)
-    } == true
+    val isSelectedServerEmbed = false
 
     val selectedSubtitleSummary = remember(
         downloadOptions.subtitles,
@@ -324,7 +335,7 @@ fun DownloadEpisodesBottomSheet(
                                                 it.audioType.equals("Sub", ignoreCase = true)
                                             }?.label ?: tab.label
                                         }
-                                        val tabServer = downloadOptions.servers.firstOrNull {
+                                        val tabServer = downloadableServers.firstOrNull {
                                             it.audioType.equals(tab.label, ignoreCase = true)
                                         }
                                         if (tabServer != null) {
@@ -821,8 +832,21 @@ fun DownloadEpisodesBottomSheet(
                                         .clip(RoundedCornerShape(100.dp))
                                         .background(if (active) AniLabRed else AniLabChipInactive)
                                         .clickable {
-                                            // Keep current Sub/Dub tab and selected server stable (no refresh/uncheck)
                                             selectedAudioLabel = opt.label
+                                            val targetTab = if (isDubAudioOption(opt)) AudioType.DUB else AudioType.SUB
+                                            if (selectedTab != targetTab) {
+                                                selectedTab = targetTab
+                                                val tabServer = downloadableServers.firstOrNull {
+                                                    it.audioType.equals(targetTab.label, ignoreCase = true)
+                                                }
+                                                activeServerSlot = 1
+                                                if (tabServer != null) {
+                                                    selectedServerId = tabServer.id
+                                                    onProbeOptions(firstSelectedEp, tabServer.id, targetTab.label)
+                                                } else {
+                                                    onProbeOptions(firstSelectedEp, selectedServerId, targetTab.label)
+                                                }
+                                            }
                                         }
                                         .padding(horizontal = 12.dp, vertical = 7.dp)
                                         .testTag("download_audio_chip_${idx}")
@@ -947,7 +971,19 @@ fun DownloadEpisodesBottomSheet(
                     onClick = {
                         val picked = anime.episodes.filter { it.number in selectedNumbers }
                         if (picked.isNotEmpty()) {
-                            val effectiveAudio = if (selectedTab == AudioType.DUB) "Dub" else selectedAudioLabel
+                            val selectedOptIsDub = downloadOptions.audioOptions
+                                .firstOrNull { it.label.equals(selectedAudioLabel, ignoreCase = true) }
+                                ?.let(::isDubAudioOption) == true
+                            val targetIsDub = selectedTab == AudioType.DUB || selectedOptIsDub
+                            val effectiveAudio = if (targetIsDub) "Dub" else selectedAudioLabel
+                            val effectiveTabLabel = if (targetIsDub) AudioType.DUB.label else AudioType.SUB.label
+                            val effectiveServerId = when {
+                                activeServerObj != null && activeServerObj.audioType.equals(effectiveTabLabel, ignoreCase = true) ->
+                                    activeServerObj.id
+                                else -> downloadableServers.firstOrNull {
+                                    it.audioType.equals(effectiveTabLabel, ignoreCase = true)
+                                }?.id.orEmpty()
+                            }
                             val selectedTargets = if (userSelectedOffSub) {
                                 emptyList()
                             } else {
@@ -970,7 +1006,7 @@ fun DownloadEpisodesBottomSheet(
                             }
                             onConfirmDownload(
                                 picked,
-                                selectedServerId,
+                                effectiveServerId,
                                 effectiveAudio,
                                 if (userSelectedOffSub) "Off" else selectedSubtitleSummary,
                                 selectedQualityLabel,

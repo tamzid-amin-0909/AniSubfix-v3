@@ -413,11 +413,12 @@ fun PlayerScreen(
             .followSslRedirects(true)
             .addInterceptor { chain ->
                 val original = chain.request()
-                val headersMap = activeHeadersRef.get()
-                if (headersMap.isEmpty()) {
-                    return@addInterceptor chain.proceed(original)
-                }
                 val reqBuilder = original.newBuilder()
+                    .header(
+                        com.example.data.remote.network.CloudflareInterceptor.NO_CF_PROMPT_HEADER,
+                        "1"
+                    )
+                val headersMap = activeHeadersRef.get()
                 headersMap.forEach { (k, v) ->
                     if (k.isNotBlank() && v.isNotBlank() && original.header(k) == null) {
                         reqBuilder.header(k, v)
@@ -2323,202 +2324,210 @@ private fun PlayerPortraitBody(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (slot1Server != null) {
-                        val s1Selected = activeServerSlotIndex == 1
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .height(38.dp)
-                                    .clip(PlayerChipPillShape)
-                                    .background(if (s1Selected) AniLabRed else AniLabChipInactive)
-                                    .then(
-                                        if (s1Selected) Modifier
-                                        else Modifier.border(1.dp, AniLabBorder, PlayerChipPillShape)
-                                    )
-                                    .clickable {
-                                        if (!s1Selected) {
-                                            onSelectServerSlot1()
-                                        } else if (hasMoreS1) {
-                                            slot1MenuExpanded = true
-                                        }
-                                    }
-                                    .padding(
-                                        start = 20.dp,
-                                        end = if (hasMoreS1) 12.dp else 20.dp
-                                    )
-                                    .testTag("player_server_chip_s1"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Server S1",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (s1Selected) Color.White else Color(0xFF9E9E9E)
+                    val s1Available = slot1Server != null || slot1Servers.isNotEmpty()
+                    val s1Selected = s1Available && activeServerSlotIndex == 1
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(38.dp)
+                                .clip(PlayerChipPillShape)
+                                .background(if (s1Selected) AniLabRed else AniLabChipInactive)
+                                .then(
+                                    if (s1Selected) Modifier
+                                    else Modifier.border(1.dp, AniLabBorder, PlayerChipPillShape)
                                 )
-                                if (hasMoreS1) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = AniLabIcons.KeyboardArrowDown,
-                                        contentDescription = "Choose Server S1 source",
-                                        tint = if (s1Selected) Color.White else Color(0xFF9E9E9E),
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clickable { slot1MenuExpanded = true }
-                                            .testTag("player_server_s1_dropdown_arrow")
-                                    )
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = slot1MenuExpanded,
-                                onDismissRequest = { slot1MenuExpanded = false },
-                                containerColor = AniLabDialog,
-                                modifier = Modifier.heightIn(max = 360.dp)
-                            ) {
-                                slot1Servers.forEach { srv ->
-                                    val isCurrentSlot1 = activeServerSlotIndex == 1 && srv.id == selectedServerId
-                                    val kindTag = when {
-                                        srv.kind.equals("embed", true) || srv.kind.equals("iframe", true) -> "Embed"
-                                        !srv.kind.equals("ondemand", true) && srv.url.isNotBlank() -> "Ready"
-                                        else -> ""
+                                .clickable(enabled = s1Available) {
+                                    if (!s1Selected && slot1Server != null) {
+                                        onSelectServerSlot1()
+                                    } else if (hasMoreS1 || (slot1Server == null && slot1Servers.isNotEmpty())) {
+                                        slot1MenuExpanded = true
                                     }
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = srv.name,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isCurrentSlot1) AniLabRed else Color.White,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (kindTag.isNotEmpty()) {
-                                                    Text(
-                                                        text = kindTag,
-                                                        fontSize = 10.sp,
-                                                        color = AniLabTextMuted
-                                                    )
-                                                }
-                                                if (isCurrentSlot1) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        tint = AniLabRed,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onClick = {
-                                            onAssignServerToSlot1(srv)
-                                            slot1MenuExpanded = false
-                                        }
-                                    )
                                 }
+                                .padding(
+                                    start = 20.dp,
+                                    end = if (hasMoreS1) 12.dp else 20.dp
+                                )
+                                .testTag("player_server_chip_s1"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Server S1",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = when {
+                                    s1Selected -> Color.White
+                                    s1Available -> Color(0xFF9E9E9E)
+                                    else -> Color(0xFF6B7280)
+                                }
+                            )
+                            if (hasMoreS1) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = AniLabIcons.KeyboardArrowDown,
+                                    contentDescription = "Choose Server S1 source",
+                                    tint = if (s1Selected) Color.White else Color(0xFF9E9E9E),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable { slot1MenuExpanded = true }
+                                        .testTag("player_server_s1_dropdown_arrow")
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = slot1MenuExpanded && slot1Servers.isNotEmpty(),
+                            onDismissRequest = { slot1MenuExpanded = false },
+                            containerColor = AniLabDialog,
+                            modifier = Modifier.heightIn(max = 360.dp)
+                        ) {
+                            slot1Servers.forEach { srv ->
+                                val isCurrentSlot1 = activeServerSlotIndex == 1 && srv.id == selectedServerId
+                                val kindTag = when {
+                                    srv.kind.equals("embed", true) || srv.kind.equals("iframe", true) -> "Embed"
+                                    !srv.kind.equals("ondemand", true) && srv.url.isNotBlank() -> "Ready"
+                                    else -> ""
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = srv.name,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isCurrentSlot1) AniLabRed else Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (kindTag.isNotEmpty()) {
+                                                Text(
+                                                    text = kindTag,
+                                                    fontSize = 10.sp,
+                                                    color = AniLabTextMuted
+                                                )
+                                            }
+                                            if (isCurrentSlot1) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = AniLabRed,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        onAssignServerToSlot1(srv)
+                                        slot1MenuExpanded = false
+                                    }
+                                )
                             }
                         }
                     }
 
-                    if (slot2Server != null) {
-                        val s2Selected = activeServerSlotIndex == 2
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .height(38.dp)
-                                    .clip(PlayerChipPillShape)
-                                    .background(if (s2Selected) AniLabRed else AniLabChipInactive)
-                                    .then(
-                                        if (s2Selected) Modifier
-                                        else Modifier.border(1.dp, AniLabBorder, PlayerChipPillShape)
-                                    )
-                                    .clickable {
-                                        if (!s2Selected) {
-                                            onSelectServerSlot2()
-                                        } else if (hasMoreS2) {
-                                            slot2MenuExpanded = true
-                                        }
-                                    }
-                                    .padding(
-                                        start = 20.dp,
-                                        end = if (hasMoreS2) 12.dp else 20.dp
-                                    )
-                                    .testTag("player_server_chip_s2"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Server S2",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (s2Selected) Color.White else Color(0xFF9E9E9E)
+                    val s2Available = slot2Server != null || slot2Servers.isNotEmpty()
+                    val s2Selected = s2Available && activeServerSlotIndex == 2
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(38.dp)
+                                .clip(PlayerChipPillShape)
+                                .background(if (s2Selected) AniLabRed else AniLabChipInactive)
+                                .then(
+                                    if (s2Selected) Modifier
+                                    else Modifier.border(1.dp, AniLabBorder, PlayerChipPillShape)
                                 )
-                                if (hasMoreS2) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = AniLabIcons.KeyboardArrowDown,
-                                        contentDescription = "Choose Server S2 source",
-                                        tint = if (s2Selected) Color.White else Color(0xFF9E9E9E),
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clickable { slot2MenuExpanded = true }
-                                            .testTag("player_server_s2_dropdown_arrow")
-                                    )
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = slot2MenuExpanded,
-                                onDismissRequest = { slot2MenuExpanded = false },
-                                containerColor = AniLabDialog,
-                                modifier = Modifier.heightIn(max = 360.dp)
-                            ) {
-                                slot2Servers.forEach { srv ->
-                                    val isCurrentSlot2 = activeServerSlotIndex == 2 && srv.id == selectedServerId
-                                    val kindTag = when {
-                                        srv.kind.equals("embed", true) || srv.kind.equals("iframe", true) -> "Embed"
-                                        !srv.kind.equals("ondemand", true) && srv.url.isNotBlank() -> "Ready"
-                                        else -> ""
+                                .clickable(enabled = s2Available) {
+                                    if (!s2Selected && slot2Server != null) {
+                                        onSelectServerSlot2()
+                                    } else if (hasMoreS2 || (slot2Server == null && slot2Servers.isNotEmpty())) {
+                                        slot2MenuExpanded = true
                                     }
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = srv.name,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isCurrentSlot2) AniLabRed else Color.White,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (kindTag.isNotEmpty()) {
-                                                    Text(
-                                                        text = kindTag,
-                                                        fontSize = 10.sp,
-                                                        color = AniLabTextMuted
-                                                    )
-                                                }
-                                                if (isCurrentSlot2) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        tint = AniLabRed,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onClick = {
-                                            onAssignServerToSlot2(srv)
-                                            slot2MenuExpanded = false
-                                        }
-                                    )
                                 }
+                                .padding(
+                                    start = 20.dp,
+                                    end = if (hasMoreS2) 12.dp else 20.dp
+                                )
+                                .testTag("player_server_chip_s2"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Server S2",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = when {
+                                    s2Selected -> Color.White
+                                    s2Available -> Color(0xFF9E9E9E)
+                                    else -> Color(0xFF6B7280)
+                                }
+                            )
+                            if (hasMoreS2) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = AniLabIcons.KeyboardArrowDown,
+                                    contentDescription = "Choose Server S2 source",
+                                    tint = if (s2Selected) Color.White else Color(0xFF9E9E9E),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable { slot2MenuExpanded = true }
+                                        .testTag("player_server_s2_dropdown_arrow")
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = slot2MenuExpanded && slot2Servers.isNotEmpty(),
+                            onDismissRequest = { slot2MenuExpanded = false },
+                            containerColor = AniLabDialog,
+                            modifier = Modifier.heightIn(max = 360.dp)
+                        ) {
+                            slot2Servers.forEach { srv ->
+                                val isCurrentSlot2 = activeServerSlotIndex == 2 && srv.id == selectedServerId
+                                val kindTag = when {
+                                    srv.kind.equals("embed", true) || srv.kind.equals("iframe", true) -> "Embed"
+                                    !srv.kind.equals("ondemand", true) && srv.url.isNotBlank() -> "Ready"
+                                    else -> ""
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = srv.name,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isCurrentSlot2) AniLabRed else Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (kindTag.isNotEmpty()) {
+                                                Text(
+                                                    text = kindTag,
+                                                    fontSize = 10.sp,
+                                                    color = AniLabTextMuted
+                                                )
+                                            }
+                                            if (isCurrentSlot2) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = AniLabRed,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        onAssignServerToSlot2(srv)
+                                        slot2MenuExpanded = false
+                                    }
+                                )
                             }
                         }
                     }

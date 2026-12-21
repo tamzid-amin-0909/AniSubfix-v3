@@ -276,349 +276,150 @@ class MalApiClient(
         val fetchLimit = if (hasLocalFilters) 100 else safeLimit
         val fetchOffset = (safePage - 1) * fetchLimit
 
-        // Direct MAL search endpoint accepts queries of length >= 3; ageRating / keywordless filters use Jikan v4
-        val rawResult = when {
-            (cleanQuery == null || cleanQuery.length < 3) && (
-                (!ageRating.isNullOrBlank() && !ageRating.equals("All", true)) ||
-                    (!genre.isNullOrBlank() && !genre.equals("All", true))
-            ) -> {
-                fetchJikanByRating(
-                    query = cleanQuery,
-                    ageRating = ageRating,
+        val hasAgeRatingFilter = !ageRating.isNullOrBlank() && !ageRating.equals("All", true)
+        val hasGenreFilter = !genre.isNullOrBlank() && !genre.equals("All", true)
+        val isShortOrNoQuery = cleanQuery == null || cleanQuery.length < 3
+        val shouldScanMultiplePages = isShortOrNoQuery &&
+            (hasAgeRatingFilter || hasGenreFilter || (!type.isNullOrBlank() && !type.equals("All", true)) || (!status.isNullOrBlank() && !status.equals("All", true)) || (minScore != null && minScore > 0.0) || (!yearFilter.isNullOrBlank() && !yearFilter.equals("All", true)))
+
+        // Official MyAnimeList API v2 only (Jikan removed).
+        val (filtered, effectiveHasNext) = if (shouldScanMultiplePages && categoryKey != "mal_suggestions" && categoryKey?.startsWith("seasonal_") != true && !(yearFilter?.toIntOrNull() != null && !season.isNullOrBlank() && !season.equals("All", true))) {
+            val rankingType = resolveRankingType(
+                categoryKey = categoryKey,
+                type = type,
+                status = status,
+                sort = sort
+            )
+            val collected = mutableListOf<AnimeItem>()
+            val seenIds = hashSetOf<Int>()
+            var lastHasNext = false
+            var anySucceeded = false
+            val maxScanPages = if (hasAgeRatingFilter || hasGenreFilter) 3 else 1
+            for (step in 0 until maxScanPages) {
+                val scanPage = safePage + step
+                val chunk = fetchRanking(
+                    rankingType = rankingType,
+                    page = scanPage,
+                    limit = 100,
+                    includeNsfw = wantsNsfw
+                )
+                if (!chunk.succeeded) break
+                anySucceeded = true
+                lastHasNext = chunk.hasNextPage
+                chunk.items.forEach { item ->
+                    val dedupKey = item.malId ?: item.id.hashCode()
+                    if (!seenIds.add(dedupKey)) return@forEach
+                    if (matchesFilters(
+                            item = item,
+                            query = if (cleanQuery != null && cleanQuery.length < 3) cleanQuery else null,
+                            genre = genre,
+                            type = type,
+                            status = status,
+                            season = season,
+                            yearFilter = yearFilter,
+                            minScore = minScore,
+                            ageRating = ageRating,
+                            includeNsfw = includeNsfw,
+                            nsfwOnly = nsfwOnly
+                        )
+                    ) {
+                        collected += item
+                    }
+                }
+                if (collected.size >= safeLimit || !chunk.hasNextPage) break
+            }
+            if (!anySucceeded) {
+                return MalPagedResult(emptyList(), safePage, false, 0, succeeded = false)
+            }
+            collected to (lastHasNext || collected.size > safeLimit)
+        } else {
+            val rawResult = when {
+                cleanQuery != null && cleanQuery.length >= 3 -> {
+                    val builder = "$BASE_URL/anime".toHttpUrl().newBuilder()
+                        .addQueryParameter("q", cleanQuery)
+                        .addQueryParameter("limit", fetchLimit.toString())
+                        .addQueryParameter("offset", fetchOffset.toString())
+                        .addQueryParameter("fields", LIST_FIELDS)
+                    if (wantsNsfw) builder.addQueryParameter("nsfw", "true")
+                    val root = executeJson(builder.build().toString())
+                        ?: return MalPagedResult(emptyList(), safePage, false, 0, succeeded = false)
+                    parseListResponse(root, requestedPage = safePage, rankOffset = fetchOffset, pageSize = fetchLimit)
+                }
+                categoryKey == "mal_suggestions" -> {
+                    fetchPersonalizedSuggestions(
+                        malAccessToken = malAccessToken,
+                        page = safePage,
+                        limit = fetchLimit,
+                        includeNsfw = wantsNsfw
+                    )
+                }
+                categoryKey?.startsWith("seasonal_") == true -> {
+                    val (targetYear, targetSeason) = parseSeasonalCategoryKey(categoryKey)
+                    val malSort = if (sort == SortOption.RATING) "anime_score" else "anime_num_list_users"
+                    fetchSeasonal(
+                        year = targetYear,
+                        season = targetSeason,
+                        sort = malSort,
+                        page = safePage,
+                        limit = fetchLimit,
+                        includeNsfw = wantsNsfw
+                    )
+                }
+                yearFilter?.toIntOrNull() != null && !season.isNullOrBlank() && !season.equals("All", true) -> {
+                    val malSort = if (sort == SortOption.RATING) "anime_score" else "anime_num_list_users"
+                    fetchSeasonal(
+                        year = yearFilter.toInt(),
+                        season = season.lowercase(Locale.US),
+                        sort = malSort,
+                        page = safePage,
+                        limit = fetchLimit,
+                        includeNsfw = wantsNsfw
+                    )
+                }
+                else -> {
+                    val rankingType = resolveRankingType(
+                        categoryKey = categoryKey,
+                        type = type,
+                        status = status,
+                        sort = sort
+                    )
+                    fetchRanking(
+                        rankingType = rankingType,
+                        page = safePage,
+                        limit = fetchLimit,
+                        includeNsfw = wantsNsfw
+                    )
+                }
+            }
+            if (!rawResult.succeeded) return rawResult
+            val matched = rawResult.items.filter { item ->
+                matchesFilters(
+                    item = item,
+                    query = if (cleanQuery != null && cleanQuery.length < 3) cleanQuery else null,
                     genre = genre,
                     type = type,
                     status = status,
-                    minScore = minScore,
+                    season = season,
                     yearFilter = yearFilter,
-                    page = safePage,
-                    limit = safeLimit.coerceAtMost(25),
-                    sort = sort
+                    minScore = minScore,
+                    ageRating = ageRating,
+                    includeNsfw = includeNsfw,
+                    nsfwOnly = nsfwOnly
                 )
             }
-            cleanQuery != null && cleanQuery.length >= 3 -> {
-                val builder = "$BASE_URL/anime".toHttpUrl().newBuilder()
-                    .addQueryParameter("q", cleanQuery)
-                    .addQueryParameter("limit", fetchLimit.toString())
-                    .addQueryParameter("offset", fetchOffset.toString())
-                    .addQueryParameter("fields", LIST_FIELDS)
-                if (wantsNsfw) builder.addQueryParameter("nsfw", "true")
-                val root = executeJson(builder.build().toString())
-                    ?: return MalPagedResult(emptyList(), safePage, false, 0, succeeded = false)
-                parseListResponse(root, requestedPage = safePage, rankOffset = fetchOffset, pageSize = fetchLimit)
-            }
-            categoryKey == "mal_suggestions" -> {
-                fetchPersonalizedSuggestions(
-                    malAccessToken = malAccessToken,
-                    page = safePage,
-                    limit = fetchLimit,
-                    includeNsfw = wantsNsfw
-                )
-            }
-            categoryKey?.startsWith("seasonal_") == true -> {
-                val (targetYear, targetSeason) = parseSeasonalCategoryKey(categoryKey)
-                val malSort = if (sort == SortOption.RATING) "anime_score" else "anime_num_list_users"
-                fetchSeasonal(
-                    year = targetYear,
-                    season = targetSeason,
-                    sort = malSort,
-                    page = safePage,
-                    limit = fetchLimit,
-                    includeNsfw = wantsNsfw
-                )
-            }
-            yearFilter?.toIntOrNull() != null && !season.isNullOrBlank() && !season.equals("All", true) -> {
-                val malSort = if (sort == SortOption.RATING) "anime_score" else "anime_num_list_users"
-                fetchSeasonal(
-                    year = yearFilter.toInt(),
-                    season = season.lowercase(Locale.US),
-                    sort = malSort,
-                    page = safePage,
-                    limit = fetchLimit,
-                    includeNsfw = wantsNsfw
-                )
-            }
-            else -> {
-                val rankingType = resolveRankingType(
-                    categoryKey = categoryKey,
-                    type = type,
-                    status = status,
-                    sort = sort
-                )
-                fetchRanking(
-                    rankingType = rankingType,
-                    page = safePage,
-                    limit = fetchLimit,
-                    includeNsfw = wantsNsfw
-                )
-            }
+            matched to rawResult.hasNextPage
         }
 
-        if (!rawResult.succeeded) return rawResult
-
-        val filtered = rawResult.items.filter { item ->
-            matchesFilters(
-                item = item,
-                query = if (cleanQuery != null && cleanQuery.length < 3) cleanQuery else null,
-                genre = genre,
-                type = type,
-                status = status,
-                season = season,
-                yearFilter = yearFilter,
-                minScore = minScore,
-                ageRating = ageRating,
-                includeNsfw = includeNsfw,
-                nsfwOnly = nsfwOnly
-            )
-        }
         val sorted = sortItems(filtered, sort, hasQuery = cleanQuery != null)
         return MalPagedResult(
             items = sorted,
-            currentPage = rawResult.currentPage,
-            hasNextPage = rawResult.hasNextPage,
+            currentPage = safePage,
+            hasNextPage = effectiveHasNext,
             totalItems = sorted.size,
             succeeded = true
         )
     }
 
-    private fun mapJikanGenreId(genre: String?): Int? = when (genre?.trim()?.lowercase(Locale.US)) {
-        "action" -> 1
-        "adventure" -> 2
-        "racing", "cars" -> 3
-        "comedy" -> 4
-        "avant garde", "dementia" -> 5
-        "mythology", "demons" -> 6
-        "mystery" -> 7
-        "drama" -> 8
-        "ecchi" -> 9
-        "fantasy", "dark fantasy", "magic" -> 10
-        "strategy game" -> 11
-        "hentai" -> 12
-        "historical" -> 13
-        "horror" -> 14
-        "kids" -> 15
-        "martial arts" -> 17
-        "mecha" -> 18
-        "music" -> 19
-        "parody" -> 20
-        "samurai" -> 21
-        "romance" -> 22
-        "school" -> 23
-        "sci-fi", "scifi" -> 24
-        "shoujo" -> 25
-        "girls love", "girls' love" -> 26
-        "shounen" -> 27
-        "boys love", "boys' love" -> 28
-        "space" -> 29
-        "sports" -> 30
-        "super power" -> 31
-        "vampire" -> 32
-        "harem" -> 35
-        "slice of life" -> 36
-        "supernatural" -> 37
-        "military" -> 38
-        "detective", "police" -> 39
-        "psychological" -> 40
-        "suspense", "thriller" -> 41
-        "seinen" -> 42
-        "josei" -> 43
-        "award winning" -> 46
-        "gourmet" -> 47
-        "workplace", "work life" -> 48
-        "erotica" -> 49
-        "adult cast" -> 50
-        "anthropomorphic" -> 51
-        "cgdct" -> 52
-        "childcare" -> 53
-        "combat sports" -> 54
-        "delinquents" -> 55
-        "educational" -> 56
-        "gag humor" -> 57
-        "gore" -> 58
-        "high stakes game" -> 59
-        "idols (female)", "idols" -> 60
-        "idols (male)" -> 61
-        "isekai" -> 62
-        "iyashikei" -> 63
-        "love polygon" -> 64
-        "magical sex shift" -> 65
-        "mahou shoujo" -> 66
-        "medical" -> 67
-        "organized crime" -> 68
-        "otaku culture" -> 69
-        "performing arts" -> 70
-        "pets" -> 71
-        "reincarnation" -> 72
-        "reverse harem" -> 73
-        "romantic subtext", "love status quo" -> 74
-        "showbiz" -> 75
-        "survival" -> 76
-        "team sports" -> 77
-        "time travel" -> 78
-        "video game", "game" -> 79
-        "visual arts" -> 80
-        "crossdressing" -> 81
-        "urban fantasy" -> 82
-        "villainess" -> 83
-        else -> null
-    }
-
-    suspend fun fetchJikanByRating(
-        query: String? = null,
-        ageRating: String? = null,
-        genre: String? = null,
-        type: String? = null,
-        status: String? = null,
-        minScore: Double? = null,
-        yearFilter: String? = null,
-        page: Int = 1,
-        limit: Int = 25,
-        sort: SortOption = SortOption.POPULARITY
-    ): MalPagedResult = withContext(Dispatchers.IO) {
-        val jikanRating = when (ageRating?.trim()?.uppercase(Locale.US)) {
-            "G" -> "g"
-            "PG" -> "pg"
-            "PG-13", "PG13" -> "pg13"
-            "R", "R-17+", "R17" -> "r17"
-            "R+", "RPLUS" -> "r"
-            "RX" -> "rx"
-            else -> null
-        }
-        val jikanGenreId = mapJikanGenreId(genre)
-        if (jikanRating == null && jikanGenreId == null) {
-            return@withContext MalPagedResult(emptyList(), page, false, 0, succeeded = false)
-        }
-        val safePage = page.coerceAtLeast(1)
-        val safeLimit = limit.coerceIn(1, 25)
-        val orderBy = when (sort) {
-            SortOption.RATING -> "score"
-            SortOption.FAVORITES -> "favorites"
-            SortOption.LATEST -> "start_date"
-            SortOption.TITLE_AZ -> "title"
-            else -> "members"
-        }
-        val sortDir = if (sort == SortOption.TITLE_AZ) "asc" else "desc"
-        val urlBuilder = "https://api.jikan.moe/v4/anime".toHttpUrl().newBuilder()
-            .addQueryParameter("page", safePage.toString())
-            .addQueryParameter("limit", safeLimit.toString())
-            .addQueryParameter("order_by", orderBy)
-            .addQueryParameter("sort", sortDir)
-        query?.trim()?.takeIf { it.isNotEmpty() }?.let { urlBuilder.addQueryParameter("q", it) }
-        jikanRating?.let { urlBuilder.addQueryParameter("rating", it) }
-        jikanGenreId?.let { urlBuilder.addQueryParameter("genres", it.toString()) }
-        when (type?.trim()?.uppercase(Locale.US)) {
-            "TV" -> urlBuilder.addQueryParameter("type", "tv")
-            "MOVIE" -> urlBuilder.addQueryParameter("type", "movie")
-            "OVA" -> urlBuilder.addQueryParameter("type", "ova")
-            "SPECIAL" -> urlBuilder.addQueryParameter("type", "special")
-            "ONA" -> urlBuilder.addQueryParameter("type", "ona")
-            "TV SHORT", "TV_SHORT" -> urlBuilder.addQueryParameter("type", "tv")
-        }
-        when (status?.trim()?.uppercase(Locale.US)) {
-            "ONGOING", "AIRING", "RELEASING" -> urlBuilder.addQueryParameter("status", "airing")
-            "COMPLETED", "FINISHED" -> urlBuilder.addQueryParameter("status", "complete")
-            "UPCOMING", "NOT YET AIRED" -> urlBuilder.addQueryParameter("status", "upcoming")
-        }
-        minScore?.takeIf { it > 0.0 }?.let {
-            urlBuilder.addQueryParameter("min_score", String.format(Locale.US, "%.1f", it))
-        }
-        yearFilter?.trim()?.toIntOrNull()?.let { yr ->
-            urlBuilder.addQueryParameter("start_date", "$yr-01-01")
-            urlBuilder.addQueryParameter("end_date", "$yr-12-31")
-        }
-        val url = urlBuilder.build().toString()
-
-        val callClient = client.newBuilder()
-            .callTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .build()
-        val req = Request.Builder()
-            .url(url)
-            .header("Accept", "application/json")
-            .header("User-Agent", "AniLab/1.1.6 (Android)")
-            .build()
-
-        val root = runCatching {
-            callClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string().orEmpty()
-                if (body.isBlank()) null else JSONObject(body)
-            }
-        }.getOrNull() ?: return@withContext MalPagedResult(emptyList(), safePage, false, 0, succeeded = false)
-
-        val data = root.optJSONArray("data") ?: JSONArray()
-        val items = buildList {
-            for (i in 0 until data.length()) {
-                val obj = data.optJSONObject(i) ?: continue
-                val malId = obj.optInt("mal_id", 0)
-                if (malId <= 0) continue
-                val mappedAniListId = AniListMapper.peekAniListIdByMalId(malId)
-                val title = obj.optString("title_english").takeIf { it.isNotBlank() && it != "null" }
-                    ?: obj.optString("title").takeIf { it.isNotBlank() && it != "null" }
-                    ?: "MAL #$malId"
-                val jpTitle = obj.optString("title_japanese").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
-                val images = obj.optJSONObject("images")?.optJSONObject("jpg")
-                val poster = images?.optString("large_image_url")?.takeIf { it.startsWith("http") }
-                    ?: images?.optString("image_url")?.takeIf { it.startsWith("http") }.orEmpty()
-                val genres = buildList {
-                    listOf("genres", "explicit_genres", "themes", "demographics").forEach { key ->
-                        val arr = obj.optJSONArray(key)
-                        if (arr != null) {
-                            for (j in 0 until arr.length()) {
-                                arr.optJSONObject(j)?.optString("name")?.takeIf { it.isNotBlank() }?.let(::add)
-                            }
-                        }
-                    }
-                }.distinct()
-                val score = obj.optDouble("score", 0.0).let { if (it.isNaN() || it <= 0.0) 0.0 else it }
-                val year = obj.optInt("year", 0).takeIf { it > 0 }
-                    ?: obj.optJSONObject("aired")?.optJSONObject("prop")?.optJSONObject("from")?.optInt("year", 0)
-                        ?.takeIf { it > 0 } ?: 0
-                val episodes = obj.optInt("episodes", 0).coerceAtLeast(0)
-                val rawRating = obj.optString("rating").takeIf { it.isNotBlank() && it != "null" }
-                val normalizedAge = formatMalAgeRating(rawRating, genres)
-                val isAdult = normalizedAge == "Rx" || genres.any { it.equals("Hentai", true) }
-                add(
-                    AnimeItem(
-                        id = mappedAniListId ?: "mal_$malId",
-                        title = title,
-                        japaneseTitle = jpTitle,
-                        synopsis = obj.optString("synopsis").takeIf { it.isNotBlank() && it != "null" }.orEmpty(),
-                        posterKey = poster,
-                        bannerKey = poster,
-                        accentColor = "#D9232E",
-                        rating = (score * 10.0).toInt() / 10.0,
-                        year = year,
-                        season = year.takeIf { it > 0 }?.toString().orEmpty(),
-                        studio = obj.optJSONArray("studios")?.optJSONObject(0)?.optString("name").orEmpty(),
-                        status = formatMalStatus(if (obj.optBoolean("airing", false)) "currently_airing" else obj.optString("status")),
-                        type = formatMalMediaType(obj.optString("type")),
-                        subEpisodes = episodes,
-                        dubEpisodes = 0,
-                        totalEpisodes = episodes,
-                        durationMinutes = 24,
-                        quality = "HD",
-                        ageRating = normalizedAge,
-                        trendingRank = (safePage - 1) * safeLimit + i + 1,
-                        releaseDay = "",
-                        releaseTime = "",
-                        genres = genres,
-                        malId = malId,
-                        countryOfOrigin = "JP",
-                        studios = emptyList(),
-                        isAdult = isAdult
-                    )
-                )
-            }
-        }
-        val hasNext = root.optJSONObject("pagination")?.optBoolean("has_next_page", false) == true
-        MalPagedResult(
-            items = items,
-            currentPage = safePage,
-            hasNextPage = hasNext,
-            totalItems = items.size,
-            succeeded = true
-        )
-    }
 
     suspend fun fetchQuickMeta(malId: Int): MalQuickMeta? {
         if (malId <= 0) return null
@@ -1047,13 +848,9 @@ class MalApiClient(
             if (!hit) return false
         }
         if (!genre.isNullOrBlank() && !genre.equals("All", true)) {
-            val targetNorm = genre.trim().replace("'", "").lowercase(Locale.US)
+            val targetCanon = canonicalGenreKey(genre)
             val gMatch = item.genres.any { raw ->
-                val gNorm = raw.trim().replace("'", "").lowercase(Locale.US)
-                gNorm == targetNorm ||
-                    (targetNorm == "thriller" && gNorm == "suspense") ||
-                    (targetNorm == "suspense" && gNorm == "thriller") ||
-                    (targetNorm == "dark fantasy" && gNorm == "fantasy")
+                canonicalGenreKey(raw) == targetCanon
             }
             if (!gMatch) return false
         }
@@ -1080,10 +877,12 @@ class MalApiClient(
             if (item.rating < minScore) return false
         }
         if (!ageRating.isNullOrBlank() && !ageRating.equals("All", true)) {
-            val normItem = item.ageRating.uppercase(Locale.US)
-            val normTarget = ageRating.trim().uppercase(Locale.US)
+            val normItem = item.ageRating.trim().uppercase(Locale.US).replace("_", "-")
+            val normTarget = ageRating.trim().uppercase(Locale.US).replace("_", "-")
             val ageOk = when (normTarget) {
-                "R", "R-17+" -> normItem == "R" || normItem == "R-17+"
+                "R", "R-17+", "R17" -> normItem == "R" || normItem == "R-17+" || normItem == "R17"
+                "PG-13", "PG13" -> normItem == "PG-13" || normItem == "PG13"
+                "R+", "RPLUS" -> normItem == "R+" || normItem == "RPLUS"
                 else -> normItem == normTarget
             }
             if (!ageOk) return false
@@ -1143,10 +942,48 @@ class MalApiClient(
             }
         }
 
-        fun formatMalStatus(raw: String?): String = when (raw?.trim()?.lowercase(Locale.US)) {
-            "currently_airing" -> "Ongoing"
-            "not_yet_aired" -> "Upcoming"
-            "finished_airing" -> "Completed"
+        fun canonicalGenreKey(raw: String): String {
+            val norm = raw.trim().replace("'", "").replace("-", " ").replace(Regex("\\s+"), " ").lowercase(Locale.US)
+            return when (norm) {
+                "boys love", "yaoi" -> "boys_love"
+                "girls love", "yuri" -> "girls_love"
+                "sci fi", "scifi" -> "scifi"
+                "thriller", "suspense" -> "thriller"
+                "super power", "superpower" -> "super_power"
+                "work life", "workplace", "work" -> "workplace"
+                "gourmet", "food" -> "gourmet"
+                "demons", "mythology" -> "mythology"
+                "police", "detective" -> "detective"
+                "racing", "cars" -> "racing"
+                "dark fantasy", "magic", "fantasy" -> "fantasy"
+                "avant garde", "dementia" -> "avant_garde"
+                "erotica", "ecchi" -> "ecchi"
+                "video game", "video games", "game" -> "video_game"
+                "harem", "male harem" -> "harem"
+                "reverse harem", "female harem" -> "reverse_harem"
+                "time travel", "time manipulation" -> "time_travel"
+                "performing arts", "showbiz", "acting" -> "performing_arts"
+                "visual arts", "drawing" -> "visual_arts"
+                "medical", "medicine" -> "medical"
+                "organized crime", "crime" -> "organized_crime"
+                "pets", "animals" -> "pets"
+                "gag humor", "slapstick" -> "gag_humor"
+                "love polygon", "love triangle" -> "love_polygon"
+                "cgdct", "cute girls doing cute things" -> "cgdct"
+                "idols", "idols (female)", "idols (male)", "idol" -> "idols"
+                "mahou shoujo", "magical girl", "magical girls" -> "mahou_shoujo"
+                "team sports", "combat sports", "athletics" -> "team_sports"
+                "anthropomorphic", "kemonomimi" -> "anthropomorphic"
+                "romantic subtext", "love status quo", "unrequited love" -> "romantic_subtext"
+                "high stakes game", "card battle" -> "high_stakes_game"
+                else -> norm
+            }
+        }
+
+        fun formatMalStatus(raw: String?): String = when (raw?.trim()?.lowercase(Locale.US)?.replace(' ', '_')) {
+            "currently_airing", "airing", "releasing" -> "Ongoing"
+            "not_yet_aired", "upcoming" -> "Upcoming"
+            "finished_airing", "completed", "complete", "finished" -> "Completed"
             else -> "Completed"
         }
 

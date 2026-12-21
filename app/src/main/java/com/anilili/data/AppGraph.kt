@@ -6,7 +6,6 @@ import com.anilili.data.remote.AniListClient
 import com.anilili.data.remote.AnivexaClient
 import com.anilili.data.remote.AppDns
 import com.anilili.data.remote.CloudflareClearanceStore
-import com.anilili.data.remote.CloudflareInterceptor
 import com.anilili.data.remote.KonohaClient
 import com.anilili.data.remote.LegacyTrustAnchors.withLegacyTrustAnchors
 import com.anilili.data.remote.MiruroEmbedResolver
@@ -86,7 +85,6 @@ object AppGraph {
                 .withLegacyTrustAnchors()
                 .dns(AppDns)
                 .addInterceptor(AppDns.InterceptionRetry)
-                .addInterceptor(CloudflareInterceptor())
                 .addInterceptor(ProviderResponseLimitInterceptor(MAX_PROVIDER_RESPONSE_BYTES))
                 .cache(okhttp3.Cache(java.io.File(appContext.cacheDir, "anilili_http"), 50L * 1024L * 1024L))
                 .connectTimeout(20, TimeUnit.SECONDS)

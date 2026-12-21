@@ -385,8 +385,7 @@ class AnivexaClient(
     // cancel the async calls below immediately; this client is also a hard backstop for the few
     // legacy provider parsers that still execute synchronous OkHttp calls.
     private val providerClient = client.newBuilder()
-        // AppGraph.httpClient already installs CloudflareInterceptor once; stacking a second one
-        // causes double challenge waits inside the 15s provider budget.
+        .addInterceptor(CloudflareInterceptor())
         .addInterceptor(ProviderResponseLimitInterceptor(PROVIDER_RESPONSE_MAX_BYTES))
         .connectTimeout(PROVIDER_HTTP_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .readTimeout(PROVIDER_HTTP_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)

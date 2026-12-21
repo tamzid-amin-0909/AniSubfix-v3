@@ -48,7 +48,6 @@ import com.example.data.remote.UpdaterConfigResponse
 import com.example.data.remote.anilist.AniListGraphQlClient
 import com.example.data.remote.anilist.AniListMapper
 import com.example.data.remote.anilist.AniZipEpisodeClient
-import com.example.data.remote.anilist.JikanFillerClient
 import com.example.data.remote.anilist.MalApiClient
 import com.example.data.remote.providers.NativeProviderResult
 import com.example.data.remote.providers.StreamAggregatorRepository
@@ -105,9 +104,8 @@ class AniLabRepository(context: Context) {
     private val hlsDownloader = HlsEpisodeDownloader(appContext, networkModule.mediaOkHttpClient)
 
     private val aniZipClient = AniZipEpisodeClient(networkModule.mediaOkHttpClient)
-    private val jikanClient = JikanFillerClient(networkModule.mediaOkHttpClient)
     private val malApiClient = MalApiClient(networkModule.mediaOkHttpClient)
-    private val aniListClient = AniListGraphQlClient(networkModule.mediaOkHttpClient, aniZipClient, jikanClient, malApiClient)
+    private val aniListClient = AniListGraphQlClient(networkModule.mediaOkHttpClient, aniZipClient, malApiClient)
     private val malSyncClient = MalListSyncClient(networkModule.mediaOkHttpClient, aniListClient)
     private val aniListSyncClient = AniListSyncClient(aniListClient)
     private val streamAggregator = StreamAggregatorRepository(
@@ -685,20 +683,23 @@ class AniLabRepository(context: Context) {
             }
             if (ageRating.equals("All", true) || nsfwOnly || (!isMalSpecialSection && hasSecondaryFilters)) {
                 val fallbackScore = minRating?.let { ((it * 10.0).toInt() - 1).coerceIn(1, 99) }
-                return aniListClient.discoverCatalog(
-                    query = cleanQuery,
-                    genre = genre,
-                    type = type,
-                    status = status,
-                    season = season,
-                    yearFilter = year,
-                    country = country,
-                    minScoreGreater = fallbackScore,
-                    sort = sort,
-                    page = page,
-                    perPage = 30,
-                    adultFilter = adultFilterForAniList
-                )
+                val aniFallback = runCatching {
+                    aniListClient.discoverCatalog(
+                        query = cleanQuery,
+                        genre = genre,
+                        type = type,
+                        status = status,
+                        season = season,
+                        yearFilter = year,
+                        country = country,
+                        minScoreGreater = fallbackScore,
+                        sort = sort,
+                        page = page,
+                        perPage = 30,
+                        adultFilter = adultFilterForAniList
+                    )
+                }.getOrNull()
+                if (aniFallback != null) return aniFallback
             }
             error("MyAnimeList request failed. Tap Retry.")
         }
@@ -723,8 +724,8 @@ class AniLabRepository(context: Context) {
         if (aniResult != null && aniResult.items.isNotEmpty()) {
             return aniResult
         }
-        if (!genre.isNullOrBlank() && !genre.equals("All", true)) {
-            val jikanFallback = malApiClient.searchAnime(
+        if ((!genre.isNullOrBlank() && !genre.equals("All", true)) || isRxAgeRating) {
+            val malFallback = malApiClient.searchAnime(
                 query = cleanQuery,
                 categoryKey = sectionKey,
                 genre = genre,
@@ -741,13 +742,13 @@ class AniLabRepository(context: Context) {
                 page = page,
                 limit = 25
             )
-            if (jikanFallback.succeeded && jikanFallback.items.isNotEmpty()) {
+            if (malFallback.succeeded && malFallback.items.isNotEmpty()) {
                 return CatalogResponse(
-                    items = jikanFallback.items,
-                    totalCount = jikanFallback.totalItems.coerceAtLeast(jikanFallback.items.size),
+                    items = malFallback.items,
+                    totalCount = malFallback.totalItems.coerceAtLeast(malFallback.items.size),
                     availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
-                    currentPage = jikanFallback.currentPage,
-                    hasNextPage = jikanFallback.hasNextPage
+                    currentPage = malFallback.currentPage,
+                    hasNextPage = malFallback.hasNextPage
                 )
             }
         }
@@ -1183,10 +1184,12 @@ class AniLabRepository(context: Context) {
             probing: Boolean = true
         ): StreamDownloadOptions {
             val eligible = servers.filter {
-                it.url.isNotBlank() || it.kind.equals("ondemand", ignoreCase = true)
+                val isEmbed = it.kind.equals("embed", ignoreCase = true) ||
+                    it.kind.equals("iframe", ignoreCase = true) ||
+                    it.url.contains("/embed", ignoreCase = true)
+                !isEmbed && (it.url.isNotBlank() || it.kind.equals("ondemand", ignoreCase = true))
             }.sortedWith(
                 compareBy<StreamServer> { it.kind.equals("ondemand", ignoreCase = true) }
-                    .thenBy { it.kind.equals("embed", ignoreCase = true) || it.kind.equals("iframe", ignoreCase = true) }
             )
             val pickedDirect = eligible.firstOrNull { it.id == selectedId }
                 ?: eligible.firstOrNull { !it.kind.equals("ondemand", true) && it.audioType.equals(requestedAudio, true) }
@@ -1303,7 +1306,7 @@ class AniLabRepository(context: Context) {
                     onlyEnglishAndJapaneseSubs = onlyEnJa,
                     onProgressUpdate = { partial ->
                         val partialDirect = (directServers + partial.servers.filter {
-                            !it.kind.equals("ondemand", ignoreCase = true) && it.url.isNotBlank()
+                            streamAggregator.isDownloadableDirectServer(it)
                         }).distinctBy { "${it.providerId}:${it.audioCode}:${it.url}" }
                         val partialOnDemand = partial.servers.filter { it.kind.equals("ondemand", ignoreCase = true) }
                         val partialSubs = (accumulatedSubs + partial.subtitles)
@@ -1321,7 +1324,7 @@ class AniLabRepository(context: Context) {
                     }
                 )
                 val newDirect = batch.servers.filter {
-                    !it.kind.equals("ondemand", ignoreCase = true) && it.url.isNotBlank()
+                    streamAggregator.isDownloadableDirectServer(it)
                 }
                 directServers = (directServers + newDirect)
                     .distinctBy { "${it.providerId}:${it.audioCode}:${it.url}" }
@@ -1513,7 +1516,8 @@ class AniLabRepository(context: Context) {
                 preferredServerId = targetServerId,
                 subtitles = effectiveSubtitles,
                 requestedAudio = requestedAudio,
-                extraAudioOptions = mergedExtraAudios
+                extraAudioOptions = mergedExtraAudios,
+                excludeEmbeds = true
             )
         } ?: buildQuickProgressOptions(
             servers = effectiveServers,
@@ -1849,35 +1853,48 @@ class AniLabRepository(context: Context) {
                 !srv.url.contains("/embed", ignoreCase = true) &&
                 !srv.url.startsWith("file://", ignoreCase = true)
         }
-        var chosenServer = directServers.firstOrNull { it.id == entity.preferredServerId }
+        val wantDub = entity.audioType.equals("Dub", ignoreCase = true) ||
+            entity.audioType.contains("dub", ignoreCase = true) ||
+            entity.audioType.contains("english", ignoreCase = true)
+        val desiredAudioType = if (wantDub) "Dub" else entity.audioType
+        var chosenServer = directServers.firstOrNull {
+            it.id == entity.preferredServerId &&
+                (desiredAudioType.isBlank() || it.audioType.equals(desiredAudioType, ignoreCase = true))
+        }
 
         if (chosenServer == null && entity.preferredServerId.isNotBlank() && isLiveNormalMode()) {
             val preferredOnDemand = stream.servers.firstOrNull { it.id == entity.preferredServerId }
-            if (preferredOnDemand != null && preferredOnDemand.kind.equals("ondemand", ignoreCase = true)) {
+            if (preferredOnDemand != null && preferredOnDemand.kind.equals("ondemand", ignoreCase = true) &&
+                (desiredAudioType.isBlank() || preferredOnDemand.audioType.equals(desiredAudioType, ignoreCase = true))
+            ) {
                 val resolved = resolveOnDemandStreamServer(entity.animeId, entity.episodeNumber, preferredOnDemand)
                     .getOrNull()
                 if (resolved != null && resolved.subtitles.isNotEmpty()) {
                     collectedSubs += resolved.subtitles
                 }
-                chosenServer = resolved?.servers?.firstOrNull {
-                    it.url.isNotBlank() &&
-                        !it.kind.equals("embed", ignoreCase = true) &&
-                        !it.kind.equals("iframe", ignoreCase = true)
+                chosenServer = resolved?.servers?.firstOrNull { srv ->
+                    streamAggregator.isDownloadableDirectServer(srv) &&
+                        (desiredAudioType.isBlank() || srv.audioType.equals(desiredAudioType, ignoreCase = true))
                 }
             }
         }
 
-        if (chosenServer == null) {
-            chosenServer = directServers.firstOrNull { it.audioType.equals(entity.audioType, ignoreCase = true) }
+        if (chosenServer == null && desiredAudioType.isNotBlank()) {
+            chosenServer = directServers.firstOrNull { it.audioType.equals(desiredAudioType, ignoreCase = true) }
+        }
+
+        if (chosenServer == null && !wantDub) {
+            chosenServer = directServers.firstOrNull { it.id == entity.preferredServerId }
                 ?: directServers.firstOrNull()
         }
 
         if (chosenServer == null && isLiveNormalMode()) {
             val candidates = stream.servers.filter {
                 it.kind.equals("ondemand", ignoreCase = true) &&
-                    it.audioType.equals(entity.audioType, ignoreCase = true)
-            }.ifEmpty {
-                stream.servers.filter { it.kind.equals("ondemand", ignoreCase = true) }
+                    (desiredAudioType.isBlank() || it.audioType.equals(desiredAudioType, ignoreCase = true))
+            }.let { matched ->
+                if (matched.isNotEmpty() || wantDub) matched
+                else stream.servers.filter { it.kind.equals("ondemand", ignoreCase = true) }
             }
             for (lazyCandidate in candidates.take(4)) {
                 val resolved = resolveOnDemandStreamServer(entity.animeId, entity.episodeNumber, lazyCandidate)
@@ -1885,15 +1902,34 @@ class AniLabRepository(context: Context) {
                 if (resolved != null && resolved.subtitles.isNotEmpty()) {
                     collectedSubs += resolved.subtitles
                 }
-                chosenServer = resolved?.servers?.firstOrNull {
-                    it.url.isNotBlank() &&
-                        !it.kind.equals("embed", ignoreCase = true) &&
-                        !it.kind.equals("iframe", ignoreCase = true)
+                chosenServer = resolved?.servers?.firstOrNull { srv ->
+                    streamAggregator.isDownloadableDirectServer(srv) &&
+                        (!wantDub || srv.audioType.equals("Dub", ignoreCase = true))
                 }
                 if (chosenServer != null) break
             }
         }
-        chosenServer ?: error("No direct downloadable stream available for Episode ${entity.episodeNumber}")
+        // Multi-audio HLS fallback: if Dub was requested, check whether preferred/direct HLS server actually has an English/Dub audio track
+        if (chosenServer == null && wantDub) {
+            val cachedAudioTracks = getCachedPlayerAudioTracks(entity.animeId, entity.episodeNumber)
+            val hasMultiAudioDub = cachedAudioTracks.any {
+                it.audioType.equals("Dub", ignoreCase = true) ||
+                    it.language.equals("en", ignoreCase = true) ||
+                    it.language.equals("eng", ignoreCase = true) ||
+                    it.label.contains("english", ignoreCase = true) ||
+                    it.label.contains("dub", ignoreCase = true)
+            }
+            if (hasMultiAudioDub) {
+                chosenServer = directServers.firstOrNull { it.id == entity.preferredServerId }
+                    ?: directServers.firstOrNull {
+                        it.kind.equals("hls", ignoreCase = true) || it.url.contains(".m3u8", ignoreCase = true)
+                    }
+            }
+        }
+        chosenServer ?: error(
+            if (wantDub) "No downloadable Dub stream available for Episode ${entity.episodeNumber}"
+            else "No direct downloadable stream available for Episode ${entity.episodeNumber}"
+        )
 
         if (chosenServer.extraHeaders.isNotEmpty()) {
             downloadExtraHeaders[entity.id] = chosenServer.extraHeaders

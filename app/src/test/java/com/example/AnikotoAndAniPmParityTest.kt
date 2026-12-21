@@ -124,4 +124,63 @@ class AnikotoAndAniPmParityTest {
         assertEquals("", server.referer)
         assertTrue(server.extraHeaders.isEmpty())
     }
+
+    @Test
+    fun `referer-free server never steals another server referer or origin`() {
+        val megaplayServer = com.example.data.model.StreamServer(
+            id = "anikoto_sub_0",
+            name = "AniKoto",
+            quality = "1080p",
+            audioType = "Sub",
+            latencyMs = 100,
+            kind = "hls",
+            url = "https://cdn.megaplay.buzz/master.m3u8",
+            referer = "https://megaplay.buzz/",
+            extraHeaders = mapOf("Referer" to "https://megaplay.buzz/"),
+            providerId = "anikoto",
+            audioCode = "sub"
+        )
+        val aniPmServer = com.example.data.model.StreamServer(
+            id = "anipm_al_sub_0",
+            name = "Ani.pm",
+            quality = "1080p",
+            audioType = "Sub",
+            latencyMs = 120,
+            kind = "hls",
+            url = "https://cdn.settlar.io/master.m3u8",
+            referer = "",
+            extraHeaders = emptyMap(),
+            providerId = "anipm",
+            audioCode = "sub"
+        )
+        val stream = com.example.data.model.EpisodeStreamResponse(
+            animeId = "16498",
+            animeTitle = "Attack on Titan",
+            posterKey = "",
+            accentColor = "#D9232E",
+            episodeNumber = 1,
+            episodeTitle = "Episode 1",
+            durationSeconds = 1440,
+            servers = listOf(megaplayServer, aniPmServer),
+            subtitles = emptyList(),
+            prevEpisodeNumber = null,
+            nextEpisodeNumber = 2,
+            totalAvailableEpisodes = 25
+        )
+
+        val aniPmState = com.example.ui.viewmodel.PlayerUiState(
+            stream = stream,
+            selectedServer = aniPmServer
+        )
+        assertEquals("", aniPmState.effectiveReferer)
+        assertTrue(aniPmState.effectiveHeaders.isEmpty())
+
+        val megaplayState = com.example.ui.viewmodel.PlayerUiState(
+            stream = stream,
+            selectedServer = megaplayServer
+        )
+        assertEquals("https://megaplay.buzz/", megaplayState.effectiveReferer)
+        assertEquals("https://megaplay.buzz/", megaplayState.effectiveHeaders["Referer"])
+        assertEquals("https://megaplay.buzz", megaplayState.effectiveHeaders["Origin"])
+    }
 }

@@ -325,8 +325,7 @@ class SubtitleAndMalCatalogUnitTest {
 
         val client = com.example.data.remote.anilist.AniListGraphQlClient(
             client = mockClient,
-            aniZipClient = com.example.data.remote.anilist.AniZipEpisodeClient(mockClient),
-            jikanFillerClient = com.example.data.remote.anilist.JikanFillerClient(mockClient)
+            aniZipClient = com.example.data.remote.anilist.AniZipEpisodeClient(mockClient)
         )
         val detail = client.fetchAnimeDetail(
             animeId = "mal_21",
@@ -400,8 +399,7 @@ class SubtitleAndMalCatalogUnitTest {
 
         val client = com.example.data.remote.anilist.AniListGraphQlClient(
             client = mockClient,
-            aniZipClient = com.example.data.remote.anilist.AniZipEpisodeClient(mockClient),
-            jikanFillerClient = com.example.data.remote.anilist.JikanFillerClient(mockClient)
+            aniZipClient = com.example.data.remote.anilist.AniZipEpisodeClient(mockClient)
         )
         val detail = client.fetchAnimeDetail(
             animeId = "mal_60123",
@@ -561,8 +559,7 @@ class SubtitleAndMalCatalogUnitTest {
 
         val aniListClient = com.example.data.remote.anilist.AniListGraphQlClient(
             client = mockClient,
-            aniZipClient = com.example.data.remote.anilist.AniZipEpisodeClient(mockClient),
-            jikanFillerClient = com.example.data.remote.anilist.JikanFillerClient(mockClient)
+            aniZipClient = com.example.data.remote.anilist.AniZipEpisodeClient(mockClient)
         )
         val agg = com.example.data.remote.providers.StreamAggregatorRepository(mockClient, aniListClient)
         val finalDone = kotlinx.coroutines.CompletableDeferred<EpisodeStreamResponse>()
@@ -641,8 +638,7 @@ class SubtitleAndMalCatalogUnitTest {
 
         val client = com.example.data.remote.anilist.AniListGraphQlClient(
             client = mockClient,
-            aniZipClient = com.example.data.remote.anilist.AniZipEpisodeClient(mockClient),
-            jikanFillerClient = com.example.data.remote.anilist.JikanFillerClient(mockClient)
+            aniZipClient = com.example.data.remote.anilist.AniZipEpisodeClient(mockClient)
         )
         val feed = client.fetchHomeFeed(hideAdult = true)
         assertEquals(1, feed.spotlight.size)

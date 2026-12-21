@@ -14,9 +14,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -161,6 +163,11 @@ internal class StreamAggregatorRepository(
             !server.kind.equals("embed", ignoreCase = true) &&
             !server.kind.equals("iframe", ignoreCase = true) &&
             !server.kind.equals("ondemand", ignoreCase = true)
+
+    internal fun isDownloadableDirectServer(server: StreamServer): Boolean =
+        isDirectPlayableServer(server) &&
+            !server.url.contains("/embed", ignoreCase = true) &&
+            !server.url.startsWith("file://", ignoreCase = true)
 
     internal suspend fun filterWorkingServers(servers: List<StreamServer>): List<StreamServer> =
         verifyServersBatch(servers)
@@ -1089,7 +1096,7 @@ internal class StreamAggregatorRepository(
         if (now - cached.timestampMs >= CACHE_TTL_MS) return null
         val resp = cached.response
         val direct = resp.servers.filter {
-            isDirectPlayableServer(it) && serverProbeCache[it.url.trim()]?.keep != false
+            isDownloadableDirectServer(it) && serverProbeCache[it.url.trim()]?.keep != false
         }
         if (direct.isEmpty()) return null
         val onDemand = resp.servers.filter { it.kind.equals("ondemand", ignoreCase = true) }
@@ -1101,8 +1108,7 @@ internal class StreamAggregatorRepository(
             servers = (direct + onDemand).distinctBy { "${it.id}_${it.audioCode}" },
             subtitles = filteredSubs,
             triedProviderIds = direct.map { it.providerId.lowercase() }.toSet(),
-            hasDubAvailable = direct.any { it.audioType.equals("Dub", ignoreCase = true) } ||
-                onDemand.any { it.audioType.equals("Dub", ignoreCase = true) }
+            hasDubAvailable = direct.any { it.audioType.equals("Dub", ignoreCase = true) }
         )
     }
 
@@ -1122,7 +1128,6 @@ internal class StreamAggregatorRepository(
         val resolveMedia = resolvedMediaBase.copy(
             totalEpisodes = resolvedMediaBase.totalEpisodes.coerceAtLeast(episodeNumber)
         )
-        val hasMetadataDubHint = (detail?.dubEpisodes ?: summary?.dubEpisodes ?: 0) >= episodeNumber
 
         val triedIds = alreadyTriedProviderIds.map { it.lowercase() }.toMutableSet()
         val workingDirectServers = mutableListOf<StreamServer>()
@@ -1130,7 +1135,7 @@ internal class StreamAggregatorRepository(
         val collectedSubs = mutableListOf<SubtitleTrack>()
 
         fun extractCandidateSubs(rawSubs: List<SubtitleTrack>, verified: List<StreamServer>): List<SubtitleTrack> {
-            val directForRewrite = verified.firstOrNull { isDirectPlayableServer(it) }?.url.orEmpty()
+            val directForRewrite = verified.firstOrNull { isDownloadableDirectServer(it) }?.url.orEmpty()
             return rawSubs.mapNotNull { sub ->
                 val rewritten = if (directForRewrite.isNotBlank()) {
                     ProviderCryptoAndParsers.megaPlaySubtitleOnStreamHost(sub.url, directForRewrite)
@@ -1155,8 +1160,9 @@ internal class StreamAggregatorRepository(
             .filter { spec -> spec.id != "onepace" || resolveMedia.anilistId == 21 }
 
         fun buildCurrentResult(): DownloadServerBatchResult {
-            val hasDubAvailable = hasMetadataDubHint ||
-                workingDirectServers.any { it.audioType.equals("Dub", ignoreCase = true) }
+            val hasDubAvailable = workingDirectServers.any {
+                isDownloadableDirectServer(it) && it.audioType.equals("Dub", ignoreCase = true)
+            }
 
             val readyDirectKeys = workingDirectServers
                 .map { "${it.providerId.lowercase()}:${it.audioCode.lowercase()}" }
@@ -1290,47 +1296,15 @@ internal class StreamAggregatorRepository(
 
         if (clickedPid == null && alreadyTriedProviderIds.isEmpty()) {
             peekCachedEpisodeServers(animeId, episodeNumber, onlyEnglishAndJapaneseSubs)?.let { cached ->
-                val cachedDirect = cached.servers.filter { it.url.isNotBlank() && !it.kind.equals("ondemand", true) }
+                val cachedDirect = cached.servers.filter(::isDownloadableDirectServer)
                 if (cachedDirect.isNotEmpty()) {
                     workingDirectServers += cachedDirect
                     cachedDirect.forEach { srv ->
-                        if (isDirectPlayableServer(srv) && (srv.audioType.equals(requestedAudio, ignoreCase = true) || requestedAudio.isBlank())) {
+                        if (srv.audioType.equals(requestedAudio, ignoreCase = true) || requestedAudio.isBlank()) {
                             workingProvidersThisBatch += srv.providerId.lowercase()
                         }
                     }
                     collectedSubs += cached.subtitles
-                    onProgressUpdate?.invoke(buildCurrentResult())
-                }
-            }
-        }
-
-        // Step 1: Resolve Miruro once (yields all working Miruro direct servers across Sub + Dub + subtitles)
-        val miruroNotTried = "miruro_catalog" !in triedIds &&
-            (resolveMedia.anilistId > 0 || (resolveMedia.malId ?: 0) > 0) &&
-            (clickedPid == null || ProviderCatalog.isMiruro(clickedPid))
-        if (miruroNotTried) {
-            val miruroRes = withTimeoutOrNull(20_000L) {
-                fetchMiruroViaAnililiOrFallback(
-                    anilistId = resolveMedia.anilistId,
-                    malId = resolveMedia.malId,
-                    episodeNumber = episodeNumber,
-                    allowCfPrompt = clickedPid != null && ProviderCatalog.isMiruro(clickedPid)
-                )
-            }
-            if (miruroRes != null && (miruroRes.servers.isNotEmpty() || miruroRes.subtitles.isNotEmpty())) {
-                triedIds += "miruro_catalog"
-                triedIds += ProviderCatalog.miruroKeys
-                val verified = verifyServersBatch(miruroRes.servers)
-                val nonEmptyMiruro = miruroRes.servers.filter { it.url.isNotBlank() }
-                val mergedMiruro = (verified + nonEmptyMiruro).distinctBy { it.url }
-                workingDirectServers += mergedMiruro
-                verified.filter { isDirectPlayableServer(it) }.forEach { srv ->
-                    if (srv.audioType.equals(requestedAudio, ignoreCase = true) || requestedAudio.isBlank()) {
-                        workingProvidersThisBatch += srv.providerId.lowercase()
-                    }
-                }
-                collectedSubs += extractCandidateSubs(miruroRes.subtitles, verified)
-                if (mergedMiruro.isNotEmpty() || collectedSubs.isNotEmpty()) {
                     onProgressUpdate?.invoke(buildCurrentResult())
                 }
             }
@@ -1343,105 +1317,297 @@ internal class StreamAggregatorRepository(
             summary?.ageRating?.startsWith("Rx", ignoreCase = true) == true ||
             summary?.genres?.any { it.equals("Hentai", ignoreCase = true) || it.equals("Erotica", ignoreCase = true) } == true
 
-        // Step 2: Build remaining untried native providers, prioritizing clickedPid first if non-Miruro, or rxPriorityOrder for Rx
-        val remainingNative = buildList {
+        val fastNativeIds = if (isRxOrHentai) {
+            ProviderCatalog.rxPriorityOrder
+        } else {
+            listOf("anipm", "anichan", "zoko", "anikoto", "animeheaven")
+        }
+
+        // Launch Miruro + fast native providers concurrently (matching playback's parallel fan-out)
+        // and stream each provider result sequentially through a Channel so UI updates immediately.
+        val wantsMiruro = !isRxOrHentai &&
+            "miruro_catalog" !in triedIds &&
+            (resolveMedia.anilistId > 0 || (resolveMedia.malId ?: 0) > 0) &&
+            (clickedPid == null || ProviderCatalog.isMiruro(clickedPid))
+
+        val initialNativeSpecs = buildList {
             if (clickedPid != null && clickedPid !in triedIds && !ProviderCatalog.isMiruro(clickedPid)) {
                 catalogSpecs.firstOrNull { it.id.equals(clickedPid, ignoreCase = true) }?.let { add(it) }
-            }
-            if (clickedPid == null) {
-                val candidates = catalogSpecs.filter { spec ->
+            } else if (clickedPid == null) {
+                val fastSet = fastNativeIds.map { it.lowercase() }.toSet()
+                val fastSpecs = fastNativeIds.mapNotNull { fid ->
+                    catalogSpecs.firstOrNull { it.id.equals(fid, ignoreCase = true) }
+                }.filter { spec ->
                     spec.sourceKind != ProviderSourceKind.MIRURO &&
                         spec.id.lowercase() !in triedIds &&
+                        (!requestedAudio.equals("Dub", true) || spec.supportsDub)
+                }
+                val extraSpecs = catalogSpecs.filter { spec ->
+                    val pid = spec.id.lowercase()
+                    spec.sourceKind != ProviderSourceKind.MIRURO &&
+                        pid !in triedIds &&
+                        pid !in fastSet &&
                         (!requestedAudio.equals("Dub", true) || spec.supportsDub) &&
-                        (!isProviderRecentlyFailed(animeId, episodeNumber, spec.id, requestedAudio.lowercase()))
+                        !isProviderRecentlyFailed(animeId, episodeNumber, spec.id, requestedAudio.lowercase())
                 }.sortedWith(
                     compareBy<ProviderDescriptor> { spec ->
                         if (isRxOrHentai) ProviderCatalog.rxPriorityIndex(spec.id) else 0
                     }.thenBy { it.priority }
-                )
-                addAll(candidates)
+                ).take(3)
+                addAll(fastSpecs)
+                addAll(extraSpecs)
+            }
+        }.distinctBy { it.id.lowercase() }
+
+        val maxProbeWallMs = if (clickedPid != null) 25_000L else if (isRxOrHentai) 18_000L else 12_000L
+        val providerTimeoutFor: (String) -> Long = { pid ->
+            when {
+                pid in ProviderCatalog.adultKeys || pid == "animepahe" -> 25_000L
+                pid == "anipm" || pid == "uniquestream" || pid == "2dhive" -> 14_000L
+                else -> 10_000L
             }
         }
 
-        var cursor = 0
-        var waveCount = 0
-        val maxAutoWaves = if (clickedPid != null) 1 else 2
-        val maxProbeWallMs = if (isRxOrHentai) 16_000L else 10_500L
-        while (workingProvidersThisBatch.size < targetWorkingCount &&
-            cursor < remainingNative.size &&
-            (waveCount < maxAutoWaves || (workingDirectServers.isEmpty() && waveCount < 3)) &&
-            (System.currentTimeMillis() - startMs) < maxProbeWallMs
-        ) {
-            waveCount++
-            val needed = (targetWorkingCount - workingProvidersThisBatch.size).coerceIn(1, 5)
-            val waveSize = (needed + 1).coerceAtMost(5)
-            val wave = remainingNative.subList(cursor, (cursor + waveSize).coerceAtMost(remainingNative.size))
-            cursor += wave.size
+        data class ProbeOutcome(
+            val pid: String,
+            val audio: String,
+            val isMiruro: Boolean,
+            val supportsSub: Boolean,
+            val result: NativeProviderResult?
+        )
 
-            val waveResults = coroutineScope {
-                wave.map { spec ->
-                    async {
-                        val pid = spec.id.lowercase()
-                        val audiosToFetch = buildList {
-                            if (spec.supportsSub) add("sub")
-                            if (spec.supportsDub && (clickedOnDemandServer == null || requestedAudio.equals("Dub", true))) {
-                                add("dub")
+        suspend fun mergeOutcome(outcome: ProbeOutcome): Boolean {
+            if (outcome.isMiruro) {
+                triedIds += "miruro_catalog"
+                triedIds += ProviderCatalog.miruroKeys
+                val miruroRes = outcome.result
+                if (miruroRes != null && (miruroRes.servers.isNotEmpty() || miruroRes.subtitles.isNotEmpty())) {
+                    val downloadableMiruro = miruroRes.servers.filter(::isDownloadableDirectServer)
+                    val verified = verifyServersBatch(downloadableMiruro)
+                    val mergedMiruro = (verified + downloadableMiruro).distinctBy { it.url }
+                    workingDirectServers += mergedMiruro
+                    verified.filter(::isDownloadableDirectServer).forEach { srv ->
+                        if (srv.audioType.equals(requestedAudio, ignoreCase = true) || requestedAudio.isBlank()) {
+                            workingProvidersThisBatch += srv.providerId.lowercase()
+                        }
+                    }
+                    collectedSubs += extractCandidateSubs(miruroRes.subtitles, verified)
+                    return mergedMiruro.isNotEmpty() || collectedSubs.isNotEmpty()
+                }
+                return false
+            }
+
+            triedIds += outcome.pid
+            val res = outcome.result
+            if (res == null || res.servers.isEmpty()) {
+                markProviderFailed(animeId, episodeNumber, outcome.pid, outcome.audio)
+                return false
+            }
+            val downloadableOnly = res.servers.filter(::isDownloadableDirectServer)
+            val verified = verifyServersBatch(downloadableOnly)
+            val allResolved = (verified + downloadableOnly).distinctBy { it.url }
+            workingDirectServers += allResolved
+            if (allResolved.isNotEmpty()) {
+                collectedSubs += extractCandidateSubs(res.subtitles, verified)
+            }
+            if (verified.any(::isDownloadableDirectServer)) {
+                if (outcome.audio.equals(requestedAudio, ignoreCase = true) ||
+                    (requestedAudio.equals("Sub", true) && !outcome.supportsSub) ||
+                    requestedAudio.isBlank()
+                ) {
+                    workingProvidersThisBatch += outcome.pid
+                }
+            } else {
+                markProviderFailed(animeId, episodeNumber, outcome.pid, outcome.audio)
+            }
+            return allResolved.isNotEmpty()
+        }
+
+        supervisorScope {
+            val outcomes = Channel<ProbeOutcome>(capacity = Channel.UNLIMITED)
+            val activeJobs = mutableListOf<Job>()
+
+            if (wantsMiruro) {
+                activeJobs += launch {
+                    val miruroRes = withTimeoutOrNull(22_000L) {
+                        fetchMiruroViaAnililiOrFallback(
+                            anilistId = resolveMedia.anilistId,
+                            malId = resolveMedia.malId,
+                            episodeNumber = episodeNumber,
+                            allowCfPrompt = clickedPid != null && ProviderCatalog.isMiruro(clickedPid)
+                        )
+                    }
+                    outcomes.send(
+                        ProbeOutcome(
+                            pid = "miruro_catalog",
+                            audio = requestedAudio.lowercase(),
+                            isMiruro = true,
+                            supportsSub = true,
+                            result = miruroRes
+                        )
+                    )
+                }
+            }
+
+            for (spec in initialNativeSpecs) {
+                val pid = spec.id.lowercase()
+                val audiosToFetch = buildList {
+                    if (spec.supportsSub) add("sub")
+                    if (spec.supportsDub &&
+                        pid != "animeheaven" &&
+                        pid !in ProviderCatalog.adultKeys &&
+                        (clickedOnDemandServer == null || requestedAudio.equals("Dub", true))
+                    ) {
+                        add("dub")
+                    }
+                }.ifEmpty { listOf("sub") }
+                val timeoutMs = providerTimeoutFor(pid)
+                for (audio in audiosToFetch) {
+                    activeJobs += launch {
+                        val res = withTimeoutOrNull(timeoutMs) {
+                            try {
+                                resolveProviderRaw(pid, resolveMedia, episodeNumber, audio, true)
+                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
+                                null
                             }
-                        }.ifEmpty { listOf("sub") }
-                        val timeoutMs = when {
-                            pid in ProviderCatalog.adultKeys || pid == "animepahe" -> 35_000L
-                            pid == "anipm" || pid == "uniquestream" || pid == "2dhive" -> 20_000L
-                            else -> 9_000L
                         }
-                        val subResults = coroutineScope {
-                            audiosToFetch.map { audio ->
-                                async {
-                                    val res = withTimeoutOrNull(timeoutMs) {
-                                        runCatching {
-                                            resolveProviderRaw(pid, resolveMedia, episodeNumber, audio, true)
-                                        }.getOrNull()
-                                    }
-                                    audio to res
-                                }
-                            }.awaitAll()
-                        }
-                        Triple(spec, subResults, pid)
+                        outcomes.send(
+                            ProbeOutcome(
+                                pid = pid,
+                                audio = audio,
+                                isMiruro = false,
+                                supportsSub = spec.supportsSub,
+                                result = res
+                            )
+                        )
                     }
-                }.awaitAll()
+                }
             }
 
-            var addedAnything = false
-            for ((spec, subResults, pid) in waveResults) {
-                triedIds += pid
-                var providerWorkingForRequested = false
-                for ((audio, res) in subResults) {
-                    if (res == null || res.servers.isEmpty()) {
-                        markProviderFailed(animeId, episodeNumber, pid, audio)
-                        continue
-                    }
-                    val verified = verifyServersBatch(res.servers)
-                    val allResolved = (verified + res.servers.filter { it.url.isNotBlank() }).distinctBy { it.url }
-                    workingDirectServers += allResolved
-                    if (allResolved.isNotEmpty()) {
-                        collectedSubs += extractCandidateSubs(res.subtitles, verified)
-                        addedAnything = true
-                    }
-                    if (verified.any { isDirectPlayableServer(it) }) {
-                        if (audio.equals(requestedAudio, ignoreCase = true) ||
-                            (requestedAudio.equals("Sub", true) && !spec.supportsSub)
-                        ) {
-                            providerWorkingForRequested = true
-                        }
-                    } else {
-                        markProviderFailed(animeId, episodeNumber, pid, audio)
-                    }
+            var received = 0
+            val totalExpected = activeJobs.size
+            while (received < totalExpected) {
+                val remainingMs = (maxProbeWallMs - (System.currentTimeMillis() - startMs)).coerceAtLeast(0L)
+                if (remainingMs == 0L && workingDirectServers.isNotEmpty()) break
+                val outcome = if (workingDirectServers.isEmpty()) {
+                    withTimeoutOrNull(remainingMs.coerceAtLeast(1_000L)) { outcomes.receive() }
+                } else {
+                    withTimeoutOrNull(remainingMs) { outcomes.receive() }
+                } ?: break
+                received++
+                val added = mergeOutcome(outcome)
+                if (added) {
+                    onProgressUpdate?.invoke(buildCurrentResult())
                 }
-                if (providerWorkingForRequested) {
-                    workingProvidersThisBatch += pid
+                val hasRequestedWorking = workingDirectServers.any {
+                    isDownloadableDirectServer(it) &&
+                        (requestedAudio.isBlank() || it.audioType.equals(requestedAudio, ignoreCase = true))
+                }
+                if (workingProvidersThisBatch.size >= targetWorkingCount && hasRequestedWorking) {
+                    break
                 }
             }
-            if (addedAnything) {
-                onProgressUpdate?.invoke(buildCurrentResult())
+            activeJobs.forEach { it.cancel() }
+            outcomes.close()
+        }
+
+        // Tier-2 parallel fallback if primary fast fan-out yielded zero downloadable servers (matches playback tier-2)
+        if (clickedPid == null && workingDirectServers.isEmpty()) {
+            val tier2Ids = listOf("hianime", "allanime", "animekai", "sudatchi", "kaa", "animeonsen", "uniquestream", "anizone")
+                .filter { it !in triedIds }
+            if (tier2Ids.isNotEmpty()) {
+                supervisorScope {
+                    val outcomes = Channel<ProbeOutcome>(capacity = Channel.UNLIMITED)
+                    val tier2Jobs = tier2Ids.flatMap { pid ->
+                        val spec = catalogSpecs.firstOrNull { it.id.equals(pid, ignoreCase = true) }
+                        val supportsSub = spec?.supportsSub ?: true
+                        val audios = buildList {
+                            if (supportsSub) add("sub")
+                            if (requestedAudio.equals("Dub", true) && (spec?.supportsDub ?: true)) add("dub")
+                        }.ifEmpty { listOf("sub") }
+                        audios.map { audio ->
+                            launch {
+                                val res = withTimeoutOrNull(6_000L) {
+                                    try {
+                                        resolveProviderRaw(pid, resolveMedia, episodeNumber, audio, true)
+                                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                                        throw ce
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }
+                                outcomes.send(
+                                    ProbeOutcome(
+                                        pid = pid,
+                                        audio = audio,
+                                        isMiruro = false,
+                                        supportsSub = supportsSub,
+                                        result = res
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    var received = 0
+                    while (received < tier2Jobs.size) {
+                        val outcome = withTimeoutOrNull(6_500L) { outcomes.receive() } ?: break
+                        received++
+                        val added = mergeOutcome(outcome)
+                        if (added) {
+                            onProgressUpdate?.invoke(buildCurrentResult())
+                        }
+                        if (workingProvidersThisBatch.size >= targetWorkingCount) break
+                    }
+                    tier2Jobs.forEach { it.cancel() }
+                    outcomes.close()
+                }
+            }
+        }
+
+        // Ensure Dub-capable fallback providers run if Dub was requested and none found yet
+        if (clickedPid == null &&
+            requestedAudio.equals("Dub", true) &&
+            workingDirectServers.none { isDownloadableDirectServer(it) && it.audioType.equals("Dub", ignoreCase = true) }
+        ) {
+            val dubFallbacks = listOf("hianime", "allanime", "animekai").filter { pid ->
+                workingDirectServers.none { it.providerId.equals(pid, ignoreCase = true) && it.audioType.equals("Dub", true) }
+            }
+            if (dubFallbacks.isNotEmpty()) {
+                supervisorScope {
+                    val outcomes = Channel<ProbeOutcome>(capacity = Channel.UNLIMITED)
+                    val dubJobs = dubFallbacks.map { pid ->
+                        launch {
+                            val res = withTimeoutOrNull(5_000L) {
+                                try {
+                                    resolveProviderRaw(pid, resolveMedia, episodeNumber, "dub", true)
+                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                    throw ce
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            }
+                            outcomes.send(
+                                ProbeOutcome(
+                                    pid = pid,
+                                    audio = "dub",
+                                    isMiruro = false,
+                                    supportsSub = true,
+                                    result = res
+                                )
+                            )
+                        }
+                    }
+                    repeat(dubJobs.size) {
+                        val outcome = withTimeoutOrNull(5_500L) { outcomes.receive() } ?: return@repeat
+                        if (mergeOutcome(outcome)) {
+                            onProgressUpdate?.invoke(buildCurrentResult())
+                        }
+                    }
+                    dubJobs.forEach { it.cancel() }
+                    outcomes.close()
+                }
             }
         }
 

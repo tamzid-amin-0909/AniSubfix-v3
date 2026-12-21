@@ -184,8 +184,7 @@ class DownloadAndCacheUnitTest {
             okHttpClient = client,
             aniListClient = com.example.data.remote.anilist.AniListGraphQlClient(
                 client = client,
-                aniZipClient = com.example.data.remote.anilist.AniZipEpisodeClient(client),
-                jikanFillerClient = com.example.data.remote.anilist.JikanFillerClient(client)
+                aniZipClient = com.example.data.remote.anilist.AniZipEpisodeClient(client)
             )
         )
         val candidates = listOf(

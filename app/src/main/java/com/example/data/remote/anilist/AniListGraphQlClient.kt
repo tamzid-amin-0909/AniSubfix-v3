@@ -41,7 +41,6 @@ import java.util.concurrent.TimeUnit
 class AniListGraphQlClient(
     private val client: OkHttpClient,
     private val aniZipClient: AniZipEpisodeClient,
-    private val jikanFillerClient: JikanFillerClient,
     private val malApiClient: MalApiClient = MalApiClient(client),
     private val endpoint: String = ANILIST_URL
 ) {
@@ -274,7 +273,17 @@ class AniListGraphQlClient(
         adultFilter: Boolean? = null
     ): CatalogResponse {
         val cleanQuery = query?.trim()?.takeIf { it.isNotEmpty() }
-        val (officialGenre, tagFilters) = mapGenreOrTagFilter(genre)
+        val cleanGenre = genre?.trim()?.takeIf { it.isNotBlank() && !it.equals("All", ignoreCase = true) }
+        val (officialGenre, tagFilters) = mapGenreOrTagFilter(cleanGenre)
+        if (cleanGenre != null && officialGenre == null && tagFilters.isEmpty()) {
+            return CatalogResponse(
+                items = emptyList(),
+                totalCount = 0,
+                availableGenres = cachedGenres.ifEmpty { AniListMapper.DEFAULT_ANILIST_GENRES },
+                currentPage = page,
+                hasNextPage = false
+            )
+        }
         val formatEnum = mapFormatEnum(type)
         val statusEnum = mapStatusEnum(status)
         val seasonEnum = mapSeasonEnum(season)
@@ -423,12 +432,7 @@ class AniListGraphQlClient(
                             )
                         }
                     }
-                    val fillerDeferred = async {
-                        if (!skipSlowEnrichment) {
-                            withTimeoutOrNull(1_800L) { jikanFillerClient.fetchFillerEpisodes(targetMalId) } ?: emptySet()
-                        } else emptySet()
-                    }
-                    Triple(malDeferred.await(), aniDeferred.await(), fillerDeferred.await())
+                    Triple(malDeferred.await(), aniDeferred.await(), emptySet<Int>())
                 }
                 if (malFull != null) {
                     val response = mergeMalAndAniListDetail(
@@ -476,19 +480,7 @@ class AniListGraphQlClient(
                 forceRefresh = forceRefresh
             )
             if (malFull != null) {
-                val fillers = if (!skipSlowEnrichment) {
-                    withTimeoutOrNull(2_000L) { jikanFillerClient.fetchFillerEpisodes(fallbackMalId) } ?: emptySet()
-                } else emptySet()
-                val enrichedDetail = if (fillers.isNotEmpty()) {
-                    malFull.detail.copy(
-                        id = animeId,
-                        episodes = malFull.detail.episodes.map { ep ->
-                            if (ep.number in fillers) ep.copy(isFiller = true) else ep
-                        }
-                    )
-                } else {
-                    malFull.detail.copy(id = animeId)
-                }
+                val enrichedDetail = malFull.detail.copy(id = animeId)
                 val response = AnimeDetailResponse(anime = enrichedDetail, related = malFull.related)
                 cacheDetail(animeId, response)
                 return response
@@ -584,23 +576,16 @@ class AniListGraphQlClient(
                     }
                 }
                 val malSequentialDeferred = async {
-                    if (!includeMalQuickMeta) return@async (emptySet<Int>() to null)
-                    val mId = aniListMalId ?: return@async (emptySet<Int>() to null)
-                    val quick = withTimeoutOrNull(4_500L) { malApiClient.fetchQuickMeta(mId) }
-                    val epFillers = withTimeoutOrNull(2_000L) { jikanFillerClient.fetchFillerEpisodes(mId) } ?: emptySet()
-                    epFillers to quick
+                    if (!includeMalQuickMeta) return@async null
+                    val mId = aniListMalId ?: return@async null
+                    withTimeoutOrNull(4_500L) { malApiClient.fetchQuickMeta(mId) }
                 }
                 val zipResult = zipDeferred.await()
-                var (fillerResult, malResult) = malSequentialDeferred.await()
-                if (includeMalQuickMeta && aniListMalId == null && zipResult.malId != null) {
-                    if (malResult == null) {
-                        malResult = withTimeoutOrNull(3_000L) { malApiClient.fetchQuickMeta(zipResult.malId) }
-                    }
-                    if (fillerResult.isEmpty()) {
-                        fillerResult = withTimeoutOrNull(1_800L) { jikanFillerClient.fetchFillerEpisodes(zipResult.malId) } ?: emptySet()
-                    }
+                var malResult = malSequentialDeferred.await()
+                if (includeMalQuickMeta && aniListMalId == null && zipResult.malId != null && malResult == null) {
+                    malResult = withTimeoutOrNull(3_000L) { malApiClient.fetchQuickMeta(zipResult.malId) }
                 }
-                Triple(zipResult, fillerResult, malResult)
+                Triple(zipResult, emptySet<Int>(), malResult)
             }
         }
 
@@ -758,11 +743,7 @@ class AniListGraphQlClient(
                 withTimeoutOrNull(2_800L) { aniZipClient.fetchMappings(aniListId) }
             } else null
         }
-        val fillerDeferred = async {
-            if (malId != null && malId > 0) {
-                withTimeoutOrNull(2_400L) { jikanFillerClient.fetchFillerEpisodes(malId) }
-            } else null
-        }
+        val fillerDeferred = async<Set<Int>?> { null }
         val malMetaDeferred = async {
             if (malId != null && malId > 0 && base.anime.ageRating == "PG-13") {
                 withTimeoutOrNull(3_200L) { malApiClient.fetchQuickMeta(malId) }
@@ -1358,12 +1339,13 @@ class AniListGraphQlClient(
         val normalizedAlias = when (clean.lowercase(Locale.US)) {
             "dark fantasy" -> "Fantasy"
             "suspense" -> "Thriller"
-            "scifi" -> "Sci-Fi"
+            "scifi", "sci fi" -> "Sci-Fi"
             "boys love", "yaoi" -> "Boys' Love"
             "girls love", "yuri" -> "Girls' Love"
             "erotica" -> "Ecchi"
             "avant garde", "dementia" -> "Psychological"
             "magic" -> "Fantasy"
+            "magical girl", "magical girls" -> "Mahou Shoujo"
             "boys' love" -> "Boys' Love"
             "girls' love" -> "Girls' Love"
             else -> clean
@@ -1375,21 +1357,21 @@ class AniListGraphQlClient(
             return official to emptyList()
         }
         val tags = when (normalizedAlias.lowercase(Locale.US)) {
-            "gourmet" -> listOf("Food")
+            "gourmet", "food" -> listOf("Food")
             "school" -> listOf("School")
             "shounen" -> listOf("Shounen")
             "shoujo" -> listOf("Shoujo")
             "seinen" -> listOf("Seinen")
             "josei" -> listOf("Josei")
             "kids" -> listOf("Kids")
-            "harem" -> listOf("Male Harem")
-            "reverse harem" -> listOf("Female Harem")
-            "time travel" -> listOf("Time Manipulation")
-            "video game", "game" -> listOf("Video Games")
-            "work life", "workplace" -> listOf("Work")
-            "team sports", "combat sports" -> listOf("Athletics")
+            "harem", "male harem" -> listOf("Male Harem")
+            "reverse harem", "female harem" -> listOf("Female Harem")
+            "time travel", "time manipulation" -> listOf("Time Manipulation")
+            "video game", "video games", "game" -> listOf("Video Games")
+            "work life", "workplace", "work" -> listOf("Work")
+            "team sports", "combat sports", "athletics" -> listOf("Athletics")
             "racing", "cars" -> listOf("Cars")
-            "super power" -> listOf("Super Power")
+            "super power", "superpower" -> listOf("Super Power")
             "martial arts" -> listOf("Martial Arts")
             "historical" -> listOf("Historical")
             "military" -> listOf("Military")
@@ -1403,25 +1385,25 @@ class AniListGraphQlClient(
             "gore" -> listOf("Gore")
             "survival" -> listOf("Survival")
             "reincarnation" -> listOf("Reincarnation")
-            "love polygon" -> listOf("Love Triangle")
-            "cgdct" -> listOf("Cute Girls Doing Cute Things")
-            "idols (female)", "idols (male)", "idols" -> listOf("Idol")
+            "love polygon", "love triangle" -> listOf("Love Triangle")
+            "cgdct", "cute girls doing cute things" -> listOf("Cute Girls Doing Cute Things")
+            "idols (female)", "idols (male)", "idols", "idol" -> listOf("Idol")
             "otaku culture" -> listOf("Otaku Culture")
-            "medical" -> listOf("Medicine")
-            "organized crime" -> listOf("Crime")
-            "performing arts", "showbiz" -> listOf("Acting")
+            "medical", "medicine" -> listOf("Medicine")
+            "organized crime", "crime" -> listOf("Crime")
+            "performing arts", "showbiz", "acting" -> listOf("Acting")
             "urban fantasy" -> listOf("Urban Fantasy")
             "villainess" -> listOf("Villainess")
             "crossdressing" -> listOf("Crossdressing")
             "delinquents" -> listOf("Delinquents")
             "educational" -> listOf("Educational")
-            "high stakes game", "strategy game" -> listOf("Card Battle")
-            "anthropomorphic" -> listOf("Kemonomimi")
+            "high stakes game", "strategy game", "card battle" -> listOf("Card Battle")
+            "anthropomorphic", "kemonomimi" -> listOf("Kemonomimi")
             "iyashikei" -> listOf("Iyashikei")
-            "gag humor" -> listOf("Slapstick")
-            "pets" -> listOf("Animals")
-            "visual arts" -> listOf("Drawing")
-            "romantic subtext" -> listOf("Unrequited Love")
+            "gag humor", "slapstick" -> listOf("Slapstick")
+            "pets", "animals" -> listOf("Animals")
+            "visual arts", "drawing" -> listOf("Drawing")
+            "romantic subtext", "unrequited love" -> listOf("Unrequited Love")
             "award winning" -> emptyList()
             else -> listOf(normalizedAlias)
         }
