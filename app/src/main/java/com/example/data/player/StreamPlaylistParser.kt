@@ -324,7 +324,8 @@ object StreamPlaylistParser {
         subtitles: List<SubtitleTrack>,
         requestedAudio: String = "",
         extraAudioOptions: List<DetectedAudioOption> = emptyList(),
-        excludeEmbeds: Boolean = false
+        excludeEmbeds: Boolean = false,
+        scopeAudioToActiveServer: Boolean = false
     ): StreamDownloadOptions = withContext(Dispatchers.IO) {
         val eligibleServers = servers.filter {
             val isEmbed = it.kind.equals("embed", ignoreCase = true) ||
@@ -349,8 +350,12 @@ object StreamPlaylistParser {
             ?: audioMatchedDirect.firstOrNull()
             ?: validDirectServers.firstOrNull()
 
-        val inferredAudios = eligibleServers.flatMap { inferServerAudioOptions(it) }
-        val defaultAudios = mergeAudioOptions(inferredAudios, extraAudioOptions)
+        val inferredAudios = if (scopeAudioToActiveServer) {
+            activeServer?.let { inferServerAudioOptions(it) }.orEmpty()
+        } else {
+            eligibleServers.flatMap { inferServerAudioOptions(it) }
+        }
+        val defaultAudios = mergeAudioOptions(inferredAudios, if (scopeAudioToActiveServer) emptyList() else extraAudioOptions)
             .ifEmpty {
                 listOf(DetectedAudioOption(label = "Japanese (Sub)", audioType = "Sub", language = "ja"))
             }
@@ -432,7 +437,16 @@ object StreamPlaylistParser {
             )
         }
 
-        val mergedAudios = mergeAudioOptions(defaultAudios, parsed?.audioTracks.orEmpty())
+        val mergedAudios = if (scopeAudioToActiveServer) {
+            val manifestAudios = parsed?.audioTracks.orEmpty()
+            if (manifestAudios.isNotEmpty()) {
+                manifestAudios
+            } else {
+                defaultAudios
+            }
+        } else {
+            mergeAudioOptions(defaultAudios, parsed?.audioTracks.orEmpty())
+        }
 
         val rawMergedSubs = (baseSubs + (parsed?.subtitleTracks?.map {
             it.copy(referer = activeServer.referer, headers = activeServer.extraHeaders)

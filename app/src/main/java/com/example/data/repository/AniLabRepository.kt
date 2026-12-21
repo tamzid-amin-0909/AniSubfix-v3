@@ -36,6 +36,7 @@ import com.example.data.download.SubtitleDownloadTarget
 import com.example.data.player.StreamPlaylistParser
 import com.example.data.player.SubtitleValidator
 import com.example.data.player.VttSubtitleParser
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.last
 import com.example.BuildConfig
@@ -123,6 +124,7 @@ class AniLabRepository(context: Context) {
     private val downloadProbeSessions = ConcurrentHashMap<String, DownloadProbeSession>()
 
     private val playerAudioTrackCache = ConcurrentHashMap<String, List<com.example.data.model.DetectedAudioOption>>()
+    private val playerSubtitleCache = ConcurrentHashMap<String, List<SubtitleTrack>>()
 
     init {
         com.example.data.remote.providers.FlixcloudResolver.attachContext(appContext)
@@ -145,6 +147,33 @@ class AniLabRepository(context: Context) {
         episodeNumber: Int
     ): List<com.example.data.model.DetectedAudioOption> =
         playerAudioTrackCache["$animeId:$episodeNumber"].orEmpty()
+
+    fun cachePlayerSubtitles(
+        animeId: String,
+        episodeNumber: Int,
+        tracks: List<SubtitleTrack>
+    ) {
+        val usable = tracks.filter { !it.code.equals("OFF", true) && it.url.isNotBlank() }
+        if (usable.isEmpty()) return
+        val key = "$animeId:$episodeNumber"
+        val existing = playerSubtitleCache[key].orEmpty()
+        playerSubtitleCache[key] = mergeUniqueSubtitles(existing, usable)
+    }
+
+    fun getCachedPlayerSubtitles(
+        animeId: String,
+        episodeNumber: Int
+    ): List<SubtitleTrack> =
+        playerSubtitleCache["$animeId:$episodeNumber"].orEmpty()
+
+    internal fun mergeUniqueSubtitles(
+        base: List<SubtitleTrack>,
+        extra: List<SubtitleTrack>
+    ): List<SubtitleTrack> {
+        return (base + extra)
+            .filter { !it.code.equals("OFF", ignoreCase = true) && it.url.isNotBlank() }
+            .distinctBy { VttSubtitleParser.normalizeSubtitleUrl(it.url).ifBlank { "${it.code}|${it.language}" } }
+    }
 
     private data class DownloadProbeSession(
         val directServers: List<StreamServer>,
@@ -1164,13 +1193,36 @@ class AniLabRepository(context: Context) {
         probeDownloadOptionsProgressive(animeId, episodeNumber, preferredServerId, requestedAudio).last()
     }
 
+    internal fun filterDownloadEligibleServers(
+        servers: List<StreamServer>,
+        onlyReady: Boolean
+    ): List<StreamServer> {
+        return servers.filter { srv ->
+            val isEmbed = srv.kind.equals("embed", ignoreCase = true) ||
+                srv.kind.equals("iframe", ignoreCase = true) ||
+                srv.url.contains("/embed", ignoreCase = true) ||
+                srv.url.startsWith("file://", ignoreCase = true)
+            if (isEmbed) return@filter false
+            if (onlyReady) {
+                streamAggregator.isDownloadableDirectServer(srv)
+            } else {
+                streamAggregator.isDownloadableDirectServer(srv) ||
+                    srv.kind.equals("ondemand", ignoreCase = true)
+            }
+        }.sortedWith(
+            compareBy<StreamServer> { it.kind.equals("ondemand", ignoreCase = true) }
+        )
+    }
+
     fun probeDownloadOptionsProgressive(
         animeId: String,
         episodeNumber: Int,
         preferredServerId: String = "",
         requestedAudio: String = "Sub"
-    ): Flow<StreamDownloadOptions> = flow {
-        val onlyEnJa = prefsRepo.preferencesFlow.first().onlyEnglishAndJapaneseSubs
+    ): Flow<StreamDownloadOptions> = channelFlow {
+        val prefs = prefsRepo.preferencesFlow.first()
+        val onlyEnJa = prefs.onlyEnglishAndJapaneseSubs
+        val onlyReadyMode = prefs.showOnlyReadyOrEmbedServers
         val sessionKey = "$animeId:$episodeNumber"
         var effectiveServers: List<StreamServer>
         var effectiveSubtitles: List<SubtitleTrack>
@@ -1180,34 +1232,25 @@ class AniLabRepository(context: Context) {
             servers: List<StreamServer>,
             subtitles: List<SubtitleTrack>,
             selectedId: String,
-            sessionAudios: List<com.example.data.model.DetectedAudioOption> = emptyList(),
             probing: Boolean = true
         ): StreamDownloadOptions {
-            val eligible = servers.filter {
-                val isEmbed = it.kind.equals("embed", ignoreCase = true) ||
-                    it.kind.equals("iframe", ignoreCase = true) ||
-                    it.url.contains("/embed", ignoreCase = true)
-                !isEmbed && (it.url.isNotBlank() || it.kind.equals("ondemand", ignoreCase = true))
-            }.sortedWith(
-                compareBy<StreamServer> { it.kind.equals("ondemand", ignoreCase = true) }
-            )
+            val eligible = filterDownloadEligibleServers(servers, onlyReady = onlyReadyMode)
             val pickedDirect = eligible.firstOrNull { it.id == selectedId }
                 ?: eligible.firstOrNull { !it.kind.equals("ondemand", true) && it.audioType.equals(requestedAudio, true) }
                 ?: eligible.firstOrNull { !it.kind.equals("ondemand", true) }
                 ?: eligible.firstOrNull()
-            val inferredAudios = eligible.flatMap { StreamPlaylistParser.inferServerAudioOptions(it) }
-            val cachedPlayerAudios = getCachedPlayerAudioTracks(animeId, episodeNumber)
-            val extraAudios = StreamPlaylistParser.mergeAudioOptions(sessionAudios, cachedPlayerAudios)
-            val audios = StreamPlaylistParser.mergeAudioOptions(inferredAudios, extraAudios)
-                .ifEmpty {
-                    listOf(
-                        com.example.data.model.DetectedAudioOption(
-                            label = "Japanese (Sub)",
-                            audioType = "Sub",
-                            language = "ja"
-                        )
+            // Strictly scope audio tracks to the currently selected server so unrelated providers never leak phantom languages.
+            val audios = if (pickedDirect != null) {
+                StreamPlaylistParser.inferServerAudioOptions(pickedDirect)
+            } else {
+                listOf(
+                    com.example.data.model.DetectedAudioOption(
+                        label = "Japanese (Sub)",
+                        audioType = "Sub",
+                        language = "ja"
                     )
-                }
+                )
+            }
             val rawSubs = buildList {
                 add(com.example.data.model.DetectedSubtitleOption(id = "SUB_OFF", label = "Off", language = "off", url = ""))
                 subtitles.filter { !it.code.equals("OFF", true) && it.url.isNotBlank() }.forEach { sub ->
@@ -1245,7 +1288,7 @@ class AniLabRepository(context: Context) {
             val existing = downloadProbeSessions[sessionKey]?.takeIf {
                 now - it.timestampMs < 10 * 60_000L
             }
-            val clickedOnDemand = if (preferredServerId.isNotBlank()) {
+            val clickedOnDemand = if (!onlyReadyMode && preferredServerId.isNotBlank()) {
                 existing?.onDemandServers?.firstOrNull { it.id == preferredServerId }
                     ?: if (preferredServerId.startsWith("ondemand_", ignoreCase = true)) {
                         val rawPid = preferredServerId.removePrefix("ondemand_").substringBefore("_")
@@ -1265,116 +1308,86 @@ class AniLabRepository(context: Context) {
                 null
             }
 
-            val needInitialBatch = existing == null || existing.directServers.isEmpty()
-            val needOnDemandBatch = clickedOnDemand != null &&
-                clickedOnDemand.kind.equals("ondemand", ignoreCase = true)
-            val needDubBatch = existing != null &&
-                requestedAudio.equals("Dub", ignoreCase = true) &&
-                existing.directServers.none { it.audioType.equals("Dub", ignoreCase = true) } &&
-                existing.onDemandServers.any { it.audioType.equals("Dub", ignoreCase = true) }
-
             var directServers = existing?.directServers.orEmpty()
-            var onDemandServers = existing?.onDemandServers.orEmpty()
-            var accumulatedSubs = existing?.subtitles.orEmpty()
-            var triedIds = existing?.triedProviderIds.orEmpty()
+            var onDemandServers = if (onlyReadyMode) emptyList() else existing?.onDemandServers.orEmpty()
             var probedHlsUrls = existing?.probedHlsUrls.orEmpty()
-            var hasDubAvailable = existing?.hasDubAvailable ?: false
-            var scannedAudioOptions = existing?.audioOptions.orEmpty()
+            val cachedPlayerSubs = getCachedPlayerSubtitles(animeId, episodeNumber)
+            var accumulatedSubs = mergeUniqueSubtitles(
+                base = existing?.subtitles.orEmpty(),
+                extra = cachedPlayerSubs
+            )
+            val needInitialFetch = existing == null || directServers.isEmpty()
 
-            if (existing != null &&
-                (needInitialBatch || needOnDemandBatch || needDubBatch) &&
-                (existing.directServers.isNotEmpty() || existing.onDemandServers.isNotEmpty())
-            ) {
-                emit(
+            if (existing != null && (directServers.isNotEmpty() || onDemandServers.isNotEmpty())) {
+                send(
                     buildQuickProgressOptions(
                         servers = (directServers + onDemandServers).distinctBy { "${it.id}_${it.audioCode}" },
-                        subtitles = accumulatedSubs,
+                        subtitles = VttSubtitleParser.filterSubtitlesForMenu(accumulatedSubs, onlyEnJa),
                         selectedId = targetServerId,
-                        sessionAudios = scannedAudioOptions
+                        probing = needInitialFetch || clickedOnDemand != null
                     )
                 )
             }
 
-            if (needInitialBatch || needOnDemandBatch || needDubBatch) {
-                val batch = streamAggregator.resolveDownloadServerBatch(
+            // Use the exact same streamAggregator.getEpisodeStream backend as video playback,
+            // filtering strictly to non-embed (and ready-only when showOnlyReadyOrEmbedServers is ON).
+            if (needInitialFetch) {
+                val stream = streamAggregator.getEpisodeStream(
                     animeId = animeId,
                     episodeNumber = episodeNumber,
-                    alreadyTriedProviderIds = triedIds,
-                    clickedOnDemandServer = clickedOnDemand,
-                    requestedAudio = requestedAudio.ifBlank { "Sub" },
-                    targetWorkingCount = 5,
+                    showAdultServers = true,
                     onlyEnglishAndJapaneseSubs = onlyEnJa,
-                    onProgressUpdate = { partial ->
-                        val partialDirect = (directServers + partial.servers.filter {
-                            streamAggregator.isDownloadableDirectServer(it)
-                        }).distinctBy { "${it.providerId}:${it.audioCode}:${it.url}" }
-                        val partialOnDemand = partial.servers.filter { it.kind.equals("ondemand", ignoreCase = true) }
-                        val partialSubs = (accumulatedSubs + partial.subtitles)
-                            .distinctBy { VttSubtitleParser.normalizeSubtitleUrl(it.url).ifBlank { "${it.code}|${it.language}" } }
-                        if (partialDirect.isNotEmpty() || partialOnDemand.isNotEmpty()) {
-                            emit(
+                    onProgressiveUpdate = { partial ->
+                        val partialEligible = filterDownloadEligibleServers(partial.servers, onlyReady = onlyReadyMode)
+                        val partialDirect = partialEligible.filter { streamAggregator.isDownloadableDirectServer(it) }
+                        if (partialDirect.isNotEmpty() || partialEligible.isNotEmpty()) {
+                            val partialMergedSubs = VttSubtitleParser.filterSubtitlesForMenu(
+                                tracks = mergeUniqueSubtitles(accumulatedSubs, partial.subtitles),
+                                onlyEnJa = onlyEnJa
+                            )
+                            trySend(
                                 buildQuickProgressOptions(
-                                    servers = (partialDirect + partialOnDemand).distinctBy { "${it.id}_${it.audioCode}" },
-                                    subtitles = partialSubs,
+                                    servers = partialEligible.distinctBy { "${it.id}_${it.audioCode}" },
+                                    subtitles = partialMergedSubs,
                                     selectedId = targetServerId,
-                                    sessionAudios = scannedAudioOptions
+                                    probing = true
                                 )
                             )
                         }
                     }
                 )
-                val newDirect = batch.servers.filter {
-                    streamAggregator.isDownloadableDirectServer(it)
-                }
-                directServers = (directServers + newDirect)
+                val eligibleFromStream = filterDownloadEligibleServers(stream.servers, onlyReady = onlyReadyMode)
+                directServers = eligibleFromStream
+                    .filter { streamAggregator.isDownloadableDirectServer(it) }
                     .distinctBy { "${it.providerId}:${it.audioCode}:${it.url}" }
-                triedIds = triedIds + batch.triedProviderIds
-                hasDubAvailable = hasDubAvailable || batch.hasDubAvailable ||
-                    directServers.any { it.audioType.equals("Dub", ignoreCase = true) }
-
-                val directKeys = directServers
-                    .map { "${it.providerId.lowercase()}:${it.audioCode.lowercase()}" }
-                    .toSet()
-                val batchOnDemand = batch.servers.filter { it.kind.equals("ondemand", ignoreCase = true) }
-                onDemandServers = if (needInitialBatch) {
-                    batchOnDemand
+                onDemandServers = if (onlyReadyMode) {
+                    emptyList()
                 } else {
-                    (batchOnDemand + onDemandServers)
+                    eligibleFromStream
+                        .filter { it.kind.equals("ondemand", ignoreCase = true) }
                         .distinctBy { it.id }
-                        .filterNot { srv ->
-                            val pid = srv.providerId.lowercase()
-                            val ac = srv.audioCode.lowercase()
-                            "$pid:$ac" in directKeys ||
-                                (pid == clickedOnDemand?.providerId?.lowercase() && "$pid:$ac" !in directKeys)
-                        }
                 }
-                if (directServers.isNotEmpty()) {
-                    onDemandServers = onDemandServers.filterNot { srv ->
-                        val pid = srv.providerId.lowercase()
-                        val ac = srv.audioCode.lowercase()
-                        pid in triedIds || "$pid:$ac" in directKeys
-                    }
-                }
+                accumulatedSubs = mergeUniqueSubtitles(accumulatedSubs, stream.subtitles)
+            }
 
-                accumulatedSubs = (accumulatedSubs + batch.subtitles)
-                    .distinctBy { VttSubtitleParser.normalizeSubtitleUrl(it.url).ifBlank { "${it.code}|${it.language}" } }
-
-                if (clickedOnDemand != null) {
-                    val clickedPid = clickedOnDemand.providerId.ifBlank {
-                        clickedOnDemand.id.removePrefix("ondemand_").substringBefore("_")
-                    }.lowercase()
-                    targetServerId = directServers.firstOrNull {
-                        it.providerId.equals(clickedPid, ignoreCase = true) &&
+            if (clickedOnDemand != null && !onlyReadyMode) {
+                val resolved = resolveOnDemandStreamServer(animeId, episodeNumber, clickedOnDemand).getOrNull()
+                if (resolved != null) {
+                    val newDirect = resolved.servers.filter { streamAggregator.isDownloadableDirectServer(it) }
+                    if (newDirect.isNotEmpty()) {
+                        directServers = (newDirect + directServers)
+                            .distinctBy { "${it.providerId}:${it.audioCode}:${it.url}" }
+                        targetServerId = newDirect.firstOrNull {
                             it.audioType.equals(requestedAudio, ignoreCase = true)
-                    }?.id ?: directServers.firstOrNull {
-                        it.providerId.equals(clickedPid, ignoreCase = true)
-                    }?.id ?: newDirect.firstOrNull {
-                        it.audioType.equals(requestedAudio, ignoreCase = true)
-                    }?.id ?: newDirect.firstOrNull()?.id ?: ""
+                        }?.id ?: newDirect.first().id
+                        onDemandServers = onDemandServers.filterNot { it.id == clickedOnDemand.id }
+                    }
+                    if (resolved.subtitles.isNotEmpty()) {
+                        accumulatedSubs = mergeUniqueSubtitles(accumulatedSubs, resolved.subtitles)
+                    }
                 }
             }
 
-            // Pick an active direct server matching requestedAudio if targetServerId is missing/incompatible
             val selectedDirect = directServers.firstOrNull { it.id == targetServerId }
                 ?: directServers.firstOrNull { it.audioType.equals(requestedAudio, ignoreCase = true) }
                 ?: directServers.firstOrNull()
@@ -1382,67 +1395,34 @@ class AniLabRepository(context: Context) {
                 targetServerId = selectedDirect.id
             }
 
-            // Scan HLS master manifests across Sub + Dub direct servers
-            // so embedded #EXT-X-MEDIA:TYPE=SUBTITLES and TYPE=AUDIO tracks appear immediately on first load
-            val hlsCandidates = buildList {
-                if (selectedDirect != null &&
-                    (selectedDirect.kind.equals("hls", true) || selectedDirect.url.contains(".m3u8", true)) &&
-                    selectedDirect.url !in probedHlsUrls
-                ) {
-                    add(selectedDirect)
-                }
-                val dubHls = directServers.firstOrNull {
-                    it.id != selectedDirect?.id &&
-                        it.audioType.equals("Dub", ignoreCase = true) &&
-                        (it.kind.equals("hls", true) || it.url.contains(".m3u8", true)) &&
-                        it.url !in probedHlsUrls
-                }
-                if (dubHls != null) add(dubHls)
-                directServers
-                    .filter {
-                        it.id != selectedDirect?.id &&
-                            it.id != dubHls?.id &&
-                            (it.kind.equals("hls", true) || it.url.contains(".m3u8", true)) &&
-                            it.url !in probedHlsUrls
-                    }
-                    .take(2)
-                    .forEach { add(it) }
-            }
-            if (hlsCandidates.isNotEmpty()) {
+            // Scan HLS master manifests across ready direct servers strictly for #EXT-X-MEDIA:TYPE=SUBTITLES
+            // (never merge their audio tracks into audioOptions so audio stays strictly scoped to the selected server).
+            val subtitleScanCandidates = directServers.filter { srv ->
+                (srv.kind.equals("hls", ignoreCase = true) || srv.url.contains(".m3u8", ignoreCase = true)) &&
+                    srv.url.isNotBlank() &&
+                    !srv.url.startsWith("file://", ignoreCase = true) &&
+                    srv.url !in probedHlsUrls
+            }.take(6)
+            if (subtitleScanCandidates.isNotEmpty()) {
                 val scannedMasters = coroutineScope {
-                    hlsCandidates.map { srv ->
+                    subtitleScanCandidates.map { srv ->
                         async {
                             srv to withTimeoutOrNull(3_500L) {
                                 StreamPlaylistParser.fetchAndParseHlsMaster(
                                     client = networkModule.mediaOkHttpClient,
                                     masterUrl = srv.url,
                                     referer = srv.referer,
-                                    headers = srv.extraHeaders
+                                    headers = srv.extraHeaders,
+                                    playlistKey = srv.playlistKey
                                 )
                             }
                         }
                     }.awaitAll()
                 }
-                val newHlsUrls = hlsCandidates.map { it.url }.toSet()
-                probedHlsUrls = probedHlsUrls + newHlsUrls
-                val hlsAudioTracks = scannedMasters.flatMap { (_, parsed) ->
-                    parsed?.audioTracks.orEmpty()
-                }
-                if (hlsAudioTracks.isNotEmpty()) {
-                    scannedAudioOptions = StreamPlaylistParser.mergeAudioOptions(scannedAudioOptions, hlsAudioTracks)
-                    if (scannedAudioOptions.any {
-                            it.audioType.equals("Dub", ignoreCase = true) ||
-                                it.language.equals("en", ignoreCase = true) ||
-                                it.language.equals("eng", ignoreCase = true) ||
-                                it.label.contains("english", ignoreCase = true)
-                        }
-                    ) {
-                        hasDubAvailable = true
-                    }
-                }
+                probedHlsUrls = probedHlsUrls + subtitleScanCandidates.map { it.url }.toSet()
                 val hlsSubTracks = scannedMasters.flatMap { (srv, parsed) ->
                     parsed?.subtitleTracks.orEmpty().mapNotNull { opt ->
-                        if (opt.url.isBlank() || opt.language.equals("off", true)) null
+                        if (opt.url.isBlank() || opt.language.equals("off", ignoreCase = true)) null
                         else SubtitleTrack(
                             language = opt.label,
                             code = VttSubtitleParser.inferSubtitleCode(opt.label, opt.language),
@@ -1455,45 +1435,49 @@ class AniLabRepository(context: Context) {
                     }
                 }
                 if (hlsSubTracks.isNotEmpty()) {
-                    val filteredHlsSubs = VttSubtitleParser.filterSubtitlesForMenu(
-                        tracks = hlsSubTracks,
-                        onlyEnJa = onlyEnJa
-                    )
-                    accumulatedSubs = (accumulatedSubs + filteredHlsSubs)
-                        .distinctBy { VttSubtitleParser.normalizeSubtitleUrl(it.url).ifBlank { "${it.code}|${it.language}" } }
+                    accumulatedSubs = mergeUniqueSubtitles(accumulatedSubs, hlsSubTracks)
                 }
             }
 
+            val menuSubs = VttSubtitleParser.filterSubtitlesForMenu(accumulatedSubs, onlyEnJa)
+            if (menuSubs.isNotEmpty()) {
+                cachePlayerSubtitles(animeId, episodeNumber, menuSubs)
+            }
+
+            val hasDubAvailable = directServers.any { it.audioType.equals("Dub", ignoreCase = true) }
             downloadProbeSessions[sessionKey] = DownloadProbeSession(
                 directServers = directServers,
                 onDemandServers = onDemandServers,
                 subtitles = accumulatedSubs,
-                triedProviderIds = triedIds,
+                triedProviderIds = directServers.map { it.providerId }.filter { it.isNotBlank() }.toSet(),
                 probedHlsUrls = probedHlsUrls,
                 hasDubAvailable = hasDubAvailable,
-                audioOptions = scannedAudioOptions,
+                audioOptions = emptyList(),
                 timestampMs = now
             )
 
-            effectiveServers = (directServers + onDemandServers)
-                .distinctBy { "${it.id}_${it.audioCode}" }
-            effectiveSubtitles = accumulatedSubs
+            effectiveServers = filterDownloadEligibleServers(
+                servers = (directServers + onDemandServers).distinctBy { "${it.id}_${it.audioCode}" },
+                onlyReady = onlyReadyMode
+            )
+            effectiveSubtitles = menuSubs
         } else {
             val stream = fetchRemoteEpisodeStream(animeId, episodeNumber)
-            effectiveServers = stream.servers
-            effectiveSubtitles = stream.subtitles
-            if (preferredServerId.isNotBlank()) {
-                val picked = stream.servers.firstOrNull { it.id == preferredServerId }
+            effectiveServers = filterDownloadEligibleServers(stream.servers, onlyReady = onlyReadyMode)
+            effectiveSubtitles = VttSubtitleParser.filterSubtitlesForMenu(
+                tracks = mergeUniqueSubtitles(getCachedPlayerSubtitles(animeId, episodeNumber), stream.subtitles),
+                onlyEnJa = onlyEnJa
+            )
+            if (!onlyReadyMode && preferredServerId.isNotBlank()) {
+                val picked = effectiveServers.firstOrNull { it.id == preferredServerId }
                 if (picked != null && picked.kind.equals("ondemand", ignoreCase = true)) {
                     val resolved = resolveOnDemandStreamServer(animeId, episodeNumber, picked).getOrNull()
                     val direct = resolved?.servers.orEmpty().filter {
-                        it.url.isNotBlank() &&
-                            !it.kind.equals("embed", ignoreCase = true) &&
-                            !it.kind.equals("iframe", ignoreCase = true)
+                        streamAggregator.isDownloadableDirectServer(it)
                     }
                     if (direct.isNotEmpty()) {
                         targetServerId = direct.first().id
-                        effectiveServers = (direct + stream.servers.filterNot { it.id == picked.id })
+                        effectiveServers = (direct + effectiveServers.filterNot { it.id == picked.id })
                             .distinctBy { it.id }
                     }
                     if (resolved != null && resolved.subtitles.isNotEmpty()) {
@@ -1504,11 +1488,6 @@ class AniLabRepository(context: Context) {
             }
         }
 
-        val cachedPlayerAudios = getCachedPlayerAudioTracks(animeId, episodeNumber)
-        val mergedExtraAudios = StreamPlaylistParser.mergeAudioOptions(
-            downloadProbeSessions[sessionKey]?.audioOptions.orEmpty(),
-            cachedPlayerAudios
-        )
         val rawOptions = withTimeoutOrNull(4_500L) {
             StreamPlaylistParser.probeServerOptions(
                 client = networkModule.mediaOkHttpClient,
@@ -1516,14 +1495,14 @@ class AniLabRepository(context: Context) {
                 preferredServerId = targetServerId,
                 subtitles = effectiveSubtitles,
                 requestedAudio = requestedAudio,
-                extraAudioOptions = mergedExtraAudios,
-                excludeEmbeds = true
+                extraAudioOptions = emptyList(),
+                excludeEmbeds = true,
+                scopeAudioToActiveServer = true
             )
         } ?: buildQuickProgressOptions(
             servers = effectiveServers,
             subtitles = effectiveSubtitles,
             selectedId = targetServerId,
-            sessionAudios = mergedExtraAudios,
             probing = false
         ).copy(
             isProbing = false,
@@ -1553,8 +1532,8 @@ class AniLabRepository(context: Context) {
             preferredProviderId = effectiveServers.firstOrNull { it.id == rawOptions.selectedServerId }?.providerId.orEmpty()
         )
         if (candidates.isEmpty()) {
-            emit(rawOptions.copy(subtitles = listOf(offOpt), isProbing = false, isValidatingSubtitles = false))
-            return@flow
+            send(rawOptions.copy(subtitles = listOf(offOpt), isProbing = false, isValidatingSubtitles = false))
+            return@channelFlow
         }
 
         val unrejectedInitial = rawNonOff.filterNot { opt ->
@@ -1569,7 +1548,7 @@ class AniLabRepository(context: Context) {
         } else {
             listOf(offOpt)
         }
-        emit(
+        send(
             rawOptions.copy(
                 subtitles = initialFallbackSubs,
                 isProbing = false,
@@ -1577,9 +1556,10 @@ class AniLabRepository(context: Context) {
             )
         )
         if (!needsMoreValidation) {
-            return@flow
+            return@channelFlow
         }
 
+        val candidateUrlSet = candidates.map { it.normalizedUrl }.toSet()
         var validationCompleted = false
         try {
             SubtitleValidator.validateInBatchesOfFour(
@@ -1590,26 +1570,17 @@ class AniLabRepository(context: Context) {
                 val survivingRaw = rawNonOff.filter { opt ->
                     val norm = VttSubtitleParser.normalizeSubtitleUrl(opt.url)
                     if (batchUpdate.isComplete) {
-                        norm in batchUpdate.verifiedUrls
+                        norm !in batchUpdate.rejectedUrls
                     } else {
-                        norm in batchUpdate.verifiedUrls || norm in batchUpdate.pendingUrls
+                        norm !in batchUpdate.rejectedUrls &&
+                            (norm in batchUpdate.verifiedUrls || norm in batchUpdate.pendingUrls || norm !in candidateUrlSet)
                     }
                 }
                 if (batchUpdate.isComplete) {
                     validationCompleted = true
-                    if (isLiveNormalMode()) {
-                        val survivingNorms = batchUpdate.verifiedUrls
-                        downloadProbeSessions[sessionKey]?.let { sess ->
-                            val prunedSubs = sess.subtitles.filter {
-                                it.code.equals("OFF", true) ||
-                                    VttSubtitleParser.normalizeSubtitleUrl(it.url) in survivingNorms
-                            }
-                            downloadProbeSessions[sessionKey] = sess.copy(subtitles = prunedSubs)
-                        }
-                    }
                 }
                 val disambiguated = StreamPlaylistParser.disambiguateSubtitleOptions(listOf(offOpt) + survivingRaw)
-                emit(
+                send(
                     rawOptions.copy(
                         subtitles = disambiguated,
                         isProbing = false,
@@ -1623,7 +1594,7 @@ class AniLabRepository(context: Context) {
             // Handled below so UI never hangs in validating state
         }
         if (!validationCompleted) {
-            emit(
+            send(
                 rawOptions.copy(
                     subtitles = initialFallbackSubs,
                     isProbing = false,
@@ -1909,21 +1880,32 @@ class AniLabRepository(context: Context) {
                 if (chosenServer != null) break
             }
         }
-        // Multi-audio HLS fallback: if Dub was requested, check whether preferred/direct HLS server actually has an English/Dub audio track
+        // Multi-audio HLS fallback: if Dub was requested, verify the selected/direct HLS server's own manifest actually has an English/Dub track.
         if (chosenServer == null && wantDub) {
-            val cachedAudioTracks = getCachedPlayerAudioTracks(entity.animeId, entity.episodeNumber)
-            val hasMultiAudioDub = cachedAudioTracks.any {
-                it.audioType.equals("Dub", ignoreCase = true) ||
-                    it.language.equals("en", ignoreCase = true) ||
-                    it.language.equals("eng", ignoreCase = true) ||
-                    it.label.contains("english", ignoreCase = true) ||
-                    it.label.contains("dub", ignoreCase = true)
+            val candidateHls = directServers.firstOrNull {
+                it.id == entity.preferredServerId &&
+                    (it.kind.equals("hls", ignoreCase = true) || it.url.contains(".m3u8", ignoreCase = true))
+            } ?: directServers.firstOrNull {
+                it.kind.equals("hls", ignoreCase = true) || it.url.contains(".m3u8", ignoreCase = true)
             }
-            if (hasMultiAudioDub) {
-                chosenServer = directServers.firstOrNull { it.id == entity.preferredServerId }
-                    ?: directServers.firstOrNull {
-                        it.kind.equals("hls", ignoreCase = true) || it.url.contains(".m3u8", ignoreCase = true)
-                    }
+            if (candidateHls != null) {
+                val manifest = StreamPlaylistParser.fetchAndParseHlsMaster(
+                    client = networkModule.mediaOkHttpClient,
+                    masterUrl = candidateHls.url,
+                    referer = candidateHls.referer,
+                    headers = candidateHls.extraHeaders,
+                    playlistKey = candidateHls.playlistKey
+                )
+                val hasMultiAudioDub = manifest?.audioTracks.orEmpty().any {
+                    it.audioType.equals("Dub", ignoreCase = true) ||
+                        it.language.equals("en", ignoreCase = true) ||
+                        it.language.equals("eng", ignoreCase = true) ||
+                        it.label.contains("english", ignoreCase = true) ||
+                        it.label.contains("dub", ignoreCase = true)
+                }
+                if (hasMultiAudioDub) {
+                    chosenServer = candidateHls
+                }
             }
         }
         chosenServer ?: error(

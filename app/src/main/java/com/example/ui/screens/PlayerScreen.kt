@@ -43,6 +43,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -98,6 +99,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.example.util.LocalIsTv
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -322,6 +331,8 @@ fun PlayerScreen(
     val context = LocalContext.current
     val hostView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isTv = LocalIsTv.current
+    val tvFocusRequester = remember { FocusRequester() }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var lockIndicatorVisible by remember { mutableStateOf(false) }
@@ -556,14 +567,14 @@ fun PlayerScreen(
     }
 
     // Apply requested orientation + strictly enforce transient system bars in landscape fullscreen
-    LaunchedEffect(state.isFullscreen) {
+    LaunchedEffect(state.isFullscreen, isTv) {
         val activity = context.findActivity() ?: return@LaunchedEffect
-        activity.requestedOrientation = if (state.isFullscreen) {
+        activity.requestedOrientation = if (isTv || state.isFullscreen) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
-        applyPlayerSystemBars(activity, state.isFullscreen)
+        applyPlayerSystemBars(activity, state.isFullscreen || isTv)
     }
 
     // Allow physical rotation (when device auto-rotate is enabled) while watching embed player
@@ -808,7 +819,11 @@ fun PlayerScreen(
             val activity = context.findActivity()
             applyPlayerKeepScreenOn(activity, hostView, false)
             if (activity != null) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                activity.requestedOrientation = if (isTv) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
                 applyPlayerSystemBars(activity, false)
             }
         }
@@ -1143,10 +1158,90 @@ fun PlayerScreen(
             val slot2Server = state.serverForSlot2()
             val firstComment = state.comments.firstOrNull()
 
+            if (isTv) {
+                LaunchedEffect(stream.episodeNumber, state.isUsingEmbedPlayer) {
+                    runCatching { tvFocusRequester.requestFocus() }
+                }
+            }
+
             BoxWithConstraints(
                 modifier = modifier
                     .fillMaxSize()
                     .background(if (state.isFullscreen) Color.Black else AniLabSurface)
+                    .then(
+                        if (isTv) {
+                            Modifier
+                                .focusRequester(tvFocusRequester)
+                                .focusable()
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown || state.controlsLocked || state.isUsingEmbedPlayer) {
+                                        return@onPreviewKeyEvent false
+                                    }
+                                    when (event.key) {
+                                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> {
+                                            if (activePanel == PlayerOverlayPanel.NONE) {
+                                                val nextPlaying = !viewModel.uiState.value.isPlaying
+                                                viewModel.togglePlayPause()
+                                                seekFeedbackIsCenter = true
+                                                seekFeedbackLabel = if (nextPlaying) "Playing" else "Paused"
+                                                seekFeedbackNonce++
+                                                controlsVisible = true
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        Key.MediaPlay -> {
+                                            if (!viewModel.uiState.value.isPlaying) viewModel.togglePlayPause()
+                                            controlsVisible = true
+                                            true
+                                        }
+                                        Key.MediaPause -> {
+                                            if (viewModel.uiState.value.isPlaying) viewModel.togglePlayPause()
+                                            controlsVisible = true
+                                            true
+                                        }
+                                        Key.DirectionLeft, Key.MediaRewind -> {
+                                            if (activePanel == PlayerOverlayPanel.NONE) {
+                                                viewModel.seekBy(-10)
+                                                seekFeedbackIsLeft = true
+                                                seekFeedbackIsCenter = false
+                                                seekFeedbackLabel = "« 10s"
+                                                seekFeedbackNonce++
+                                                controlsVisible = true
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        Key.DirectionRight, Key.MediaFastForward -> {
+                                            if (activePanel == PlayerOverlayPanel.NONE) {
+                                                viewModel.seekBy(10)
+                                                seekFeedbackIsLeft = false
+                                                seekFeedbackIsCenter = false
+                                                seekFeedbackLabel = "10s »"
+                                                seekFeedbackNonce++
+                                                controlsVisible = true
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        Key.DirectionUp, Key.DirectionDown -> {
+                                            if (!controlsVisible) {
+                                                controlsVisible = true
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        else -> false
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 val portraitPlayerHeight = (maxHeight * 0.34f).coerceIn(240.dp, 310.dp)
 

@@ -84,6 +84,13 @@ private fun subtitleOptionUniqueKey(opt: DetectedSubtitleOption, index: Int): St
     return opt.id.ifBlank { opt.url.trim().ifBlank { "${opt.label}|${opt.language}|$index" } }
 }
 
+internal fun audioOptionUniqueKey(
+    opt: com.example.data.model.DetectedAudioOption,
+    index: Int
+): String {
+    return "${opt.label.trim().lowercase()}|${opt.audioType.trim().lowercase()}|${opt.language.trim().lowercase()}|${opt.groupId.trim().lowercase()}|${opt.uri.trim()}|$index"
+}
+
 internal fun isDubAudioOption(opt: com.example.data.model.DetectedAudioOption): Boolean =
     opt.audioType.equals("Dub", ignoreCase = true) ||
         opt.language.equals("en", ignoreCase = true) ||
@@ -140,6 +147,7 @@ fun DownloadEpisodesBottomSheet(
     var activeServerSlot by remember { mutableIntStateOf(1) }
     var slot1MenuOpen by remember { mutableStateOf(false) }
     var slot2MenuOpen by remember { mutableStateOf(false) }
+    var selectedAudioKey by remember { mutableStateOf("") }
     var selectedAudioLabel by remember { mutableStateOf(initialAudio.label) }
     val selectedSubtitleIds = remember { mutableStateListOf<String>() }
     var userSelectedOffSub by remember { mutableStateOf(false) }
@@ -170,6 +178,7 @@ fun DownloadEpisodesBottomSheet(
     LaunchedEffect(hasDubAvailable, downloadOptions.isProbing, downloadableServers) {
         if (!downloadOptions.isProbing && !hasDubAvailable && selectedTab == AudioType.DUB) {
             selectedTab = AudioType.SUB
+            selectedAudioKey = ""
             selectedAudioLabel = AudioType.SUB.label
         }
     }
@@ -223,29 +232,31 @@ fun DownloadEpisodesBottomSheet(
             selectedServerId = probedSelectedInPool.id
         }
         if (downloadOptions.audioOptions.isNotEmpty()) {
-            val currentMatchesList = downloadOptions.audioOptions.any {
-                it.label.equals(selectedAudioLabel, ignoreCase = true)
+            val keyedAudios = downloadOptions.audioOptions.mapIndexed { idx, opt ->
+                audioOptionUniqueKey(opt, idx) to opt
             }
-            if (!currentMatchesList) {
+            val currentMatch = keyedAudios.firstOrNull { (key, _) -> key == selectedAudioKey }
+            if (currentMatch == null) {
                 val preferredForTab = if (selectedTab == AudioType.DUB) {
-                    downloadOptions.audioOptions.firstOrNull {
-                        it.language.equals("en", ignoreCase = true) ||
-                            it.language.equals("eng", ignoreCase = true) ||
-                            it.label.contains("english", ignoreCase = true)
-                    } ?: downloadOptions.audioOptions.firstOrNull {
-                        it.audioType.equals("Dub", ignoreCase = true)
-                    } ?: downloadOptions.audioOptions.first()
+                    keyedAudios.firstOrNull { (_, opt) ->
+                        opt.language.equals("en", ignoreCase = true) ||
+                            opt.language.equals("eng", ignoreCase = true) ||
+                            opt.label.contains("english", ignoreCase = true)
+                    } ?: keyedAudios.firstOrNull { (_, opt) ->
+                        opt.audioType.equals("Dub", ignoreCase = true)
+                    } ?: keyedAudios.first()
                 } else {
-                    downloadOptions.audioOptions.firstOrNull {
-                        it.audioType.equals("Sub", ignoreCase = true) &&
-                            (it.language.equals("ja", ignoreCase = true) ||
-                                it.language.equals("jpn", ignoreCase = true) ||
-                                it.label.contains("japanese", ignoreCase = true))
-                    } ?: downloadOptions.audioOptions.firstOrNull {
-                        it.audioType.equals("Sub", ignoreCase = true)
-                    } ?: downloadOptions.audioOptions.first()
+                    keyedAudios.firstOrNull { (_, opt) ->
+                        opt.audioType.equals("Sub", ignoreCase = true) &&
+                            (opt.language.equals("ja", ignoreCase = true) ||
+                                opt.language.equals("jpn", ignoreCase = true) ||
+                                opt.label.contains("japanese", ignoreCase = true))
+                    } ?: keyedAudios.firstOrNull { (_, opt) ->
+                        opt.audioType.equals("Sub", ignoreCase = true)
+                    } ?: keyedAudios.first()
                 }
-                selectedAudioLabel = preferredForTab.label
+                selectedAudioKey = preferredForTab.first
+                selectedAudioLabel = preferredForTab.second.label
             }
         }
         if (downloadOptions.qualities.isNotEmpty() &&
@@ -322,19 +333,24 @@ fun DownloadEpisodesBottomSheet(
                                 .clickable {
                                     if (selectedTab != tab) {
                                         selectedTab = tab
-                                        selectedAudioLabel = if (tab == AudioType.DUB) {
-                                            downloadOptions.audioOptions.firstOrNull {
-                                                it.language.equals("en", ignoreCase = true) ||
-                                                    it.language.equals("eng", ignoreCase = true) ||
-                                                    it.label.contains("english", ignoreCase = true)
-                                            }?.label ?: downloadOptions.audioOptions.firstOrNull {
-                                                it.audioType.equals("Dub", ignoreCase = true)
-                                            }?.label ?: tab.label
-                                        } else {
-                                            downloadOptions.audioOptions.firstOrNull {
-                                                it.audioType.equals("Sub", ignoreCase = true)
-                                            }?.label ?: tab.label
+                                        val keyedAudios = downloadOptions.audioOptions.mapIndexed { idx, opt ->
+                                            audioOptionUniqueKey(opt, idx) to opt
                                         }
+                                        val nextAudio = if (tab == AudioType.DUB) {
+                                            keyedAudios.firstOrNull { (_, opt) ->
+                                                opt.language.equals("en", ignoreCase = true) ||
+                                                    opt.language.equals("eng", ignoreCase = true) ||
+                                                    opt.label.contains("english", ignoreCase = true)
+                                            } ?: keyedAudios.firstOrNull { (_, opt) ->
+                                                opt.audioType.equals("Dub", ignoreCase = true)
+                                            }
+                                        } else {
+                                            keyedAudios.firstOrNull { (_, opt) ->
+                                                opt.audioType.equals("Sub", ignoreCase = true)
+                                            }
+                                        }
+                                        selectedAudioKey = nextAudio?.first.orEmpty()
+                                        selectedAudioLabel = nextAudio?.second?.label ?: tab.label
                                         val tabServer = downloadableServers.firstOrNull {
                                             it.audioType.equals(tab.label, ignoreCase = true)
                                         }
@@ -824,14 +840,16 @@ fun DownloadEpisodesBottomSheet(
                     }
                     if (audioOptions.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            itemsIndexed(audioOptions, key = { idx, opt -> "dl_aud_${opt.label}_${opt.language}_$idx" }) { idx, opt ->
-                                val active = selectedAudioLabel.equals(opt.label, ignoreCase = true)
+                            itemsIndexed(audioOptions, key = { idx, opt -> "dl_aud_${audioOptionUniqueKey(opt, idx)}" }) { idx, opt ->
+                                val key = audioOptionUniqueKey(opt, idx)
+                                val active = key == selectedAudioKey
                                 Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(100.dp))
                                         .background(if (active) AniLabRed else AniLabChipInactive)
                                         .clickable {
+                                            selectedAudioKey = key
                                             selectedAudioLabel = opt.label
                                             val targetTab = if (isDubAudioOption(opt)) AudioType.DUB else AudioType.SUB
                                             if (selectedTab != targetTab) {
@@ -971,11 +989,13 @@ fun DownloadEpisodesBottomSheet(
                     onClick = {
                         val picked = anime.episodes.filter { it.number in selectedNumbers }
                         if (picked.isNotEmpty()) {
-                            val selectedOptIsDub = downloadOptions.audioOptions
-                                .firstOrNull { it.label.equals(selectedAudioLabel, ignoreCase = true) }
-                                ?.let(::isDubAudioOption) == true
+                            val selectedOpt = downloadOptions.audioOptions
+                                .mapIndexed { idx, opt -> audioOptionUniqueKey(opt, idx) to opt }
+                                .firstOrNull { (key, _) -> key == selectedAudioKey }
+                                ?.second
+                            val selectedOptIsDub = selectedOpt?.let(::isDubAudioOption) == true
                             val targetIsDub = selectedTab == AudioType.DUB || selectedOptIsDub
-                            val effectiveAudio = if (targetIsDub) "Dub" else selectedAudioLabel
+                            val effectiveAudio = if (targetIsDub) "Dub" else (selectedOpt?.label ?: selectedAudioLabel)
                             val effectiveTabLabel = if (targetIsDub) AudioType.DUB.label else AudioType.SUB.label
                             val effectiveServerId = when {
                                 activeServerObj != null && activeServerObj.audioType.equals(effectiveTabLabel, ignoreCase = true) ->

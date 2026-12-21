@@ -1145,6 +1145,9 @@ class PlayerViewModel(
                         "WATCHING_EPISODE_READY",
                         "title='${stream.animeTitle}' ep=${stream.episodeNumber}/${stream.totalAvailableEpisodes} audio=${effectiveAudio.label} server='${defaultServer?.name}' kind=${defaultServer?.kind} complete=${stream.isResolutionComplete} servers=${stream.servers.size} elapsed=${elapsedMs}ms"
                     )
+                    if (stream.subtitles.isNotEmpty()) {
+                        repository.cachePlayerSubtitles(animeId, stream.episodeNumber, stream.subtitles)
+                    }
                     scheduleStagedSubtitleValidation(
                         episodeNumber = stream.episodeNumber,
                         subtitles = stream.subtitles,
@@ -1290,6 +1293,9 @@ class PlayerViewModel(
         val latest = _uiState.value
         val latestStream = latest.stream
         if (latestStream != null && latestStream.episodeNumber == updated.episodeNumber) {
+            if (latestStream.subtitles.isNotEmpty()) {
+                repository.cachePlayerSubtitles(animeId, latestStream.episodeNumber, latestStream.subtitles)
+            }
             scheduleStagedSubtitleValidation(
                 episodeNumber = latestStream.episodeNumber,
                 subtitles = latestStream.subtitles,
@@ -1301,6 +1307,7 @@ class PlayerViewModel(
 
     fun mergeHlsManifestSubtitles(tracks: List<SubtitleTrack>) {
         if (tracks.isEmpty()) return
+        repository.cachePlayerSubtitles(animeId, _uiState.value.currentEpisodeNumber, tracks)
         _uiState.update { state ->
             val curStream = state.stream ?: return@update state
             val cleanNew = tracks.filter { !it.code.equals("OFF", true) && it.url.isNotBlank() }
@@ -1320,6 +1327,7 @@ class PlayerViewModel(
         val latest = _uiState.value
         val latestStream = latest.stream
         if (latestStream != null) {
+            repository.cachePlayerSubtitles(animeId, latestStream.episodeNumber, latestStream.subtitles)
             scheduleStagedSubtitleValidation(
                 episodeNumber = latestStream.episodeNumber,
                 subtitles = latestStream.subtitles,
