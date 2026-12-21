@@ -316,10 +316,10 @@ class DetailViewModel(
             preferredServerId.isNotBlank() &&
             !preferredServerId.startsWith("ondemand_", ignoreCase = true) &&
             cur.servers.any { it.id == preferredServerId && it.url.isNotBlank() }
+        if (!alreadyDirectInSession) {
+            _downloadOptions.update { it.copy(isProbing = true, isValidatingSubtitles = isEpisodeChanged) }
+        }
         downloadProbeJob = viewModelScope.launch {
-            if (!alreadyDirectInSession) {
-                _downloadOptions.update { it.copy(isProbing = true, isValidatingSubtitles = isEpisodeChanged) }
-            }
             try {
                 repository.probeDownloadOptionsProgressive(
                     animeId = animeId,

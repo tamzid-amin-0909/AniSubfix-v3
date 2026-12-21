@@ -71,6 +71,7 @@ import com.example.data.model.EpisodeItem
 import com.example.data.model.StreamDownloadOptions
 import com.example.data.model.VideoQuality
 import com.example.ui.components.AsyncPosterImage
+import com.example.ui.components.rememberSkeletonShimmerBrush
 import com.example.ui.theme.AniLabButtonGray
 import com.example.ui.theme.AniLabCard
 import com.example.ui.theme.AniLabChipInactive
@@ -680,6 +681,22 @@ fun DownloadEpisodesBottomSheet(
                     }
                 }
             }
+            val showInitialSkeleton = downloadOptions.isProbing && serversForTab.isEmpty()
+            val shimmerBrush = if (downloadOptions.isProbing) rememberSkeletonShimmerBrush() else null
+
+            if (downloadOptions.isProbing) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .testTag("download_loading_progress"),
+                    color = AniLabRed,
+                    trackColor = AniLabCard
+                )
+            }
+
             if (activeServerObj != null) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -690,14 +707,70 @@ fun DownloadEpisodesBottomSheet(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.align(Alignment.Start)
                 )
-            } else if (downloadOptions.isProbing) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Loading ${selectedTab.label} servers...",
-                    fontSize = 11.sp,
-                    color = AniLabTextSecondary,
-                    modifier = Modifier.align(Alignment.Start)
-                )
+            } else if (showInitialSkeleton && shimmerBrush != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("download_server_skeleton"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(96.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(shimmerBrush)
+                    )
+                    Text(
+                        text = "Finding ready ${selectedTab.label} servers...",
+                        fontSize = 11.sp,
+                        color = AniLabTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else if (!downloadOptions.isProbing && serversForTab.isEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AniLabCard)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "No ready ${selectedTab.label} servers yet",
+                        fontSize = 11.sp,
+                        color = AniLabTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(AniLabRed)
+                            .clickable {
+                                selectedServerId = ""
+                                onProbeOptions(firstSelectedEp, "", selectedTab.label)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .testTag("download_retry_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Retry",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -738,7 +811,25 @@ fun DownloadEpisodesBottomSheet(
                 }
                 if (!isSelectedServerEmbed) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if ((showInitialSkeleton || (downloadOptions.isProbing && subsList.size <= 1)) && shimmerBrush != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("download_subtitle_skeleton")
+                        ) {
+                            listOf(54.dp, 86.dp, 72.dp).forEach { w ->
+                                Box(
+                                    modifier = Modifier
+                                        .width(w)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(100.dp))
+                                        .background(shimmerBrush)
+                                )
+                            }
+                        }
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(subsList, key = { idx, s -> "${subtitleOptionUniqueKey(s, idx)}_$idx" }) { idx, sub ->
                             val isOffItem = sub.language.equals("off", ignoreCase = true)
                             val key = subtitleOptionUniqueKey(sub, idx)
@@ -778,12 +869,13 @@ fun DownloadEpisodesBottomSheet(
                                         modifier = Modifier.size(13.dp)
                                     )
                                 }
-                                Text(
-                                    text = sub.label,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
+                                    Text(
+                                        text = sub.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }

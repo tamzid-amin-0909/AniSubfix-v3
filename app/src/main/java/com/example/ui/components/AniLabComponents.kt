@@ -570,7 +570,7 @@ private val StaticSkeletonBrush = Brush.linearGradient(
 )
 
 @Composable
-private fun rememberSkeletonShimmerBrush(): Brush {
+internal fun rememberSkeletonShimmerBrush(): Brush {
     if (LocalReduceAnimations.current) {
         return StaticSkeletonBrush
     }

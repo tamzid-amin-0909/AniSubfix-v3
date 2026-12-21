@@ -63,7 +63,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -1331,43 +1333,132 @@ class AniLabRepository(context: Context) {
 
             // Use the exact same streamAggregator.getEpisodeStream backend as video playback,
             // filtering strictly to non-embed (and ready-only when showOnlyReadyOrEmbedServers is ON).
+            // Crucially, keep this channelFlow alive to consume progressive updates emitted by bgScope
+            // after getEpisodeStream's fast ~950ms initial return, instead of closing with empty servers.
             if (needInitialFetch) {
-                val stream = streamAggregator.getEpisodeStream(
-                    animeId = animeId,
-                    episodeNumber = episodeNumber,
-                    showAdultServers = true,
-                    onlyEnglishAndJapaneseSubs = onlyEnJa,
-                    onProgressiveUpdate = { partial ->
-                        val partialEligible = filterDownloadEligibleServers(partial.servers, onlyReady = onlyReadyMode)
-                        val partialDirect = partialEligible.filter { streamAggregator.isDownloadableDirectServer(it) }
-                        if (partialDirect.isNotEmpty() || partialEligible.isNotEmpty()) {
-                            val partialMergedSubs = VttSubtitleParser.filterSubtitlesForMenu(
-                                tracks = mergeUniqueSubtitles(accumulatedSubs, partial.subtitles),
-                                onlyEnJa = onlyEnJa
-                            )
-                            trySend(
+                send(
+                    buildQuickProgressOptions(
+                        servers = emptyList(),
+                        subtitles = VttSubtitleParser.filterSubtitlesForMenu(accumulatedSubs, onlyEnJa),
+                        selectedId = targetServerId,
+                        probing = true
+                    )
+                )
+
+                val maxAttempts = 2
+                for (attempt in 1..maxAttempts) {
+                    val progressiveUpdates = Channel<EpisodeStreamResponse>(Channel.UNLIMITED)
+                    val initialStream = try {
+                        streamAggregator.getEpisodeStream(
+                            animeId = animeId,
+                            episodeNumber = episodeNumber,
+                            showAdultServers = true,
+                            onlyEnglishAndJapaneseSubs = onlyEnJa,
+                            onProgressiveUpdate = { partial ->
+                                progressiveUpdates.trySend(partial)
+                            }
+                        )
+                    } catch (ce: CancellationException) {
+                        progressiveUpdates.close()
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
+
+                    fun applyStreamSnapshot(snap: EpisodeStreamResponse) {
+                        val eligibleFromStream = filterDownloadEligibleServers(snap.servers, onlyReady = onlyReadyMode)
+                        val foundDirect = eligibleFromStream
+                            .filter { streamAggregator.isDownloadableDirectServer(it) }
+                            .distinctBy { "${it.providerId}:${it.audioCode}:${it.url}" }
+                        if (foundDirect.isNotEmpty()) {
+                            directServers = (directServers + foundDirect)
+                                .distinctBy { "${it.providerId}:${it.audioCode}:${it.url}" }
+                        }
+                        if (!onlyReadyMode) {
+                            val foundOnDemand = eligibleFromStream
+                                .filter { it.kind.equals("ondemand", ignoreCase = true) }
+                                .distinctBy { it.id }
+                            if (foundOnDemand.isNotEmpty()) {
+                                onDemandServers = (onDemandServers + foundOnDemand).distinctBy { it.id }
+                            }
+                        } else {
+                            onDemandServers = emptyList()
+                        }
+                        if (snap.subtitles.isNotEmpty()) {
+                            accumulatedSubs = mergeUniqueSubtitles(accumulatedSubs, snap.subtitles)
+                        }
+                    }
+
+                    var streamComplete = initialStream?.isResolutionComplete == true
+                    if (initialStream != null) {
+                        applyStreamSnapshot(initialStream)
+                        if (directServers.isNotEmpty() || (!onlyReadyMode && onDemandServers.isNotEmpty())) {
+                            send(
                                 buildQuickProgressOptions(
-                                    servers = partialEligible.distinctBy { "${it.id}_${it.audioCode}" },
-                                    subtitles = partialMergedSubs,
+                                    servers = (directServers + onDemandServers).distinctBy { "${it.id}_${it.audioCode}" },
+                                    subtitles = VttSubtitleParser.filterSubtitlesForMenu(accumulatedSubs, onlyEnJa),
                                     selectedId = targetServerId,
-                                    probing = true
+                                    probing = !streamComplete
                                 )
                             )
                         }
                     }
-                )
-                val eligibleFromStream = filterDownloadEligibleServers(stream.servers, onlyReady = onlyReadyMode)
-                directServers = eligibleFromStream
-                    .filter { streamAggregator.isDownloadableDirectServer(it) }
-                    .distinctBy { "${it.providerId}:${it.audioCode}:${it.url}" }
-                onDemandServers = if (onlyReadyMode) {
-                    emptyList()
-                } else {
-                    eligibleFromStream
-                        .filter { it.kind.equals("ondemand", ignoreCase = true) }
-                        .distinctBy { it.id }
+
+                    // Keep listening for background progressive results while incomplete
+                    // (longer wait when no ready direct servers have arrived yet; shorter grace window after first ready server).
+                    val startedWaitMs = System.currentTimeMillis()
+                    val hardWaitNoServerMs = if (attempt == 1) 14_000L else 10_000L
+                    val graceAfterServerMs = 3_500L
+                    var firstServerFoundAtMs = if (directServers.isNotEmpty()) startedWaitMs else 0L
+                    try {
+                        while (!streamComplete) {
+                            val elapsed = System.currentTimeMillis() - startedWaitMs
+                            val remainingMs = if (firstServerFoundAtMs > 0L) {
+                                graceAfterServerMs - (System.currentTimeMillis() - firstServerFoundAtMs)
+                            } else {
+                                hardWaitNoServerMs - elapsed
+                            }
+                            if (remainingMs <= 0L) break
+                            val nextSnap = withTimeoutOrNull(remainingMs.coerceAtMost(4_000L)) {
+                                progressiveUpdates.receiveCatching().getOrNull()
+                            } ?: continue
+                            streamComplete = nextSnap.isResolutionComplete
+                            val prevDirectCount = directServers.size
+                            val prevSubCount = accumulatedSubs.size
+                            applyStreamSnapshot(nextSnap)
+                            if (firstServerFoundAtMs == 0L && directServers.isNotEmpty()) {
+                                firstServerFoundAtMs = System.currentTimeMillis()
+                            }
+                            if (directServers.isNotEmpty() &&
+                                (directServers.size != prevDirectCount || accumulatedSubs.size != prevSubCount || streamComplete)
+                            ) {
+                                send(
+                                    buildQuickProgressOptions(
+                                        servers = (directServers + onDemandServers).distinctBy { "${it.id}_${it.audioCode}" },
+                                        subtitles = VttSubtitleParser.filterSubtitlesForMenu(accumulatedSubs, onlyEnJa),
+                                        selectedId = targetServerId,
+                                        probing = !streamComplete
+                                    )
+                                )
+                            }
+                        }
+                    } finally {
+                        progressiveUpdates.close()
+                    }
+
+                    if (directServers.isNotEmpty()) break
+                    if (attempt < maxAttempts) {
+                        delay(500L)
+                        send(
+                            buildQuickProgressOptions(
+                                servers = emptyList(),
+                                subtitles = VttSubtitleParser.filterSubtitlesForMenu(accumulatedSubs, onlyEnJa),
+                                selectedId = targetServerId,
+                                probing = true
+                            )
+                        )
+                    }
                 }
-                accumulatedSubs = mergeUniqueSubtitles(accumulatedSubs, stream.subtitles)
             }
 
             if (clickedOnDemand != null && !onlyReadyMode) {
