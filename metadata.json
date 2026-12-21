@@ -1,0 +1,6 @@
+{
+  "name": "AniLab",
+  "description": "AniLab anime discovery, streaming, and offline download client",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

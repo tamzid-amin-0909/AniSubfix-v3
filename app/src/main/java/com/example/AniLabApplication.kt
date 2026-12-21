@@ -1,0 +1,197 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import android.graphics.drawable.BitmapDrawable
+import android.os.Build
+import coil.Coil
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.intercept.Interceptor
+import coil.memory.MemoryCache
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.request.ImageResult
+import coil.request.SuccessResult
+import coil.size.Precision
+import com.example.data.repository.AniLabRepository
+import com.example.ui.components.PosterResolver
+import com.example.util.AniLabCrashReporter
+import com.example.util.AniLabDiagnosticLogger
+import com.example.util.AniLabPerfConfig
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import okhttp3.Cache
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+internal class AniLabImagePerfInterceptor(
+    private val appContext: Context
+) : Interceptor {
+
+    private val activeOffMemoryDecodes = AtomicInteger(0)
+
+    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        val request = chain.request
+        val memKey = request.memoryCacheKey
+        val inMemory = if (memKey != null) {
+            runCatching { Coil.imageLoader(appContext).memoryCache?.get(memKey) != null }.getOrDefault(false)
+        } else {
+            false
+        }
+
+        if (!inMemory) {
+            if (AniLabPerfConfig.paceImagesDuringScroll && AniLabDiagnosticLogger.isScrolling) {
+                val maxSlices = if (AniLabDiagnosticLogger.isFastScrolling) 32 else 10
+                var waited = 0
+                while (AniLabDiagnosticLogger.isScrolling && waited < maxSlices) {
+                    currentCoroutineContext().ensureActive()
+                    delay(16L)
+                    waited++
+                }
+            }
+
+            currentCoroutineContext().ensureActive()
+            var waitCount = 0
+            while (activeOffMemoryDecodes.get() >= AniLabPerfConfig.imageDecodeConcurrency && waitCount < 24) {
+                currentCoroutineContext().ensureActive()
+                delay(15L)
+                waitCount++
+            }
+            currentCoroutineContext().ensureActive()
+        }
+
+        val trackedSlot = !inMemory
+        if (trackedSlot) {
+            activeOffMemoryDecodes.incrementAndGet()
+        }
+        val startNs = System.nanoTime()
+        return try {
+            val result = chain.proceed(request)
+            if (AniLabDiagnosticLogger.isLoggingEnabled() && result is SuccessResult) {
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
+                val bmp = (result.drawable as? BitmapDrawable)?.bitmap
+                val cfg = bmp?.config?.name ?: result.drawable.javaClass.simpleName
+                val sizeStr = if (bmp != null) "${bmp.width}x${bmp.height}" else "${chain.size.width}x${chain.size.height}"
+                AniLabDiagnosticLogger.recordImageLoad(
+                    posterKey = request.data.toString(),
+                    elapsedMs = elapsedMs,
+                    source = result.dataSource.name,
+                    bitmapConfig = cfg,
+                    sizeDesc = sizeStr,
+                    duringScroll = AniLabDiagnosticLogger.isScrolling
+                )
+            }
+            result
+        } finally {
+            if (trackedSlot) {
+                activeOffMemoryDecodes.decrementAndGet()
+            }
+        }
+    }
+}
+
+class AniLabApplication : Application(), ImageLoaderFactory {
+    val repository: AniLabRepository by lazy {
+        AniLabRepository(this)
+    }
+
+    private val appExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        AniLabCrashReporter.recordHandledException("APP_SCOPE_COROUTINE", throwable)
+    }
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appExceptionHandler)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun newImageLoader(): ImageLoader {
+        val httpCacheDir = File(cacheDir, "anilab_http_image_cache")
+        val imageOkHttp = OkHttpClient.Builder()
+            .cache(Cache(httpCacheDir, 48L * 1024L * 1024L))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .addNetworkInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", "okhttp/4.12.0")
+                    .build()
+                chain.proceed(req)
+            }
+            .build()
+
+        val useHardwareBitmaps = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+
+        return ImageLoader.Builder(this)
+            .okHttpClient(imageOkHttp)
+            .components {
+                add(AniLabImagePerfInterceptor(this@AniLabApplication))
+            }
+            .bitmapFactoryMaxParallelism(2)
+            .fetcherDispatcher(Dispatchers.IO.limitedParallelism(3))
+            .decoderDispatcher(Dispatchers.Default.limitedParallelism(2))
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(cacheDir, "anilab_image_disk_cache"))
+                    .maxSizeBytes(160L * 1024L * 1024L)
+                    .build()
+            }
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .networkCachePolicy(CachePolicy.ENABLED)
+            .respectCacheHeaders(false)
+            .allowHardware(useHardwareBitmaps)
+            .allowRgb565(!useHardwareBitmaps)
+            .crossfade(false)
+            .build()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        AniLabCrashReporter.init(this)
+        AniLabDiagnosticLogger.init(this)
+        AniLabCrashReporter.addBreadcrumb("APP_CREATE", "onCreate")
+        com.example.data.remote.providers.FlixcloudResolver.attachContext(this)
+        com.example.data.remote.network.CloudflareClearanceStore.init(this, appScope)
+        runCatching { com.anilili.data.AppGraph.ensureInit(this) }
+            .onFailure { AniLabCrashReporter.recordHandledException("APP_GRAPH_INIT", it) }
+        // Warm welcome backdrop (only if onboarding pending) + DB/video caches off main thread
+        appScope.launch {
+            if (!repository.hasCompletedOnboarding()) {
+                val loader = Coil.imageLoader(this@AniLabApplication)
+                val useHardwareBitmaps = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                val welcomeKey = PosterResolver.drawableMemoryCacheKey(
+                    drawableResId = R.drawable.background_movie_welcome,
+                    widthPx = AniLabPerfConfig.scaledPx(720),
+                    heightPx = AniLabPerfConfig.scaledPx(960)
+                )
+                loader.enqueue(
+                    ImageRequest.Builder(this@AniLabApplication)
+                        .data(R.drawable.background_movie_welcome)
+                        .memoryCacheKey(welcomeKey)
+                        .size(AniLabPerfConfig.scaledPx(720), AniLabPerfConfig.scaledPx(960))
+                        .precision(Precision.INEXACT)
+                        .scale(coil.size.Scale.FILL)
+                        .allowHardware(useHardwareBitmaps)
+                        .allowRgb565(!useHardwareBitmaps)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                )
+            }
+            repository.warmStartupCaches()
+        }
+    }
+}

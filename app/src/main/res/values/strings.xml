@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AniLab</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_schedule">Schedule</string>
+    <string name="nav_my_list">My List</string>
+    <string name="nav_profile">Profile</string>
+    <string name="search_hint">Search anime, genres, studios...</string>
+    <string name="watch_now">Watch Now</string>
+    <string name="continue_watching">Continue Watching</string>
+    <string name="trending_now">Trending Now</string>
+    <string name="latest_episodes">Latest Episodes</string>
+    <string name="top_airing">Top Airing</string>
+    <string name="popular_movies">Popular Movies</string>
+    <string name="add_to_list">My List</string>
+    <string name="in_my_list">In List</string>
+    <string name="episodes">Episodes</string>
+    <string name="more_like_this">More Like This</string>
+    <string name="retry">Retry</string>
+    <string name="server_error_title">Local Test Server Error</string>
+    <string name="empty_state_title">Nothing found here</string>
+</resources>

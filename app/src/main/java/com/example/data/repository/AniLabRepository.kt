@@ -1,0 +1,2503 @@
+package com.example.data.repository
+
+import android.content.Context
+import com.example.data.download.HlsEpisodeDownloader
+import com.example.data.local.AniLabDatabase
+import com.example.data.local.CachedAnimeDetailEntity
+import com.example.data.local.CachedHomeFeedEntity
+import com.example.data.local.CatalogSource
+import com.example.data.local.DownloadEntity
+import com.example.data.local.SearchHistoryEntity
+import com.example.data.local.UserPreferences
+import com.example.data.local.UserPreferencesRepository
+import com.example.data.local.WatchProgressEntity
+import com.example.data.local.WatchlistEntity
+import com.example.data.model.AnimeDetail
+import com.example.data.model.AnimeDetailResponse
+import com.example.data.model.AnimeItem
+import com.example.data.model.AudioType
+import com.example.data.model.CatalogResponse
+import com.example.data.model.CommentsResponse
+import com.example.data.model.DownloadSubtitleRequest
+import com.example.data.model.EpisodeItem
+import com.example.data.model.EpisodeStreamResponse
+import com.example.data.model.HomeFeedResponse
+import com.example.data.model.NotificationsResponse
+import com.example.data.model.ScheduleResponse
+import com.example.data.model.ServerErrorResponse
+import com.example.data.model.ServerMode
+import com.example.data.model.SortOption
+import com.example.data.model.StreamDownloadOptions
+import com.example.data.model.StreamServer
+import com.example.data.model.SubtitleTrack
+import com.example.data.model.VideoQuality
+import com.example.data.model.WatchlistStatus
+import com.example.data.download.SubtitleDownloadTarget
+import com.example.data.player.StreamPlaylistParser
+import com.example.data.player.SubtitleValidator
+import com.example.data.player.VttSubtitleParser
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.last
+import com.example.BuildConfig
+import com.example.data.remote.AnnouncementPayload
+import com.example.data.remote.NetworkModule
+import com.example.data.remote.NetworkTimeZoneResolver
+import com.example.data.remote.RemoteConfigService
+import com.example.data.remote.RemoteGateResult
+import com.example.data.remote.UpdaterConfigResponse
+import com.example.data.remote.anilist.AniListGraphQlClient
+import com.example.data.remote.anilist.AniListMapper
+import com.example.data.remote.anilist.AniZipEpisodeClient
+import com.example.data.remote.anilist.JikanFillerClient
+import com.example.data.remote.anilist.MalApiClient
+import com.example.data.remote.providers.NativeProviderResult
+import com.example.data.remote.providers.StreamAggregatorRepository
+import com.example.data.remote.sync.AniListSyncClient
+import com.example.data.remote.sync.MalListSyncClient
+import com.example.data.testapi.AnifamTestApiDataSource
+import com.example.util.NetworkUtils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import retrofit2.HttpException
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+data class DownloadToastEvent(
+    val id: Long,
+    val title: String,
+    val subtitle: String
+)
+
+class AniLabRepository(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val networkModule = NetworkModule(appContext)
+    private val api = networkModule.apiService
+    private val testApiDataSource = AnifamTestApiDataSource(appContext, networkModule.moshi)
+    private val remoteConfigService = RemoteConfigService(networkModule.mediaOkHttpClient, networkModule.moshi)
+    private val dao = AniLabDatabase.getInstance(appContext).aniLabDao()
+    private val prefsRepo = UserPreferencesRepository(appContext)
+    private val hlsDownloader = HlsEpisodeDownloader(appContext, networkModule.mediaOkHttpClient)
+
+    private val aniZipClient = AniZipEpisodeClient(networkModule.mediaOkHttpClient)
+    private val jikanClient = JikanFillerClient(networkModule.mediaOkHttpClient)
+    private val malApiClient = MalApiClient(networkModule.mediaOkHttpClient)
+    private val aniListClient = AniListGraphQlClient(networkModule.mediaOkHttpClient, aniZipClient, jikanClient, malApiClient)
+    private val malSyncClient = MalListSyncClient(networkModule.mediaOkHttpClient, aniListClient)
+    private val aniListSyncClient = AniListSyncClient(aniListClient)
+    private val streamAggregator = StreamAggregatorRepository(
+        okHttpClient = networkModule.mediaOkHttpClient,
+        aniListClient = aniListClient,
+        useAnililiBackend = true
+    )
+    private val homeFeedAdapter = networkModule.moshi.adapter(HomeFeedResponse::class.java)
+    private val detailResponseAdapter = networkModule.moshi.adapter(AnimeDetailResponse::class.java)
+    private val downloadExtraHeaders = ConcurrentHashMap<String, Map<String, String>>()
+    private val downloadPlaylistKeys = ConcurrentHashMap<String, String>()
+    private val downloadSubtitleSources = ConcurrentHashMap<String, Pair<String, Map<String, String>>>()
+    private val downloadSubtitleBatchSpecs = ConcurrentHashMap<String, Pair<Int?, List<DownloadSubtitleRequest>>>()
+    private val downloadResolvedTargets = ConcurrentHashMap<String, List<SubtitleDownloadTarget>>()
+    private val downloadProbeSessions = ConcurrentHashMap<String, DownloadProbeSession>()
+
+    private val playerAudioTrackCache = ConcurrentHashMap<String, List<com.example.data.model.DetectedAudioOption>>()
+
+    init {
+        com.example.data.remote.providers.FlixcloudResolver.attachContext(appContext)
+        com.anilili.data.AppGraph.attachAniList(aniListClient)
+    }
+
+    fun cachePlayerAudioTracks(
+        animeId: String,
+        episodeNumber: Int,
+        tracks: List<com.example.data.model.DetectedAudioOption>
+    ) {
+        if (tracks.isEmpty()) return
+        val key = "$animeId:$episodeNumber"
+        val existing = playerAudioTrackCache[key].orEmpty()
+        playerAudioTrackCache[key] = StreamPlaylistParser.mergeAudioOptions(existing, tracks)
+    }
+
+    fun getCachedPlayerAudioTracks(
+        animeId: String,
+        episodeNumber: Int
+    ): List<com.example.data.model.DetectedAudioOption> =
+        playerAudioTrackCache["$animeId:$episodeNumber"].orEmpty()
+
+    private data class DownloadProbeSession(
+        val directServers: List<StreamServer>,
+        val onDemandServers: List<StreamServer>,
+        val subtitles: List<SubtitleTrack>,
+        val triedProviderIds: Set<String>,
+        val probedHlsUrls: Set<String> = emptySet(),
+        val hasDubAvailable: Boolean = false,
+        val audioOptions: List<com.example.data.model.DetectedAudioOption> = emptyList(),
+        val timestampMs: Long = System.currentTimeMillis()
+    )
+
+    private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
+    private val toastIdGenerator = AtomicLong(0L)
+    private val _downloadToastEvents = MutableSharedFlow<DownloadToastEvent>(extraBufferCapacity = 16)
+    val downloadToastEvents: SharedFlow<DownloadToastEvent> = _downloadToastEvents.asSharedFlow()
+
+    private val _liveHomeFeedUpdates = MutableSharedFlow<HomeFeedResponse>(extraBufferCapacity = 8)
+    val liveHomeFeedUpdates: SharedFlow<HomeFeedResponse> = _liveHomeFeedUpdates.asSharedFlow()
+
+    private val _liveDetailUpdates = MutableSharedFlow<Pair<String, AnimeDetailResponse>>(extraBufferCapacity = 16)
+    val liveDetailUpdates: SharedFlow<Pair<String, AnimeDetailResponse>> = _liveDetailUpdates.asSharedFlow()
+
+    private val _liveStreamUpdates = MutableSharedFlow<EpisodeStreamResponse>(extraBufferCapacity = 16)
+    val liveStreamUpdates: SharedFlow<EpisodeStreamResponse> = _liveStreamUpdates.asSharedFlow()
+
+    private val gateMutex = Mutex()
+    private val _remoteGateState = MutableStateFlow<RemoteGateResult?>(null)
+    val remoteGateState: StateFlow<RemoteGateResult?> = _remoteGateState.asStateFlow()
+
+    private fun emitDownloadToast(title: String, subtitle: String) {
+        _downloadToastEvents.tryEmit(
+            DownloadToastEvent(
+                id = toastIdGenerator.incrementAndGet(),
+                title = title,
+                subtitle = subtitle
+            )
+        )
+    }
+
+    val mediaOkHttpClient: OkHttpClient
+        get() = networkModule.mediaOkHttpClient
+
+    @Volatile
+    private var useTestApiCached: Boolean = false
+
+    @Volatile
+    private var cachedNormalHomeFeed: HomeFeedResponse? = null
+
+    @Volatile
+    private var cachedContinueWatching: List<WatchProgressEntity> = emptyList()
+
+    @Volatile
+    private var cachedWatchlistIds: Set<String> = emptySet()
+
+    fun peekCachedHomeFeed(): HomeFeedResponse? =
+        if (networkModule.localTestServerInterceptor.getServerMode() == ServerMode.NORMAL) {
+            cachedNormalHomeFeed
+        } else {
+            null
+        }
+
+    fun peekCachedContinueWatching(): List<WatchProgressEntity> = cachedContinueWatching
+
+    fun peekCachedWatchlistIds(): Set<String> = cachedWatchlistIds
+
+    fun peekSummaryItem(animeId: String): AnimeItem? = AniListMapper.peekSummary(animeId)
+
+    fun isDeviceOnline(): Boolean = NetworkUtils.isOnline(appContext)
+
+    fun peekCachedAnimeDetail(animeId: String): AnimeDetailResponse? =
+        aniListClient.peekCachedDetail(animeId)
+
+    private fun normalizeCachedDetailEntity(animeId: String, entity: CachedAnimeDetailEntity): AnimeDetailResponse? =
+        runCatching {
+            detailResponseAdapter.fromJson(entity.responseJson)?.let { resp ->
+                val detail = resp.anime
+                val shouldBeRx = detail.isAdult ||
+                    detail.ageRating == "Rx" ||
+                    detail.genres.any { it.equals("Hentai", ignoreCase = true) }
+                val fixedDetail = detail.copy(
+                    ageRating = AniListMapper.resolvePreferredAgeRating(
+                        candidate = entity.jikanAgeRating.ifBlank { detail.ageRating },
+                        previous = AniListMapper.peekPreferredAgeRating(animeId, entity.malId ?: detail.malId),
+                        isAdult = shouldBeRx,
+                        genres = detail.genres
+                    ),
+                    isAdult = shouldBeRx || detail.ageRating == "Rx",
+                    rating = entity.jikanRating.takeIf { it > 0.0 } ?: detail.rating
+                )
+                val normalized = resp.copy(anime = fixedDetail)
+                aniListClient.cacheDetail(animeId, normalized)
+                normalized
+            }
+        }.getOrNull()
+
+    suspend fun getCachedAnimeDetailFast(animeId: String): AnimeDetailResponse? {
+        aniListClient.peekCachedDetail(animeId)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val entity = dao.getCachedAnimeDetail(animeId) ?: return@withContext null
+            normalizeCachedDetailEntity(animeId, entity)
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun seedHomeFeedForTesting(feed: HomeFeedResponse) {
+        _remoteGateState.value = RemoteGateResult.Allowed(
+            config = UpdaterConfigResponse(isTest = false, openForAll = true),
+            updateAvailable = false,
+            forceUpdate = false,
+            latestVersion = BuildConfig.VERSION_NAME,
+            downloadUrl = "",
+            releaseNotes = emptyList()
+        )
+        cachedNormalHomeFeed = feed
+    }
+
+    val preferencesFlow: Flow<UserPreferences> = prefsRepo.preferencesFlow
+    val watchlistFlow: Flow<List<WatchlistEntity>> = dao.observeWatchlist()
+    val watchProgressFlow: Flow<List<WatchProgressEntity>> = dao.observeWatchProgress()
+    val downloadsFlow: Flow<List<DownloadEntity>> = dao.observeDownloads()
+    val searchHistoryFlow: Flow<List<SearchHistoryEntity>> = dao.observeSearchHistory()
+
+    fun observeWatchlistEntry(animeId: String): Flow<WatchlistEntity?> =
+        dao.observeWatchlistEntry(animeId)
+
+    fun observeAnimeProgress(animeId: String): Flow<WatchProgressEntity?> =
+        dao.observeAnimeProgress(animeId)
+
+    private suspend fun isUseTestApiEnabled(): Boolean {
+        return useTestApiCached && testApiDataSource.isConfigured()
+    }
+
+    private fun isLiveNormalMode(): Boolean =
+        networkModule.localTestServerInterceptor.getServerMode() == ServerMode.NORMAL &&
+            !(useTestApiCached && testApiDataSource.isConfigured())
+
+    suspend fun evaluateStartupGate(forceRefresh: Boolean = false): RemoteGateResult = gateMutex.withLock {
+        if (!forceRefresh) {
+            _remoteGateState.value?.let { return it }
+        }
+        downloadScope.launch {
+            runCatching {
+                NetworkTimeZoneResolver.resolveTimeZone(
+                    networkModule.mediaOkHttpClient,
+                    networkModule.moshi,
+                    forceRefresh = forceRefresh
+                )
+            }
+        }
+        val result = remoteConfigService.fetchUpdaterGate(BuildConfig.VERSION_NAME)
+        when (result) {
+            is RemoteGateResult.Allowed -> {
+                val cfg = result.config
+                val enableTest = cfg.isTest == true && !cfg.testUrl.isNullOrBlank()
+                if (enableTest) {
+                    testApiDataSource.configureBaseUrl(cfg.testUrl.orEmpty())
+                }
+                val resolvedUseTest = enableTest && testApiDataSource.isConfigured()
+                if (useTestApiCached != resolvedUseTest) {
+                    cachedNormalHomeFeed = null
+                }
+                useTestApiCached = resolvedUseTest
+                cfg.parsedRemoteMoreLikeThisLayout()?.let { remoteLayout ->
+                    runCatching {
+                        prefsRepo.applyRemoteRelatedLayoutIfNotUserSet(remoteLayout)
+                    }
+                }
+            }
+            is RemoteGateResult.Blocked -> {
+                cachedNormalHomeFeed = null
+            }
+        }
+        _remoteGateState.value = result
+        result
+    }
+
+    suspend fun checkTodayAnnouncement(): AnnouncementPayload? {
+        val prefs = prefsRepo.preferencesFlow.first()
+        val tz = NetworkTimeZoneResolver.currentTimeZone()
+        val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = tz
+        }.format(Calendar.getInstance(tz).time)
+        if (prefs.lastAnnouncementDate == todayIso) {
+            return null
+        }
+        return remoteConfigService.fetchActiveAnnouncement()
+    }
+
+    suspend fun markAnnouncementShownToday() {
+        val tz = NetworkTimeZoneResolver.currentTimeZone()
+        val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = tz
+        }.format(Calendar.getInstance(tz).time)
+        prefsRepo.setLastAnnouncementDate(todayIso)
+    }
+
+    suspend fun hasCompletedOnboarding(): Boolean =
+        prefsRepo.preferencesFlow.first().hasCompletedOnboarding
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        prefsRepo.setOnboardingCompleted(completed)
+    }
+
+    suspend fun warmStartupCaches() = withContext(Dispatchers.IO) {
+        runCatching {
+            com.example.data.player.PlayerMediaCache.getCache(appContext)
+            val prefs = prefsRepo.preferencesFlow.first()
+            syncInterceptorMode(prefs.serverMode)
+            com.example.util.AniLabPerfConfig.update(prefs)
+            com.example.util.AniLabDiagnosticLogger.setEnabled(prefs.loggingEnabled)
+            cachedContinueWatching = runCatching { dao.observeWatchProgress().first() }.getOrDefault(emptyList())
+            cachedWatchlistIds = runCatching { dao.observeWatchlist().first().map { it.animeId }.toSet() }.getOrDefault(emptySet())
+
+            runCatching {
+                dao.getRecentCachedAnimeDetails().forEach { entity ->
+                    if (aniListClient.peekCachedDetail(entity.animeId) == null) {
+                        normalizeCachedDetailEntity(entity.animeId, entity)
+                    }
+                }
+            }
+
+            if (prefs.serverMode == ServerMode.NORMAL) {
+                runCatching {
+                    val persisted = dao.getCachedHomeFeed(HOME_CACHE_KEY)
+                    if (persisted != null) {
+                        homeFeedAdapter.fromJson(persisted.responseJson)?.let { parsedFeed ->
+                            parsedFeed.spotlight.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.trending.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.latestEpisodes.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.topAiring.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.popularMovies.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.top100Mal.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.topTvSeries.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.seasonalAnime.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.topUpcoming.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.topOva.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.topSpecials.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            parsedFeed.personalizedSuggestions.forEach(AniListMapper::cacheSummaryIfAbsent)
+                            if (cachedNormalHomeFeed == null) {
+                                cachedNormalHomeFeed = parsedFeed
+                            }
+                            _liveHomeFeedUpdates.tryEmit(parsedFeed)
+                        }
+                    }
+                }
+            }
+
+            val gate = evaluateStartupGate(forceRefresh = false)
+            if (gate is RemoteGateResult.Allowed && !gate.forceUpdate && prefs.serverMode == ServerMode.NORMAL) {
+                if (isUseTestApiEnabled()) {
+                    testApiDataSource.warmHomeDiskCache()
+                }
+                val feed = when {
+                    isUseTestApiEnabled() -> testApiDataSource.getHomeFeed()
+                    isLiveNormalMode() -> fetchCombinedHomeFeed(
+                        hideAdult = false,
+                        catalogSource = prefs.catalogSource,
+                        malAccessToken = prefs.malAccessToken
+                    )
+                    else -> api.getHomeFeed()
+                }
+                cachedNormalHomeFeed = feed
+                if (isLiveNormalMode()) {
+                    _liveHomeFeedUpdates.tryEmit(feed)
+                    persistHomeFeedSafely(feed)
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchCombinedHomeFeed(
+        hideAdult: Boolean,
+        catalogSource: CatalogSource = CatalogSource.MAL,
+        malAccessToken: String = ""
+    ): HomeFeedResponse {
+        if (catalogSource == CatalogSource.MAL) {
+            val malFeed = runCatching {
+                malApiClient.fetchHomeFeed(
+                    hideAdult = hideAdult,
+                    malAccessToken = malAccessToken
+                ) { partial ->
+                    if (isLiveNormalMode()) {
+                        cachedNormalHomeFeed = partial
+                        _liveHomeFeedUpdates.tryEmit(partial)
+                    }
+                }
+            }.getOrNull()
+            if (malFeed != null &&
+                (malFeed.spotlight.isNotEmpty() || malFeed.topTvSeries.isNotEmpty() ||
+                    malFeed.trending.isNotEmpty() || malFeed.latestEpisodes.isNotEmpty())
+            ) {
+                return malFeed
+            }
+        }
+
+        val baseFeed = aniListClient.fetchHomeFeed(hideAdult = hideAdult)
+        val cachedTop100 = cachedNormalHomeFeed?.top100Mal.orEmpty()
+        val initialFeed = if (baseFeed.top100Mal.isEmpty() && cachedTop100.isNotEmpty()) {
+            baseFeed.copy(top100Mal = cachedTop100)
+        } else {
+            baseFeed
+        }
+
+        if (initialFeed.top100Mal.isEmpty()) {
+            downloadScope.launch {
+                val top100 = runCatching {
+                    val res = malApiClient.fetchRanking(
+                        rankingType = "all",
+                        page = 1,
+                        limit = 25,
+                        includeNsfw = !hideAdult
+                    )
+                    if (res.succeeded) res.items else emptyList()
+                }.getOrDefault(emptyList())
+                if (top100.isNotEmpty() && isLiveNormalMode()) {
+                    val enriched = initialFeed.copy(top100Mal = top100)
+                    cachedNormalHomeFeed = enriched
+                    _liveHomeFeedUpdates.tryEmit(enriched)
+                    persistHomeFeedSafely(enriched)
+                }
+            }
+        }
+        return initialFeed
+    }
+
+    private suspend fun persistHomeFeedSafely(feed: HomeFeedResponse) {
+        runCatching {
+            val json = homeFeedAdapter.toJson(feed)
+            dao.upsertCachedHomeFeed(
+                CachedHomeFeedEntity(
+                    feedKey = HOME_CACHE_KEY,
+                    responseJson = json,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    private suspend fun ensureGateAllowed() {
+        val gate = _remoteGateState.value ?: evaluateStartupGate()
+        if (gate is RemoteGateResult.Blocked) {
+            error(gate.reason)
+        }
+    }
+
+    suspend fun getHomeFeed(): Result<HomeFeedResponse> = safeApiCall {
+        ensureGateAllowed()
+        val prefs = prefsRepo.preferencesFlow.first()
+        val feed = when {
+            isUseTestApiEnabled() -> testApiDataSource.getHomeFeed()
+            isLiveNormalMode() -> fetchCombinedHomeFeed(
+                hideAdult = false,
+                catalogSource = prefs.catalogSource,
+                malAccessToken = prefs.malAccessToken
+            )
+            else -> api.getHomeFeed()
+        }
+        if (networkModule.localTestServerInterceptor.getServerMode() == ServerMode.NORMAL) {
+            cachedNormalHomeFeed = feed
+            if (isLiveNormalMode()) {
+                persistHomeFeedSafely(feed)
+            }
+        } else {
+            cachedNormalHomeFeed = null
+        }
+        feed
+    }
+
+    suspend fun getCatalog(
+        query: String? = null,
+        genre: String? = null,
+        type: String? = null,
+        status: String? = null,
+        season: String? = null,
+        year: String? = null,
+        country: String? = null,
+        minRating: Double? = null,
+        ageRating: String = "All",
+        nsfwMode: String = "Include",
+        sort: SortOption = SortOption.POPULARITY,
+        page: Int = 1,
+        sectionKey: String? = null
+    ): Result<CatalogResponse> = safeApiCall {
+        ensureGateAllowed()
+        val prefs = prefsRepo.preferencesFlow.first()
+        when {
+            isUseTestApiEnabled() -> testApiDataSource.getCatalog(
+                query = query,
+                genre = genre,
+                type = type,
+                status = status,
+                sort = sort
+            )
+            isLiveNormalMode() -> fetchDualCatalog(
+                query = query,
+                genre = genre,
+                type = type,
+                status = status,
+                season = season,
+                year = year,
+                country = country,
+                minRating = minRating,
+                ageRating = ageRating,
+                nsfwMode = "Include",
+                sort = sort,
+                page = page,
+                sectionKey = sectionKey,
+                defaultShowAdult = true,
+                catalogSource = prefs.catalogSource,
+                malAccessToken = prefs.malAccessToken
+            )
+            else -> api.getCatalog(
+                query = query?.takeIf { it.isNotBlank() },
+                genre = genre?.takeIf { it != "All" },
+                type = type?.takeIf { it != "All" },
+                status = status?.takeIf { it != "All" },
+                sort = sort.apiValue
+            )
+        }
+    }
+
+    private suspend fun fetchDualCatalog(
+        query: String?,
+        genre: String?,
+        type: String?,
+        status: String?,
+        season: String?,
+        year: String?,
+        country: String?,
+        minRating: Double?,
+        ageRating: String,
+        nsfwMode: String,
+        sort: SortOption,
+        page: Int,
+        sectionKey: String?,
+        defaultShowAdult: Boolean,
+        catalogSource: CatalogSource = CatalogSource.MAL,
+        malAccessToken: String = ""
+    ): CatalogResponse {
+        val cleanQuery = query?.trim()?.takeIf { it.isNotEmpty() }
+        val isRxAgeRating = !ageRating.equals("All", true) && ageRating.equals("Rx", true)
+        val isHentaiGenre = genre.equals("Hentai", ignoreCase = true)
+        val includeNsfw = true
+        val nsfwOnly = isRxAgeRating || isHentaiGenre
+        val adultFilterForAniList: Boolean? = when {
+            nsfwOnly -> true
+            !ageRating.equals("All", true) -> false
+            else -> null
+        }
+
+        val isMalSpecialSection = sectionKey in setOf(
+            "top_100_mal", "top_all_time", "all",
+            "top_tv", "tv_series", "tv",
+            "latest", "airing",
+            "most_favorite", "favorite",
+            "top_hits", "trending", "bypopularity",
+            "top_upcoming", "upcoming",
+            "movies", "movie",
+            "top_ova", "ova",
+            "top_specials", "special",
+            "mal_suggestions",
+            "seasonal_current"
+        ) || sectionKey?.startsWith("seasonal_") == true
+
+        val needsAniListCountryOnly = country != null && !country.equals("All", true)
+        val needsAniListAdultBrowse = nsfwOnly && cleanQuery == null && !isMalSpecialSection
+        val isPureGenreBrowse = cleanQuery == null &&
+            !genre.isNullOrBlank() &&
+            !genre.equals("All", true) &&
+            !isMalSpecialSection &&
+            ageRating.equals("All", true)
+        val useMalPrimary = !needsAniListAdultBrowse && !isPureGenreBrowse && (
+            isMalSpecialSection ||
+                (!ageRating.equals("All", true) && !isRxAgeRating) ||
+                (catalogSource == CatalogSource.MAL && !needsAniListCountryOnly)
+            )
+
+        if (useMalPrimary) {
+            val malRes = malApiClient.searchAnime(
+                query = cleanQuery,
+                categoryKey = sectionKey,
+                genre = genre,
+                type = type,
+                status = status,
+                season = season,
+                yearFilter = year,
+                minScore = minRating,
+                ageRating = ageRating.takeIf { !it.equals("All", true) },
+                includeNsfw = includeNsfw,
+                nsfwOnly = nsfwOnly,
+                sort = sort,
+                malAccessToken = malAccessToken,
+                page = page,
+                limit = 25
+            )
+            val hasSecondaryFilters = (!genre.isNullOrBlank() && !genre.equals("All", true)) ||
+                (!year.isNullOrBlank() && !year.equals("All", true)) ||
+                (minRating != null && minRating > 0.0) ||
+                nsfwOnly
+            if (malRes.succeeded && (malRes.items.isNotEmpty() || (!hasSecondaryFilters && cleanQuery != null))) {
+                val maxCap = if (sectionKey == "top_100_mal") 100 else Int.MAX_VALUE
+                return CatalogResponse(
+                    items = malRes.items,
+                    totalCount = minOf(maxCap, malRes.totalItems.coerceAtLeast(malRes.items.size)),
+                    availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
+                    currentPage = malRes.currentPage,
+                    hasNextPage = malRes.hasNextPage && (sectionKey != "top_100_mal" || page < 4)
+                )
+            }
+            if (sectionKey == "top_100_mal" && page == 1 && type.equals("All", true) && ageRating.equals("All", true)) {
+                val cachedHomeTop = cachedNormalHomeFeed?.top100Mal.orEmpty()
+                if (cachedHomeTop.isNotEmpty()) {
+                    return CatalogResponse(
+                        items = cachedHomeTop,
+                        totalCount = cachedHomeTop.size,
+                        availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
+                        currentPage = 1,
+                        hasNextPage = false
+                    )
+                }
+            }
+            val isNonRxAgeRatingFilter = !ageRating.equals("All", true) && !isRxAgeRating
+            if (isNonRxAgeRatingFilter) {
+                if (malRes.succeeded) {
+                    return CatalogResponse(
+                        items = emptyList(),
+                        totalCount = 0,
+                        availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
+                        currentPage = malRes.currentPage,
+                        hasNextPage = false
+                    )
+                }
+                error("MyAnimeList request failed. Tap Retry.")
+            }
+            if (ageRating.equals("All", true) || nsfwOnly || (!isMalSpecialSection && hasSecondaryFilters)) {
+                val fallbackScore = minRating?.let { ((it * 10.0).toInt() - 1).coerceIn(1, 99) }
+                return aniListClient.discoverCatalog(
+                    query = cleanQuery,
+                    genre = genre,
+                    type = type,
+                    status = status,
+                    season = season,
+                    yearFilter = year,
+                    country = country,
+                    minScoreGreater = fallbackScore,
+                    sort = sort,
+                    page = page,
+                    perPage = 30,
+                    adultFilter = adultFilterForAniList
+                )
+            }
+            error("MyAnimeList request failed. Tap Retry.")
+        }
+
+        val aniScoreThreshold = minRating?.let { ((it * 10.0).toInt() - 1).coerceIn(1, 99) }
+        val aniResult = runCatching {
+            aniListClient.discoverCatalog(
+                query = cleanQuery,
+                genre = genre,
+                type = type,
+                status = status,
+                season = season,
+                yearFilter = year,
+                country = country,
+                minScoreGreater = aniScoreThreshold,
+                sort = sort,
+                page = page,
+                perPage = 30,
+                adultFilter = adultFilterForAniList
+            )
+        }.getOrNull()
+        if (aniResult != null && aniResult.items.isNotEmpty()) {
+            return aniResult
+        }
+        if (!genre.isNullOrBlank() && !genre.equals("All", true)) {
+            val jikanFallback = malApiClient.searchAnime(
+                query = cleanQuery,
+                categoryKey = sectionKey,
+                genre = genre,
+                type = type,
+                status = status,
+                season = season,
+                yearFilter = year,
+                minScore = minRating,
+                ageRating = ageRating.takeIf { !it.equals("All", true) },
+                includeNsfw = includeNsfw,
+                nsfwOnly = nsfwOnly,
+                sort = sort,
+                malAccessToken = malAccessToken,
+                page = page,
+                limit = 25
+            )
+            if (jikanFallback.succeeded && jikanFallback.items.isNotEmpty()) {
+                return CatalogResponse(
+                    items = jikanFallback.items,
+                    totalCount = jikanFallback.totalItems.coerceAtLeast(jikanFallback.items.size),
+                    availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
+                    currentPage = jikanFallback.currentPage,
+                    hasNextPage = jikanFallback.hasNextPage
+                )
+            }
+        }
+        return aniResult ?: CatalogResponse(
+            items = emptyList(),
+            totalCount = 0,
+            availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
+            currentPage = page,
+            hasNextPage = false
+        )
+    }
+
+    suspend fun getSchedule(dateIso: String? = null): Result<ScheduleResponse> = safeApiCall {
+        ensureGateAllowed()
+        NetworkTimeZoneResolver.resolveTimeZone(networkModule.mediaOkHttpClient, networkModule.moshi)
+        val prefs = prefsRepo.preferencesFlow.first()
+        when {
+            isUseTestApiEnabled() -> testApiDataSource.getSchedule(dateIso)
+            isLiveNormalMode() -> {
+                val baseSchedule = aniListClient.fetchSchedule(dateIso, hideAdult = false)
+                if (prefs.catalogSource == CatalogSource.MAL) {
+                    baseSchedule.copy(
+                        days = baseSchedule.days.map { day ->
+                            day.copy(
+                                slots = day.slots.map { slot ->
+                                    val malId = slot.anime.malId
+                                    if (malId != null && malId > 0) {
+                                        val malKey = "mal_$malId"
+                                        val cachedMal = AniListMapper.peekSummary(malKey)
+                                        val mappedItem = cachedMal ?: slot.anime.copy(id = malKey)
+                                        AniListMapper.cacheSummaryIfAbsent(mappedItem)
+                                        slot.copy(anime = mappedItem)
+                                    } else {
+                                        slot
+                                    }
+                                }
+                            )
+                        }
+                    )
+                } else {
+                    baseSchedule
+                }
+            }
+            else -> api.getSchedule(dateIso)
+        }
+    }
+
+    suspend fun getAnimeDetail(animeId: String, forceRefresh: Boolean = false): Result<AnimeDetailResponse> = safeApiCall {
+        try {
+            ensureGateAllowed()
+            val prefs = prefsRepo.preferencesFlow.first()
+            val response = when {
+                isUseTestApiEnabled() -> testApiDataSource.getAnimeDetail(animeId)
+                isLiveNormalMode() -> {
+                    val fresh = aniListClient.fetchAnimeDetail(
+                        animeId = animeId,
+                        forceRefresh = forceRefresh,
+                        preferMalPrimary = prefs.catalogSource == CatalogSource.MAL,
+                        skipSlowEnrichment = true
+                    )
+                    persistDetailSafely(animeId, fresh)
+                    downloadScope.launch {
+                        val enriched = runCatching {
+                            aniListClient.enrichDetailInBackground(animeId, fresh)
+                        }.getOrNull()
+                        if (enriched != null) {
+                            persistDetailSafely(animeId, enriched)
+                            _liveDetailUpdates.tryEmit(animeId to enriched)
+                        }
+                    }
+                    fresh
+                }
+                else -> api.getAnimeDetail(animeId)
+            }
+            response
+        } catch (t: Throwable) {
+            if (isLiveNormalMode()) {
+                val cached = getCachedAnimeDetailFast(animeId)
+                if (cached != null) return@safeApiCall cached
+            }
+            val completedDownloads = dao.getCompletedDownloadsForAnime(animeId)
+                .filter { isExistingFileUri(it.localMediaPath) }
+            if (completedDownloads.isEmpty()) throw t
+            val first = completedDownloads.first()
+            val watchlist = dao.observeWatchlistEntry(animeId).first()
+            val maxEp = maxOf(
+                watchlist?.totalEpisodes ?: 0,
+                completedDownloads.maxOf { it.episodeNumber }
+            ).coerceAtLeast(1)
+            val episodes = completedDownloads.map { dl ->
+                EpisodeItem(
+                    number = dl.episodeNumber,
+                    title = dl.episodeTitle,
+                    durationSeconds = 24 * 60,
+                    isFiller = false,
+                    releasedAt = "Downloaded"
+                )
+            }
+            AnimeDetailResponse(
+                anime = AnimeDetail(
+                    id = animeId,
+                    title = first.animeTitle,
+                    japaneseTitle = "",
+                    synopsis = "Playing offline from your saved downloads.",
+                    posterKey = first.posterKey,
+                    bannerKey = first.posterKey,
+                    accentColor = watchlist?.accentColor ?: "#FF5E3A",
+                    rating = watchlist?.rating ?: 8.0,
+                    year = 2026,
+                    season = "",
+                    studio = "",
+                    status = watchlist?.status ?: "Offline",
+                    type = watchlist?.type ?: "TV",
+                    subEpisodes = completedDownloads.count { it.audioType.equals("Sub", ignoreCase = true) },
+                    dubEpisodes = completedDownloads.count { it.audioType.equals("Dub", ignoreCase = true) },
+                    totalEpisodes = maxEp,
+                    durationMinutes = 24,
+                    quality = first.quality,
+                    ageRating = watchlist?.ageRating ?: "PG-13",
+                    trendingRank = 0,
+                    releaseDay = "",
+                    releaseTime = "",
+                    genres = emptyList(),
+                    episodes = episodes
+                ),
+                related = emptyList()
+            )
+        }
+    }
+
+    suspend fun getAnimeComments(animeId: String): Result<CommentsResponse> = safeApiCall {
+        try {
+            when {
+                isUseTestApiEnabled() -> testApiDataSource.getDefaultComments(animeId)
+                isLiveNormalMode() -> CommentsResponse(animeId = animeId, totalCount = 0, comments = emptyList())
+                else -> api.getAnimeComments(animeId)
+            }
+        } catch (_: Throwable) {
+            CommentsResponse(animeId = animeId, totalCount = 0, comments = emptyList())
+        }
+    }
+
+    suspend fun getNotifications(): Result<NotificationsResponse> = safeApiCall {
+        ensureGateAllowed()
+        NetworkTimeZoneResolver.resolveTimeZone(networkModule.mediaOkHttpClient, networkModule.moshi)
+        when {
+            isUseTestApiEnabled() -> testApiDataSource.getNotifications()
+            isLiveNormalMode() -> aniListClient.fetchNotifications(hideAdult = false)
+            else -> api.getNotifications()
+        }
+    }
+
+    suspend fun checkAndRefreshEpisodesIfChanged(animeId: String): AnimeDetailResponse? = withContext(Dispatchers.IO) {
+        if (!NetworkUtils.isOnline(appContext) || !isLiveNormalMode()) return@withContext null
+        val previous = getCachedAnimeDetailFast(animeId)
+        val prefs = prefsRepo.preferencesFlow.first()
+        val fresh = runCatching {
+            aniListClient.fetchAnimeDetail(
+                animeId = animeId,
+                forceRefresh = true,
+                preferMalPrimary = prefs.catalogSource == CatalogSource.MAL,
+                skipSlowEnrichment = false
+            )
+        }.getOrNull() ?: return@withContext null
+        val prevCount = maxOf(previous?.anime?.episodes?.size ?: 0, previous?.anime?.totalEpisodes ?: 0)
+        val freshCount = maxOf(fresh.anime.episodes.size, fresh.anime.totalEpisodes)
+        if (previous == null || fresh.anime.episodes != previous.anime.episodes || freshCount != prevCount) {
+            persistDetailSafely(animeId, fresh)
+            _liveDetailUpdates.tryEmit(animeId to fresh)
+        }
+        fresh
+    }
+
+    private suspend fun persistDetailSafely(animeId: String, detailResp: AnimeDetailResponse) {
+        runCatching {
+            aniListClient.cacheDetail(animeId, detailResp)
+            streamAggregator.invalidateAnime(animeId)
+            downloadProbeSessions.keys.removeIf { it.startsWith("$animeId:") }
+            val json = detailResponseAdapter.toJson(detailResp)
+            val now = System.currentTimeMillis()
+            val detailEntity = CachedAnimeDetailEntity(
+                animeId = animeId,
+                malId = detailResp.anime.malId,
+                jikanRating = detailResp.anime.rating,
+                jikanAgeRating = detailResp.anime.ageRating,
+                responseJson = json,
+                updatedAtMillis = now
+            )
+            dao.upsertCachedAnimeDetail(detailEntity)
+            dao.updateWatchlistEpisodeCounts(
+                animeId = animeId,
+                subEpisodes = detailResp.anime.subEpisodes,
+                dubEpisodes = detailResp.anime.dubEpisodes,
+                totalEpisodes = detailResp.anime.totalEpisodes
+            )
+            if (detailResp.anime.id != animeId) {
+                dao.upsertCachedAnimeDetail(detailEntity.copy(animeId = detailResp.anime.id))
+                streamAggregator.invalidateAnime(detailResp.anime.id)
+                downloadProbeSessions.keys.removeIf { it.startsWith("${detailResp.anime.id}:") }
+                dao.updateWatchlistEpisodeCounts(
+                    animeId = detailResp.anime.id,
+                    subEpisodes = detailResp.anime.subEpisodes,
+                    dubEpisodes = detailResp.anime.dubEpisodes,
+                    totalEpisodes = detailResp.anime.totalEpisodes
+                )
+            }
+        }
+    }
+
+    private suspend fun fetchRemoteEpisodeStream(
+        animeId: String,
+        episodeNumber: Int,
+        onProgressiveUpdate: ((EpisodeStreamResponse) -> Unit)? = null
+    ): EpisodeStreamResponse {
+        val prefs = prefsRepo.preferencesFlow.first()
+        return when {
+            isUseTestApiEnabled() -> testApiDataSource.getEpisodeStream(animeId, episodeNumber)
+            isLiveNormalMode() -> streamAggregator.getEpisodeStream(
+                animeId = animeId,
+                episodeNumber = episodeNumber,
+                showAdultServers = true,
+                onlyEnglishAndJapaneseSubs = prefs.onlyEnglishAndJapaneseSubs,
+                onProgressiveUpdate = onProgressiveUpdate
+            )
+            else -> api.getEpisodeStream(animeId, episodeNumber)
+        }
+    }
+
+    suspend fun resolveOnDemandStreamServer(
+        animeId: String,
+        episodeNumber: Int,
+        server: StreamServer
+    ): Result<NativeProviderResult?> = safeApiCall {
+        streamAggregator.resolveOnDemandServer(
+            animeId = animeId,
+            episodeNumber = episodeNumber,
+            server = server,
+            showAdultServers = true
+        )
+    }
+
+    fun lastMiruroDiagnostic(): String = streamAggregator.lastMiruroDiagnostic()
+
+    suspend fun getEpisodeStream(
+        animeId: String,
+        episodeNumber: Int,
+        preferOfflineOnly: Boolean = false
+    ): Result<EpisodeStreamResponse> = safeApiCall {
+        val completedDownloads = dao.getCompletedDownloadsForAnime(animeId)
+            .filter { isExistingFileUri(it.localMediaPath) }
+        val downloadedEpNumbers = completedDownloads.map { it.episodeNumber }.toSet()
+        val localDownload = completedDownloads.firstOrNull { it.episodeNumber == episodeNumber }
+        val isOnline = NetworkUtils.isOnline(appContext)
+
+        if (localDownload != null) {
+            val offlineServer = StreamServer(
+                id = "offline_${localDownload.id}",
+                name = "Downloaded (${localDownload.audioType})",
+                quality = localDownload.quality,
+                audioType = localDownload.audioType,
+                latencyMs = 0,
+                kind = if (localDownload.localMediaPath.endsWith(".m3u8", ignoreCase = true)) "hls" else "mp4",
+                url = localDownload.localMediaPath,
+                referer = ""
+            )
+            val offlineManifest = HlsEpisodeDownloader.readOfflineSubtitlesManifest(
+                localMediaPath = localDownload.localMediaPath,
+                localSubtitlePath = localDownload.localSubtitlePath
+            )
+            val offlineSubs = buildList {
+                if (offlineManifest.isNotEmpty()) {
+                    offlineManifest.forEach { entry ->
+                        add(
+                            SubtitleTrack(
+                                language = entry.language,
+                                code = "OFFLINE_${entry.code.ifBlank { "SUB" }}",
+                                sampleCue = "",
+                                url = entry.fileUri
+                            )
+                        )
+                    }
+                } else {
+                    val subPath = localDownload.localSubtitlePath
+                    if (isExistingFileUri(subPath)) {
+                        add(
+                            SubtitleTrack(
+                                language = localDownload.subtitleLanguage.ifBlank { "English" },
+                                code = "OFFLINE_SUB",
+                                sampleCue = "",
+                                url = subPath!!
+                            )
+                        )
+                    }
+                }
+                add(SubtitleTrack(language = "Off", code = "OFF", sampleCue = "", url = ""))
+            }
+
+            if (preferOfflineOnly || !isOnline) {
+                val watchlist = dao.observeWatchlistEntry(animeId).first()
+                val sortedDownloaded = downloadedEpNumbers.sorted()
+                val dlIdx = sortedDownloaded.indexOf(episodeNumber)
+                val prevDownloaded = if (dlIdx > 0) sortedDownloaded[dlIdx - 1] else null
+                val nextDownloaded = if (dlIdx >= 0 && dlIdx < sortedDownloaded.lastIndex) sortedDownloaded[dlIdx + 1] else null
+                val totalEps = if (!isOnline) {
+                    sortedDownloaded.maxOrNull()?.coerceAtLeast(episodeNumber) ?: episodeNumber
+                } else {
+                    maxOf(
+                        watchlist?.totalEpisodes ?: 0,
+                        sortedDownloaded.maxOrNull() ?: 0,
+                        episodeNumber
+                    ).coerceAtLeast(1)
+                }
+                return@safeApiCall EpisodeStreamResponse(
+                    animeId = animeId,
+                    animeTitle = localDownload.animeTitle,
+                    posterKey = localDownload.posterKey,
+                    accentColor = watchlist?.accentColor ?: "#FF5E3A",
+                    episodeNumber = episodeNumber,
+                    episodeTitle = localDownload.episodeTitle,
+                    durationSeconds = 24 * 60,
+                    servers = listOf(offlineServer),
+                    subtitles = offlineSubs,
+                    prevEpisodeNumber = if (!isOnline) prevDownloaded else if (episodeNumber > 1) episodeNumber - 1 else prevDownloaded,
+                    nextEpisodeNumber = if (!isOnline) nextDownloaded else if (episodeNumber < totalEps) episodeNumber + 1 else nextDownloaded,
+                    totalAvailableEpisodes = totalEps,
+                    downloadedEpisodeNumbers = downloadedEpNumbers,
+                    isFromDownloads = preferOfflineOnly
+                )
+            }
+
+            // Online and launched normally: play local download IMMEDIATELY and enrich with remote servers asynchronously
+            val watchlist = dao.observeWatchlistEntry(animeId).first()
+            val sortedDownloaded = downloadedEpNumbers.sorted()
+            val dlIdx = sortedDownloaded.indexOf(episodeNumber)
+            val prevDownloaded = if (dlIdx > 0) sortedDownloaded[dlIdx - 1] else null
+            val nextDownloaded = if (dlIdx >= 0 && dlIdx < sortedDownloaded.lastIndex) sortedDownloaded[dlIdx + 1] else null
+            val totalEps = maxOf(
+                watchlist?.totalEpisodes ?: 0,
+                sortedDownloaded.maxOrNull() ?: 0,
+                episodeNumber
+            ).coerceAtLeast(1)
+
+            downloadScope.launch {
+                val remote = withTimeoutOrNull(7_000L) {
+                    runCatching { fetchRemoteEpisodeStream(animeId, episodeNumber) }.getOrNull()
+                }
+                if (remote != null) {
+                    val mergedSubs = (offlineSubs.filter { it.code != "OFF" } + remote.subtitles)
+                        .distinctBy {
+                            if (it.code.equals("OFF", ignoreCase = true)) {
+                                "OFF"
+                            } else {
+                                it.url.trim().ifBlank { "${it.language.lowercase()}|${it.code}" }
+                            }
+                        }
+                    _liveStreamUpdates.tryEmit(
+                        remote.copy(
+                            servers = listOf(offlineServer) + remote.servers,
+                            subtitles = mergedSubs,
+                            downloadedEpisodeNumbers = downloadedEpNumbers,
+                            isFromDownloads = preferOfflineOnly
+                        )
+                    )
+                }
+            }
+
+            return@safeApiCall EpisodeStreamResponse(
+                animeId = animeId,
+                animeTitle = localDownload.animeTitle,
+                posterKey = localDownload.posterKey,
+                accentColor = watchlist?.accentColor ?: "#FF5E3A",
+                episodeNumber = episodeNumber,
+                episodeTitle = localDownload.episodeTitle,
+                durationSeconds = 24 * 60,
+                servers = listOf(offlineServer),
+                subtitles = offlineSubs,
+                prevEpisodeNumber = if (episodeNumber > 1) episodeNumber - 1 else prevDownloaded,
+                nextEpisodeNumber = if (episodeNumber < totalEps) episodeNumber + 1 else nextDownloaded,
+                totalAvailableEpisodes = totalEps,
+                downloadedEpisodeNumbers = downloadedEpNumbers,
+                isFromDownloads = preferOfflineOnly
+            )
+        }
+
+        if (!isOnline) {
+            error("No internet connection. Episode $episodeNumber is not downloaded.")
+        }
+
+        val remote = fetchRemoteEpisodeStream(
+            animeId = animeId,
+            episodeNumber = episodeNumber,
+            onProgressiveUpdate = { updated ->
+                _liveStreamUpdates.tryEmit(
+                    updated.copy(
+                        downloadedEpisodeNumbers = downloadedEpNumbers,
+                        isFromDownloads = preferOfflineOnly
+                    )
+                )
+            }
+        )
+        remote.copy(
+            downloadedEpisodeNumbers = downloadedEpNumbers,
+            isFromDownloads = preferOfflineOnly
+        )
+    }
+
+    suspend fun probeDownloadOptions(
+        animeId: String,
+        episodeNumber: Int,
+        preferredServerId: String = "",
+        requestedAudio: String = "Sub"
+    ): Result<StreamDownloadOptions> = safeApiCall {
+        probeDownloadOptionsProgressive(animeId, episodeNumber, preferredServerId, requestedAudio).last()
+    }
+
+    fun probeDownloadOptionsProgressive(
+        animeId: String,
+        episodeNumber: Int,
+        preferredServerId: String = "",
+        requestedAudio: String = "Sub"
+    ): Flow<StreamDownloadOptions> = flow {
+        val onlyEnJa = prefsRepo.preferencesFlow.first().onlyEnglishAndJapaneseSubs
+        val sessionKey = "$animeId:$episodeNumber"
+        var effectiveServers: List<StreamServer>
+        var effectiveSubtitles: List<SubtitleTrack>
+        var targetServerId = preferredServerId
+
+        fun buildQuickProgressOptions(
+            servers: List<StreamServer>,
+            subtitles: List<SubtitleTrack>,
+            selectedId: String,
+            sessionAudios: List<com.example.data.model.DetectedAudioOption> = emptyList(),
+            probing: Boolean = true
+        ): StreamDownloadOptions {
+            val eligible = servers.filter {
+                it.url.isNotBlank() || it.kind.equals("ondemand", ignoreCase = true)
+            }.sortedWith(
+                compareBy<StreamServer> { it.kind.equals("ondemand", ignoreCase = true) }
+                    .thenBy { it.kind.equals("embed", ignoreCase = true) || it.kind.equals("iframe", ignoreCase = true) }
+            )
+            val pickedDirect = eligible.firstOrNull { it.id == selectedId }
+                ?: eligible.firstOrNull { !it.kind.equals("ondemand", true) && it.audioType.equals(requestedAudio, true) }
+                ?: eligible.firstOrNull { !it.kind.equals("ondemand", true) }
+                ?: eligible.firstOrNull()
+            val inferredAudios = eligible.flatMap { StreamPlaylistParser.inferServerAudioOptions(it) }
+            val cachedPlayerAudios = getCachedPlayerAudioTracks(animeId, episodeNumber)
+            val extraAudios = StreamPlaylistParser.mergeAudioOptions(sessionAudios, cachedPlayerAudios)
+            val audios = StreamPlaylistParser.mergeAudioOptions(inferredAudios, extraAudios)
+                .ifEmpty {
+                    listOf(
+                        com.example.data.model.DetectedAudioOption(
+                            label = "Japanese (Sub)",
+                            audioType = "Sub",
+                            language = "ja"
+                        )
+                    )
+                }
+            val rawSubs = buildList {
+                add(com.example.data.model.DetectedSubtitleOption(id = "SUB_OFF", label = "Off", language = "off", url = ""))
+                subtitles.filter { !it.code.equals("OFF", true) && it.url.isNotBlank() }.forEach { sub ->
+                    val label = sub.language.trim().ifBlank { sub.code.ifBlank { "English" } }
+                    add(
+                        com.example.data.model.DetectedSubtitleOption(
+                            id = com.example.data.model.buildDetectedSubtitleId(sub.url.trim(), label, sub.providerId),
+                            label = label,
+                            language = sub.code.ifBlank { label },
+                            url = sub.url.trim(),
+                            providerId = sub.providerId,
+                            referer = sub.referer,
+                            headers = sub.headers
+                        )
+                    )
+                }
+            }
+            return StreamDownloadOptions(
+                servers = eligible,
+                qualities = listOf(
+                    com.example.data.model.DetectedQualityOption(label = "1080P", height = 1080),
+                    com.example.data.model.DetectedQualityOption(label = "720P", height = 720),
+                    com.example.data.model.DetectedQualityOption(label = "480P", height = 480)
+                ),
+                audioOptions = audios,
+                subtitles = StreamPlaylistParser.disambiguateSubtitleOptions(rawSubs),
+                selectedServerId = pickedDirect?.id.orEmpty(),
+                isProbing = probing,
+                isValidatingSubtitles = probing && rawSubs.size > 1
+            )
+        }
+
+        if (isLiveNormalMode()) {
+            val now = System.currentTimeMillis()
+            val existing = downloadProbeSessions[sessionKey]?.takeIf {
+                now - it.timestampMs < 10 * 60_000L
+            }
+            val clickedOnDemand = if (preferredServerId.isNotBlank()) {
+                existing?.onDemandServers?.firstOrNull { it.id == preferredServerId }
+                    ?: if (preferredServerId.startsWith("ondemand_", ignoreCase = true)) {
+                        val rawPid = preferredServerId.removePrefix("ondemand_").substringBefore("_")
+                        val audioCode = if (requestedAudio.equals("Dub", ignoreCase = true)) "dub" else "sub"
+                        StreamServer(
+                            id = preferredServerId,
+                            name = rawPid.replaceFirstChar { it.uppercase() },
+                            quality = "On-Demand",
+                            audioType = requestedAudio.ifBlank { "Sub" },
+                            latencyMs = 80,
+                            kind = "ondemand",
+                            providerId = rawPid,
+                            audioCode = audioCode
+                        )
+                    } else null
+            } else {
+                null
+            }
+
+            val needInitialBatch = existing == null || existing.directServers.isEmpty()
+            val needOnDemandBatch = clickedOnDemand != null &&
+                clickedOnDemand.kind.equals("ondemand", ignoreCase = true)
+            val needDubBatch = existing != null &&
+                requestedAudio.equals("Dub", ignoreCase = true) &&
+                existing.directServers.none { it.audioType.equals("Dub", ignoreCase = true) } &&
+                existing.onDemandServers.any { it.audioType.equals("Dub", ignoreCase = true) }
+
+            var directServers = existing?.directServers.orEmpty()
+            var onDemandServers = existing?.onDemandServers.orEmpty()
+            var accumulatedSubs = existing?.subtitles.orEmpty()
+            var triedIds = existing?.triedProviderIds.orEmpty()
+            var probedHlsUrls = existing?.probedHlsUrls.orEmpty()
+            var hasDubAvailable = existing?.hasDubAvailable ?: false
+            var scannedAudioOptions = existing?.audioOptions.orEmpty()
+
+            if (existing != null &&
+                (needInitialBatch || needOnDemandBatch || needDubBatch) &&
+                (existing.directServers.isNotEmpty() || existing.onDemandServers.isNotEmpty())
+            ) {
+                emit(
+                    buildQuickProgressOptions(
+                        servers = (directServers + onDemandServers).distinctBy { "${it.id}_${it.audioCode}" },
+                        subtitles = accumulatedSubs,
+                        selectedId = targetServerId,
+                        sessionAudios = scannedAudioOptions
+                    )
+                )
+            }
+
+            if (needInitialBatch || needOnDemandBatch || needDubBatch) {
+                val batch = streamAggregator.resolveDownloadServerBatch(
+                    animeId = animeId,
+                    episodeNumber = episodeNumber,
+                    alreadyTriedProviderIds = triedIds,
+                    clickedOnDemandServer = clickedOnDemand,
+                    requestedAudio = requestedAudio.ifBlank { "Sub" },
+                    targetWorkingCount = 5,
+                    onlyEnglishAndJapaneseSubs = onlyEnJa,
+                    onProgressUpdate = { partial ->
+                        val partialDirect = (directServers + partial.servers.filter {
+                            !it.kind.equals("ondemand", ignoreCase = true) && it.url.isNotBlank()
+                        }).distinctBy { "${it.providerId}:${it.audioCode}:${it.url}" }
+                        val partialOnDemand = partial.servers.filter { it.kind.equals("ondemand", ignoreCase = true) }
+                        val partialSubs = (accumulatedSubs + partial.subtitles)
+                            .distinctBy { VttSubtitleParser.normalizeSubtitleUrl(it.url).ifBlank { "${it.code}|${it.language}" } }
+                        if (partialDirect.isNotEmpty() || partialOnDemand.isNotEmpty()) {
+                            emit(
+                                buildQuickProgressOptions(
+                                    servers = (partialDirect + partialOnDemand).distinctBy { "${it.id}_${it.audioCode}" },
+                                    subtitles = partialSubs,
+                                    selectedId = targetServerId,
+                                    sessionAudios = scannedAudioOptions
+                                )
+                            )
+                        }
+                    }
+                )
+                val newDirect = batch.servers.filter {
+                    !it.kind.equals("ondemand", ignoreCase = true) && it.url.isNotBlank()
+                }
+                directServers = (directServers + newDirect)
+                    .distinctBy { "${it.providerId}:${it.audioCode}:${it.url}" }
+                triedIds = triedIds + batch.triedProviderIds
+                hasDubAvailable = hasDubAvailable || batch.hasDubAvailable ||
+                    directServers.any { it.audioType.equals("Dub", ignoreCase = true) }
+
+                val directKeys = directServers
+                    .map { "${it.providerId.lowercase()}:${it.audioCode.lowercase()}" }
+                    .toSet()
+                val batchOnDemand = batch.servers.filter { it.kind.equals("ondemand", ignoreCase = true) }
+                onDemandServers = if (needInitialBatch) {
+                    batchOnDemand
+                } else {
+                    (batchOnDemand + onDemandServers)
+                        .distinctBy { it.id }
+                        .filterNot { srv ->
+                            val pid = srv.providerId.lowercase()
+                            val ac = srv.audioCode.lowercase()
+                            "$pid:$ac" in directKeys ||
+                                (pid == clickedOnDemand?.providerId?.lowercase() && "$pid:$ac" !in directKeys)
+                        }
+                }
+                if (directServers.isNotEmpty()) {
+                    onDemandServers = onDemandServers.filterNot { srv ->
+                        val pid = srv.providerId.lowercase()
+                        val ac = srv.audioCode.lowercase()
+                        pid in triedIds || "$pid:$ac" in directKeys
+                    }
+                }
+
+                accumulatedSubs = (accumulatedSubs + batch.subtitles)
+                    .distinctBy { VttSubtitleParser.normalizeSubtitleUrl(it.url).ifBlank { "${it.code}|${it.language}" } }
+
+                if (clickedOnDemand != null) {
+                    val clickedPid = clickedOnDemand.providerId.ifBlank {
+                        clickedOnDemand.id.removePrefix("ondemand_").substringBefore("_")
+                    }.lowercase()
+                    targetServerId = directServers.firstOrNull {
+                        it.providerId.equals(clickedPid, ignoreCase = true) &&
+                            it.audioType.equals(requestedAudio, ignoreCase = true)
+                    }?.id ?: directServers.firstOrNull {
+                        it.providerId.equals(clickedPid, ignoreCase = true)
+                    }?.id ?: newDirect.firstOrNull {
+                        it.audioType.equals(requestedAudio, ignoreCase = true)
+                    }?.id ?: newDirect.firstOrNull()?.id ?: ""
+                }
+            }
+
+            // Pick an active direct server matching requestedAudio if targetServerId is missing/incompatible
+            val selectedDirect = directServers.firstOrNull { it.id == targetServerId }
+                ?: directServers.firstOrNull { it.audioType.equals(requestedAudio, ignoreCase = true) }
+                ?: directServers.firstOrNull()
+            if (selectedDirect != null) {
+                targetServerId = selectedDirect.id
+            }
+
+            // Scan HLS master manifests across Sub + Dub direct servers
+            // so embedded #EXT-X-MEDIA:TYPE=SUBTITLES and TYPE=AUDIO tracks appear immediately on first load
+            val hlsCandidates = buildList {
+                if (selectedDirect != null &&
+                    (selectedDirect.kind.equals("hls", true) || selectedDirect.url.contains(".m3u8", true)) &&
+                    selectedDirect.url !in probedHlsUrls
+                ) {
+                    add(selectedDirect)
+                }
+                val dubHls = directServers.firstOrNull {
+                    it.id != selectedDirect?.id &&
+                        it.audioType.equals("Dub", ignoreCase = true) &&
+                        (it.kind.equals("hls", true) || it.url.contains(".m3u8", true)) &&
+                        it.url !in probedHlsUrls
+                }
+                if (dubHls != null) add(dubHls)
+                directServers
+                    .filter {
+                        it.id != selectedDirect?.id &&
+                            it.id != dubHls?.id &&
+                            (it.kind.equals("hls", true) || it.url.contains(".m3u8", true)) &&
+                            it.url !in probedHlsUrls
+                    }
+                    .take(2)
+                    .forEach { add(it) }
+            }
+            if (hlsCandidates.isNotEmpty()) {
+                val scannedMasters = coroutineScope {
+                    hlsCandidates.map { srv ->
+                        async {
+                            srv to withTimeoutOrNull(3_500L) {
+                                StreamPlaylistParser.fetchAndParseHlsMaster(
+                                    client = networkModule.mediaOkHttpClient,
+                                    masterUrl = srv.url,
+                                    referer = srv.referer,
+                                    headers = srv.extraHeaders
+                                )
+                            }
+                        }
+                    }.awaitAll()
+                }
+                val newHlsUrls = hlsCandidates.map { it.url }.toSet()
+                probedHlsUrls = probedHlsUrls + newHlsUrls
+                val hlsAudioTracks = scannedMasters.flatMap { (_, parsed) ->
+                    parsed?.audioTracks.orEmpty()
+                }
+                if (hlsAudioTracks.isNotEmpty()) {
+                    scannedAudioOptions = StreamPlaylistParser.mergeAudioOptions(scannedAudioOptions, hlsAudioTracks)
+                    if (scannedAudioOptions.any {
+                            it.audioType.equals("Dub", ignoreCase = true) ||
+                                it.language.equals("en", ignoreCase = true) ||
+                                it.language.equals("eng", ignoreCase = true) ||
+                                it.label.contains("english", ignoreCase = true)
+                        }
+                    ) {
+                        hasDubAvailable = true
+                    }
+                }
+                val hlsSubTracks = scannedMasters.flatMap { (srv, parsed) ->
+                    parsed?.subtitleTracks.orEmpty().mapNotNull { opt ->
+                        if (opt.url.isBlank() || opt.language.equals("off", true)) null
+                        else SubtitleTrack(
+                            language = opt.label,
+                            code = VttSubtitleParser.inferSubtitleCode(opt.label, opt.language),
+                            sampleCue = "",
+                            url = opt.url,
+                            providerId = srv.providerId,
+                            referer = srv.referer,
+                            headers = srv.extraHeaders
+                        )
+                    }
+                }
+                if (hlsSubTracks.isNotEmpty()) {
+                    val filteredHlsSubs = VttSubtitleParser.filterSubtitlesForMenu(
+                        tracks = hlsSubTracks,
+                        onlyEnJa = onlyEnJa
+                    )
+                    accumulatedSubs = (accumulatedSubs + filteredHlsSubs)
+                        .distinctBy { VttSubtitleParser.normalizeSubtitleUrl(it.url).ifBlank { "${it.code}|${it.language}" } }
+                }
+            }
+
+            downloadProbeSessions[sessionKey] = DownloadProbeSession(
+                directServers = directServers,
+                onDemandServers = onDemandServers,
+                subtitles = accumulatedSubs,
+                triedProviderIds = triedIds,
+                probedHlsUrls = probedHlsUrls,
+                hasDubAvailable = hasDubAvailable,
+                audioOptions = scannedAudioOptions,
+                timestampMs = now
+            )
+
+            effectiveServers = (directServers + onDemandServers)
+                .distinctBy { "${it.id}_${it.audioCode}" }
+            effectiveSubtitles = accumulatedSubs
+        } else {
+            val stream = fetchRemoteEpisodeStream(animeId, episodeNumber)
+            effectiveServers = stream.servers
+            effectiveSubtitles = stream.subtitles
+            if (preferredServerId.isNotBlank()) {
+                val picked = stream.servers.firstOrNull { it.id == preferredServerId }
+                if (picked != null && picked.kind.equals("ondemand", ignoreCase = true)) {
+                    val resolved = resolveOnDemandStreamServer(animeId, episodeNumber, picked).getOrNull()
+                    val direct = resolved?.servers.orEmpty().filter {
+                        it.url.isNotBlank() &&
+                            !it.kind.equals("embed", ignoreCase = true) &&
+                            !it.kind.equals("iframe", ignoreCase = true)
+                    }
+                    if (direct.isNotEmpty()) {
+                        targetServerId = direct.first().id
+                        effectiveServers = (direct + stream.servers.filterNot { it.id == picked.id })
+                            .distinctBy { it.id }
+                    }
+                    if (resolved != null && resolved.subtitles.isNotEmpty()) {
+                        effectiveSubtitles = (effectiveSubtitles + resolved.subtitles)
+                            .distinctBy { "${it.code}|${it.url}" }
+                    }
+                }
+            }
+        }
+
+        val cachedPlayerAudios = getCachedPlayerAudioTracks(animeId, episodeNumber)
+        val mergedExtraAudios = StreamPlaylistParser.mergeAudioOptions(
+            downloadProbeSessions[sessionKey]?.audioOptions.orEmpty(),
+            cachedPlayerAudios
+        )
+        val rawOptions = withTimeoutOrNull(4_500L) {
+            StreamPlaylistParser.probeServerOptions(
+                client = networkModule.mediaOkHttpClient,
+                servers = effectiveServers,
+                preferredServerId = targetServerId,
+                subtitles = effectiveSubtitles,
+                requestedAudio = requestedAudio,
+                extraAudioOptions = mergedExtraAudios
+            )
+        } ?: buildQuickProgressOptions(
+            servers = effectiveServers,
+            subtitles = effectiveSubtitles,
+            selectedId = targetServerId,
+            sessionAudios = mergedExtraAudios,
+            probing = false
+        ).copy(
+            isProbing = false,
+            isValidatingSubtitles = false
+        )
+
+        val offOpt = rawOptions.subtitles.firstOrNull { it.language.equals("off", ignoreCase = true) }
+            ?: com.example.data.model.DetectedSubtitleOption(id = "SUB_OFF", label = "Off", language = "off", url = "")
+        val rawNonOff = rawOptions.subtitles.filter {
+            !it.language.equals("off", ignoreCase = true) && it.url.isNotBlank()
+        }
+
+        val tracksForValidation = rawNonOff.map { opt ->
+            SubtitleTrack(
+                language = opt.label,
+                code = VttSubtitleParser.inferSubtitleCode(opt.label, opt.language),
+                sampleCue = "",
+                url = opt.url,
+                providerId = opt.providerId,
+                referer = opt.referer,
+                headers = opt.headers
+            )
+        }
+        val candidates = SubtitleValidator.prioritizeCandidates(
+            tracks = tracksForValidation,
+            onlyEnJa = onlyEnJa,
+            preferredProviderId = effectiveServers.firstOrNull { it.id == rawOptions.selectedServerId }?.providerId.orEmpty()
+        )
+        if (candidates.isEmpty()) {
+            emit(rawOptions.copy(subtitles = listOf(offOpt), isProbing = false, isValidatingSubtitles = false))
+            return@flow
+        }
+
+        val unrejectedInitial = rawNonOff.filterNot { opt ->
+            SubtitleValidator.isCachedRejected(VttSubtitleParser.normalizeSubtitleUrl(opt.url))
+        }
+        val needsMoreValidation = candidates.any {
+            !SubtitleValidator.isCachedVerified(it.normalizedUrl) &&
+                !SubtitleValidator.isCachedRejected(it.normalizedUrl)
+        }
+        val initialFallbackSubs = if (unrejectedInitial.isNotEmpty()) {
+            StreamPlaylistParser.disambiguateSubtitleOptions(listOf(offOpt) + unrejectedInitial)
+        } else {
+            listOf(offOpt)
+        }
+        emit(
+            rawOptions.copy(
+                subtitles = initialFallbackSubs,
+                isProbing = false,
+                isValidatingSubtitles = needsMoreValidation
+            )
+        )
+        if (!needsMoreValidation) {
+            return@flow
+        }
+
+        var validationCompleted = false
+        try {
+            SubtitleValidator.validateInBatchesOfFour(
+                client = networkModule.mediaOkHttpClient,
+                candidates = candidates,
+                batchSize = 4
+            ) { batchUpdate ->
+                val survivingRaw = rawNonOff.filter { opt ->
+                    val norm = VttSubtitleParser.normalizeSubtitleUrl(opt.url)
+                    if (batchUpdate.isComplete) {
+                        norm in batchUpdate.verifiedUrls
+                    } else {
+                        norm in batchUpdate.verifiedUrls || norm in batchUpdate.pendingUrls
+                    }
+                }
+                if (batchUpdate.isComplete) {
+                    validationCompleted = true
+                    if (isLiveNormalMode()) {
+                        val survivingNorms = batchUpdate.verifiedUrls
+                        downloadProbeSessions[sessionKey]?.let { sess ->
+                            val prunedSubs = sess.subtitles.filter {
+                                it.code.equals("OFF", true) ||
+                                    VttSubtitleParser.normalizeSubtitleUrl(it.url) in survivingNorms
+                            }
+                            downloadProbeSessions[sessionKey] = sess.copy(subtitles = prunedSubs)
+                        }
+                    }
+                }
+                val disambiguated = StreamPlaylistParser.disambiguateSubtitleOptions(listOf(offOpt) + survivingRaw)
+                emit(
+                    rawOptions.copy(
+                        subtitles = disambiguated,
+                        isProbing = false,
+                        isValidatingSubtitles = !batchUpdate.isComplete
+                    )
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Handled below so UI never hangs in validating state
+        }
+        if (!validationCompleted) {
+            emit(
+                rawOptions.copy(
+                    subtitles = initialFallbackSubs,
+                    isProbing = false,
+                    isValidatingSubtitles = false
+                )
+            )
+        }
+    }
+
+    suspend fun downloadEpisodesWithOptions(
+        anime: AnimeItem,
+        episodes: List<EpisodeItem>,
+        preferredServerId: String,
+        audioType: String,
+        subtitleLanguage: String,
+        qualityLabel: String,
+        targetHeight: Int,
+        subtitleTargets: List<DownloadSubtitleRequest> = emptyList(),
+        probedEpisodeNumber: Int? = null
+    ) {
+        if (episodes.isNotEmpty()) {
+            val toastTitle = if (episodes.size == 1) {
+                "Downloading Ep ${episodes.first().number}"
+            } else {
+                "Downloading ${episodes.size} episodes"
+            }
+            emitDownloadToast(title = toastTitle, subtitle = anime.title)
+        }
+        val cleanTargets = subtitleTargets.filter {
+            !it.language.equals("off", ignoreCase = true) && !it.label.equals("off", ignoreCase = true)
+        }
+        val effectiveSummaryLabel = when {
+            cleanTargets.isNotEmpty() -> cleanTargets
+                .map { req ->
+                    val raw = req.label.substringBefore(" (").trim().ifBlank { req.language }
+                    raw
+                }
+                .distinct()
+                .joinToString(", ")
+            else -> subtitleLanguage.ifBlank { "Off" }
+        }
+        withContext(Dispatchers.IO) {
+            episodes.forEach { episode ->
+                val downloadId = "${anime.id}_ep_${episode.number}"
+                if (cleanTargets.isNotEmpty()) {
+                    downloadSubtitleBatchSpecs[downloadId] = probedEpisodeNumber to cleanTargets
+                } else {
+                    downloadSubtitleBatchSpecs.remove(downloadId)
+                }
+                val initialEntity = DownloadEntity(
+                    id = downloadId,
+                    animeId = anime.id,
+                    animeTitle = anime.title,
+                    posterKey = anime.posterKey,
+                    episodeNumber = episode.number,
+                    episodeTitle = episode.title,
+                    quality = qualityLabel,
+                    sizeMb = 0,
+                    downloadedAtMillis = System.currentTimeMillis(),
+                    audioType = audioType,
+                    subtitleLanguage = effectiveSummaryLabel,
+                    localMediaPath = "",
+                    localSubtitlePath = null,
+                    downloadState = "DOWNLOADING",
+                    progressPercent = 1,
+                    preferredServerId = preferredServerId,
+                    targetHeight = targetHeight,
+                    streamUrl = "",
+                    referer = "",
+                    subtitleUrl = null,
+                    streamKind = "hls",
+                    errorMessage = null
+                )
+                launchDownloadJob(initialEntity, resetExisting = true, refreshStreamUrl = true)
+            }
+        }
+    }
+
+    suspend fun pauseDownload(downloadId: String) {
+        withContext(Dispatchers.IO) {
+            val existing = dao.getDownloadById(downloadId)
+            if (existing != null && existing.downloadState == "DOWNLOADING") {
+                dao.upsertDownload(
+                    existing.copy(
+                        downloadState = "PAUSED",
+                        errorMessage = null
+                    )
+                )
+            }
+            activeDownloadJobs.remove(downloadId)?.cancel()
+        }
+    }
+
+    suspend fun resumeDownload(downloadId: String) {
+        withContext(Dispatchers.IO) {
+            val existing = dao.getDownloadById(downloadId) ?: return@withContext
+            if (existing.downloadState == "COMPLETED" && isExistingFileUri(existing.localMediaPath)) {
+                return@withContext
+            }
+            emitDownloadToast(
+                title = "Downloading Ep ${existing.episodeNumber}",
+                subtitle = existing.animeTitle
+            )
+            launchDownloadJob(
+                entity = existing.copy(downloadState = "DOWNLOADING", errorMessage = null),
+                resetExisting = false,
+                refreshStreamUrl = existing.streamUrl.isBlank()
+            )
+        }
+    }
+
+    suspend fun retryDownload(downloadId: String) {
+        withContext(Dispatchers.IO) {
+            val existing = dao.getDownloadById(downloadId) ?: return@withContext
+            emitDownloadToast(
+                title = "Downloading Ep ${existing.episodeNumber}",
+                subtitle = existing.animeTitle
+            )
+            launchDownloadJob(
+                entity = existing.copy(downloadState = "DOWNLOADING", errorMessage = null),
+                resetExisting = false,
+                refreshStreamUrl = true
+            )
+        }
+    }
+
+    private suspend fun launchDownloadJob(
+        entity: DownloadEntity,
+        resetExisting: Boolean,
+        refreshStreamUrl: Boolean
+    ) {
+        activeDownloadJobs.remove(entity.id)?.cancel()
+        dao.upsertDownload(entity.copy(downloadState = "DOWNLOADING", errorMessage = null))
+
+        lateinit var jobRef: Job
+        val job = downloadScope.launch {
+            var currentEntity = entity
+            try {
+                if (refreshStreamUrl || currentEntity.streamUrl.isBlank()) {
+                    currentEntity = resolveDownloadSource(currentEntity)
+                    dao.upsertDownload(currentEntity)
+                }
+
+                val artifact = try {
+                    runEpisodeDownload(currentEntity, resetExisting = resetExisting) { pct ->
+                        ensureActive()
+                        val latest = dao.getDownloadById(currentEntity.id)
+                        if (latest == null || latest.downloadState == "PAUSED") return@runEpisodeDownload
+                        currentEntity = currentEntity.copy(
+                            downloadState = "DOWNLOADING",
+                            progressPercent = pct.coerceIn(1, 99),
+                            errorMessage = null
+                        )
+                        dao.upsertDownload(currentEntity)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (firstErr: Throwable) {
+                    if (!refreshStreamUrl) {
+                        currentEntity = resolveDownloadSource(currentEntity)
+                        dao.upsertDownload(currentEntity)
+                        runEpisodeDownload(currentEntity, resetExisting = false) { pct ->
+                            ensureActive()
+                            val latest = dao.getDownloadById(currentEntity.id)
+                            if (latest == null || latest.downloadState == "PAUSED") return@runEpisodeDownload
+                            currentEntity = currentEntity.copy(
+                                downloadState = "DOWNLOADING",
+                                progressPercent = pct.coerceIn(1, 99),
+                                errorMessage = null
+                            )
+                            dao.upsertDownload(currentEntity)
+                        }
+                    } else {
+                        throw firstErr
+                    }
+                }
+
+                ensureActive()
+                val latest = dao.getDownloadById(currentEntity.id)
+                if (latest != null && latest.downloadState != "PAUSED") {
+                    dao.upsertDownload(
+                        currentEntity.copy(
+                            sizeMb = artifact.sizeMb,
+                            downloadedAtMillis = System.currentTimeMillis(),
+                            localMediaPath = artifact.localMediaUri,
+                            localSubtitlePath = artifact.localSubtitleUri,
+                            downloadState = "COMPLETED",
+                            progressPercent = 100,
+                            errorMessage = null
+                        )
+                    )
+                }
+            } catch (ce: CancellationException) {
+                val latest = dao.getDownloadById(currentEntity.id)
+                if (latest != null && latest.downloadState == "DOWNLOADING") {
+                    dao.upsertDownload(latest.copy(downloadState = "PAUSED", errorMessage = null))
+                }
+                throw ce
+            } catch (t: Throwable) {
+                val latest = dao.getDownloadById(currentEntity.id)
+                if (latest != null && latest.downloadState != "PAUSED") {
+                    dao.upsertDownload(
+                        currentEntity.copy(
+                            downloadState = "FAILED",
+                            errorMessage = (t.message ?: "Download failed").take(140)
+                        )
+                    )
+                }
+            } finally {
+                activeDownloadJobs.remove(currentEntity.id, jobRef)
+            }
+        }
+        jobRef = job
+        activeDownloadJobs[entity.id] = job
+    }
+
+    private suspend fun resolveDownloadSource(entity: DownloadEntity): DownloadEntity {
+        val stream = fetchRemoteEpisodeStream(entity.animeId, entity.episodeNumber)
+        val collectedSubs = ArrayList<SubtitleTrack>(stream.subtitles.size + 8)
+        collectedSubs += stream.subtitles
+
+        val directServers = stream.servers.filter { srv ->
+            srv.url.isNotBlank() &&
+                !srv.kind.equals("iframe", ignoreCase = true) &&
+                !srv.kind.equals("embed", ignoreCase = true) &&
+                !srv.kind.equals("ondemand", ignoreCase = true) &&
+                !srv.url.contains("/embed", ignoreCase = true) &&
+                !srv.url.startsWith("file://", ignoreCase = true)
+        }
+        var chosenServer = directServers.firstOrNull { it.id == entity.preferredServerId }
+
+        if (chosenServer == null && entity.preferredServerId.isNotBlank() && isLiveNormalMode()) {
+            val preferredOnDemand = stream.servers.firstOrNull { it.id == entity.preferredServerId }
+            if (preferredOnDemand != null && preferredOnDemand.kind.equals("ondemand", ignoreCase = true)) {
+                val resolved = resolveOnDemandStreamServer(entity.animeId, entity.episodeNumber, preferredOnDemand)
+                    .getOrNull()
+                if (resolved != null && resolved.subtitles.isNotEmpty()) {
+                    collectedSubs += resolved.subtitles
+                }
+                chosenServer = resolved?.servers?.firstOrNull {
+                    it.url.isNotBlank() &&
+                        !it.kind.equals("embed", ignoreCase = true) &&
+                        !it.kind.equals("iframe", ignoreCase = true)
+                }
+            }
+        }
+
+        if (chosenServer == null) {
+            chosenServer = directServers.firstOrNull { it.audioType.equals(entity.audioType, ignoreCase = true) }
+                ?: directServers.firstOrNull()
+        }
+
+        if (chosenServer == null && isLiveNormalMode()) {
+            val candidates = stream.servers.filter {
+                it.kind.equals("ondemand", ignoreCase = true) &&
+                    it.audioType.equals(entity.audioType, ignoreCase = true)
+            }.ifEmpty {
+                stream.servers.filter { it.kind.equals("ondemand", ignoreCase = true) }
+            }
+            for (lazyCandidate in candidates.take(4)) {
+                val resolved = resolveOnDemandStreamServer(entity.animeId, entity.episodeNumber, lazyCandidate)
+                    .getOrNull()
+                if (resolved != null && resolved.subtitles.isNotEmpty()) {
+                    collectedSubs += resolved.subtitles
+                }
+                chosenServer = resolved?.servers?.firstOrNull {
+                    it.url.isNotBlank() &&
+                        !it.kind.equals("embed", ignoreCase = true) &&
+                        !it.kind.equals("iframe", ignoreCase = true)
+                }
+                if (chosenServer != null) break
+            }
+        }
+        chosenServer ?: error("No direct downloadable stream available for Episode ${entity.episodeNumber}")
+
+        if (chosenServer.extraHeaders.isNotEmpty()) {
+            downloadExtraHeaders[entity.id] = chosenServer.extraHeaders
+        }
+        if (chosenServer.playlistKey.isNotBlank()) {
+            downloadPlaylistKeys[entity.id] = chosenServer.playlistKey
+        } else {
+            downloadPlaylistKeys.remove(entity.id)
+        }
+
+        if (chosenServer.kind.equals("hls", ignoreCase = true) ||
+            chosenServer.url.contains(".m3u8", ignoreCase = true)
+        ) {
+            val master = StreamPlaylistParser.fetchAndParseHlsMaster(
+                client = networkModule.mediaOkHttpClient,
+                masterUrl = chosenServer.url,
+                referer = chosenServer.referer,
+                headers = chosenServer.extraHeaders
+            )
+            master?.subtitleTracks.orEmpty()
+                .filter { it.url.isNotBlank() }
+                .forEach { sub ->
+                    val labelText = sub.label.ifBlank { sub.language.ifBlank { "English" } }
+                    collectedSubs += SubtitleTrack(
+                        language = labelText,
+                        code = com.example.data.player.VttSubtitleParser.inferSubtitleCode(labelText, sub.language),
+                        sampleCue = "",
+                        url = sub.url,
+                        providerId = chosenServer.providerId,
+                        referer = chosenServer.referer,
+                        headers = chosenServer.extraHeaders
+                    )
+                }
+        }
+
+        val resolvedSubTargets: List<SubtitleDownloadTarget> = if (entity.subtitleLanguage.equals("Off", ignoreCase = true)) {
+            emptyList()
+        } else {
+            val batchSpec = downloadSubtitleBatchSpecs[entity.id]
+            val requestedList = batchSpec?.second.takeIf { !it.isNullOrEmpty() }
+                ?: entity.subtitleLanguage.split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && !it.equals("Off", ignoreCase = true) }
+                    .map { lang ->
+                        DownloadSubtitleRequest(
+                            id = "",
+                            label = lang,
+                            language = VttSubtitleParser.inferSubtitleCode(lang, lang)
+                        )
+                    }
+            val onlyEnJaPref = prefsRepo.preferencesFlow.first().onlyEnglishAndJapaneseSubs
+            val needsNonEnJa = requestedList.any {
+                !VttSubtitleParser.isEnglishOrJapaneseSubtitle(it.label, it.language)
+            }
+            val rawUsableSubs = collectedSubs
+                .filter { !it.code.equals("OFF", ignoreCase = true) && it.url.isNotBlank() }
+                .distinctBy { VttSubtitleParser.normalizeSubtitleUrl(it.url) }
+            val candidates = SubtitleValidator.prioritizeCandidates(
+                tracks = rawUsableSubs,
+                onlyEnJa = onlyEnJaPref && !needsNonEnJa,
+                preferredProviderId = chosenServer.providerId
+            )
+            var validatedUrls: Set<String> = emptySet()
+            if (candidates.isNotEmpty()) {
+                SubtitleValidator.validateInBatchesOfFour(
+                    client = networkModule.mediaOkHttpClient,
+                    candidates = candidates,
+                    batchSize = 4
+                ) { update ->
+                    validatedUrls = update.verifiedUrls
+                }
+            }
+            val workingPool = rawUsableSubs.filter {
+                VttSubtitleParser.normalizeSubtitleUrl(it.url) in validatedUrls
+            }.ifEmpty { rawUsableSubs }
+
+            val probedEp = batchSpec?.first
+            val usedNormUrls = mutableSetOf<String>()
+            val matched = ArrayList<SubtitleDownloadTarget>(requestedList.size)
+            requestedList.forEach { req ->
+                val remaining = workingPool.filterNot {
+                    VttSubtitleParser.normalizeSubtitleUrl(it.url) in usedNormUrls
+                }
+                val exactMatch = if (probedEp != null && probedEp == entity.episodeNumber && req.url.isNotBlank()) {
+                    val reqNorm = VttSubtitleParser.normalizeSubtitleUrl(req.url)
+                    remaining.firstOrNull { VttSubtitleParser.normalizeSubtitleUrl(it.url) == reqNorm }
+                        ?: rawUsableSubs.firstOrNull { VttSubtitleParser.normalizeSubtitleUrl(it.url) == reqNorm }
+                } else {
+                    null
+                }
+                val chosen = exactMatch ?: pickDownloadSubtitleTrack(
+                    tracks = remaining,
+                    requestedLanguage = req.label.substringBefore(" (").trim().ifBlank { req.language },
+                    preferredProviderId = req.providerId.ifBlank { chosenServer.providerId }
+                )
+                if (chosen != null) {
+                    val norm = VttSubtitleParser.normalizeSubtitleUrl(chosen.url)
+                    if (usedNormUrls.add(norm)) {
+                        val cleanLang = req.label.substringBefore(" (").trim()
+                            .ifBlank { chosen.language.ifBlank { "English" } }
+                        matched += SubtitleDownloadTarget(
+                            language = chosen.language.ifBlank { cleanLang },
+                            code = chosen.code.ifBlank { VttSubtitleParser.inferSubtitleCode(cleanLang, "") },
+                            url = chosen.url,
+                            referer = chosen.referer,
+                            headers = chosen.headers
+                        )
+                    }
+                }
+            }
+            matched
+        }
+        if (resolvedSubTargets.isNotEmpty()) {
+            downloadResolvedTargets[entity.id] = resolvedSubTargets
+            downloadSubtitleSources[entity.id] = resolvedSubTargets.first().referer to resolvedSubTargets.first().headers
+        } else {
+            downloadResolvedTargets.remove(entity.id)
+        }
+        return entity.copy(
+            preferredServerId = chosenServer.id,
+            streamUrl = chosenServer.url,
+            referer = chosenServer.referer,
+            subtitleUrl = resolvedSubTargets.firstOrNull()?.url?.takeIf { it.isNotBlank() },
+            streamKind = chosenServer.kind.ifBlank { "hls" }
+        )
+    }
+
+    private fun pickDownloadSubtitleTrack(
+        tracks: List<SubtitleTrack>,
+        requestedLanguage: String,
+        preferredProviderId: String
+    ): SubtitleTrack? {
+        val usable = tracks.filter { !it.code.equals("OFF", ignoreCase = true) && it.url.isNotBlank() }
+        if (usable.isEmpty()) return null
+        val want = requestedLanguage.trim().lowercase()
+        val cleanWant = want.substringBefore(" (").substringBefore(" -").trim()
+        val wantCode = com.example.data.player.VttSubtitleParser.inferSubtitleCode(cleanWant, cleanWant)
+
+        val prioritized = if (preferredProviderId.isNotBlank()) {
+            usable.sortedByDescending { it.providerId.equals(preferredProviderId, ignoreCase = true) }
+        } else {
+            usable
+        }
+
+        return prioritized.firstOrNull {
+            it.language.equals(requestedLanguage, ignoreCase = true) ||
+                it.code.equals(requestedLanguage, ignoreCase = true)
+        } ?: prioritized.firstOrNull {
+            val langLower = it.language.trim().lowercase()
+            val cleanLang = langLower.substringBefore(" (").substringBefore(" -").trim()
+            cleanLang == cleanWant ||
+                (cleanWant.length >= 2 && (langLower.contains(cleanWant) || cleanWant.contains(cleanLang))) ||
+                (wantCode != "UND" && it.code.equals(wantCode, ignoreCase = true))
+        } ?: prioritized.firstOrNull {
+            it.language.contains("eng", ignoreCase = true) || it.code.equals("EN", ignoreCase = true)
+        } ?: prioritized.firstOrNull()
+    }
+
+    private suspend fun runEpisodeDownload(
+        entity: DownloadEntity,
+        resetExisting: Boolean,
+        onProgress: suspend (Int) -> Unit
+    ): com.example.data.download.DownloadedEpisodeArtifact {
+        val subSource = downloadSubtitleSources[entity.id]
+        val targets = downloadResolvedTargets[entity.id].orEmpty()
+        return hlsDownloader.downloadEpisode(
+            animeId = entity.animeId,
+            episodeNumber = entity.episodeNumber,
+            streamUrl = entity.streamUrl,
+            referer = entity.referer,
+            subtitleUrl = entity.subtitleUrl,
+            targetHeight = entity.targetHeight,
+            streamKind = entity.streamKind,
+            audioType = entity.audioType,
+            resetExisting = resetExisting,
+            extraHeaders = downloadExtraHeaders[entity.id].orEmpty(),
+            playlistKey = downloadPlaylistKeys[entity.id].orEmpty(),
+            subtitleReferer = subSource?.first.orEmpty(),
+            subtitleHeaders = subSource?.second.orEmpty(),
+            subtitleLanguage = entity.subtitleLanguage,
+            subtitleTargets = targets,
+            onProgress = onProgress
+        )
+    }
+
+    private fun isExistingFileUri(uri: String?): Boolean {
+        if (uri.isNullOrBlank()) return false
+        val file = File(uri.removePrefix("file://"))
+        return file.exists() && file.length() > 0L
+    }
+
+    suspend fun setWatchlistStatus(anime: AnimeItem, status: WatchlistStatus, isPinned: Boolean = false) {
+        dao.upsertWatchlist(
+            WatchlistEntity(
+                animeId = anime.id,
+                title = anime.title,
+                posterKey = anime.posterKey,
+                accentColor = anime.accentColor,
+                rating = anime.rating,
+                type = anime.type,
+                subEpisodes = anime.subEpisodes,
+                dubEpisodes = anime.dubEpisodes,
+                totalEpisodes = anime.totalEpisodes,
+                status = status.name,
+                updatedAtMillis = System.currentTimeMillis(),
+                ageRating = anime.ageRating,
+                quality = anime.quality,
+                isPinned = isPinned
+            )
+        )
+        syncAniListEntryAsync(animeId = anime.id, status = status, progress = null)
+    }
+
+    suspend fun setWatchlistPinned(animeId: String, pinned: Boolean) {
+        dao.setWatchlistPinned(animeId, pinned)
+    }
+
+    suspend fun removeFromWatchlist(animeId: String) {
+        dao.removeWatchlist(animeId)
+    }
+
+    suspend fun saveWatchProgress(
+        animeId: String,
+        title: String,
+        posterKey: String,
+        accentColor: String,
+        episodeNumber: Int,
+        episodeTitle: String,
+        positionSeconds: Int,
+        durationSeconds: Int,
+        audioType: AudioType
+    ) {
+        dao.upsertWatchProgress(
+            WatchProgressEntity(
+                animeId = animeId,
+                title = title,
+                posterKey = posterKey,
+                accentColor = accentColor,
+                episodeNumber = episodeNumber,
+                episodeTitle = episodeTitle,
+                positionSeconds = positionSeconds.coerceIn(0, durationSeconds.coerceAtLeast(1)),
+                durationSeconds = durationSeconds.coerceAtLeast(1),
+                audioType = audioType.name,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+        if (positionSeconds >= (durationSeconds * 0.75).toInt().coerceAtLeast(60)) {
+            syncAniListEntryAsync(animeId = animeId, status = null, progress = episodeNumber)
+        }
+    }
+
+    private fun syncAniListEntryAsync(
+        animeId: String,
+        status: WatchlistStatus?,
+        progress: Int?
+    ) {
+        val numericId = animeId.toIntOrNull() ?: return
+        downloadScope.launch {
+            val prefs = prefsRepo.preferencesFlow.first()
+            val token = prefs.anilistAccessToken.trim()
+            if (token.isNotBlank()) {
+                aniListSyncClient.saveMediaListEntry(
+                    accessToken = token,
+                    mediaId = numericId,
+                    status = status,
+                    progress = progress
+                )
+            }
+        }
+    }
+
+    suspend fun removeWatchProgress(animeId: String) {
+        dao.removeWatchProgress(animeId)
+    }
+
+    suspend fun clearAllProgress() {
+        dao.clearAllProgress()
+    }
+
+    suspend fun saveEpisodeDownload(
+        anime: AnimeItem,
+        episode: EpisodeItem,
+        quality: VideoQuality
+    ) {
+        val height = when (quality) {
+            VideoQuality.P1080 -> 1080
+            VideoQuality.P720 -> 720
+            VideoQuality.P480 -> 480
+            VideoQuality.P360 -> 360
+            VideoQuality.AUTO -> 0
+        }
+        downloadEpisodesWithOptions(
+            anime = anime,
+            episodes = listOf(episode),
+            preferredServerId = "",
+            audioType = "Sub",
+            subtitleLanguage = "English",
+            qualityLabel = quality.label,
+            targetHeight = height
+        )
+    }
+
+    suspend fun removeDownload(downloadId: String) {
+        withContext(Dispatchers.IO) {
+            activeDownloadJobs.remove(downloadId)?.cancel()
+            dao.getDownloadById(downloadId)?.let { entity ->
+                if (entity.localMediaPath.isNotBlank()) {
+                    hlsDownloader.deleteDownloadedFiles(entity.localMediaPath)
+                }
+                hlsDownloader.deleteEpisodeFolder(entity.animeId, entity.episodeNumber)
+            }
+            dao.removeDownload(downloadId)
+        }
+    }
+
+    suspend fun recordSearchQuery(query: String) {
+        val clean = query.trim()
+        if (clean.isNotEmpty()) {
+            dao.upsertSearchQuery(SearchHistoryEntity(clean, System.currentTimeMillis()))
+        }
+    }
+
+    suspend fun deleteSearchQuery(query: String) {
+        dao.deleteSearchQuery(query)
+    }
+
+    suspend fun clearSearchHistory() {
+        dao.clearSearchHistory()
+    }
+
+    suspend fun setDefaultAudio(audioType: AudioType) = prefsRepo.setDefaultAudio(audioType)
+    suspend fun setDefaultQuality(quality: VideoQuality) = prefsRepo.setDefaultQuality(quality)
+    suspend fun setAutoPlayNext(enabled: Boolean) = prefsRepo.setAutoPlayNext(enabled)
+    suspend fun setSkipIntro(enabled: Boolean) = prefsRepo.setSkipIntro(enabled)
+    suspend fun setCustomSkipIntro(enabled: Boolean, seconds: Int? = null) =
+        prefsRepo.setCustomSkipIntro(enabled, seconds)
+    suspend fun setCustomSkipOutro(enabled: Boolean, seconds: Int? = null) =
+        prefsRepo.setCustomSkipOutro(enabled, seconds)
+    suspend fun setOverrideServerSkip(enabled: Boolean) =
+        prefsRepo.setOverrideServerSkip(enabled)
+    suspend fun setSearchThreeColumnGrid(enabled: Boolean) =
+        prefsRepo.setSearchThreeColumnGrid(enabled)
+    suspend fun setReduceAnimations(enabled: Boolean) =
+        prefsRepo.setReduceAnimations(enabled)
+    suspend fun setLoggingEnabled(enabled: Boolean) {
+        com.example.util.AniLabDiagnosticLogger.setEnabled(enabled)
+        prefsRepo.setLoggingEnabled(enabled)
+    }
+    suspend fun setBitmapMode(mode: com.example.data.local.BitmapMode) =
+        prefsRepo.setBitmapMode(mode)
+    suspend fun setPosterQualityPreset(preset: com.example.data.local.PosterQualityPreset) =
+        prefsRepo.setPosterQualityPreset(preset)
+    suspend fun setCardLayerMode(mode: com.example.data.local.CardLayerMode) =
+        prefsRepo.setCardLayerMode(mode)
+    suspend fun setScreenTransitionStyle(style: com.example.data.local.ScreenTransitionStyle) =
+        prefsRepo.setScreenTransitionStyle(style)
+    suspend fun setBottomChromeAnimStyle(style: com.example.data.local.BottomChromeAnimStyle) =
+        prefsRepo.setBottomChromeAnimStyle(style)
+    suspend fun setHeroAutoSlideEnabled(enabled: Boolean) =
+        prefsRepo.setHeroAutoSlideEnabled(enabled)
+    suspend fun setPaceImagesDuringScroll(enabled: Boolean) =
+        prefsRepo.setPaceImagesDuringScroll(enabled)
+    suspend fun setImageCrossfadeEnabled(enabled: Boolean) =
+        prefsRepo.setImageCrossfadeEnabled(enabled)
+    suspend fun setImageDecodeConcurrency(concurrency: Int) =
+        prefsRepo.setImageDecodeConcurrency(concurrency)
+    suspend fun applyPerformancePreset(preset: com.example.data.local.PerformancePreset) =
+        prefsRepo.applyPerformancePreset(preset)
+    suspend fun setSignedIn(signedIn: Boolean, displayName: String? = null, email: String? = null) =
+        prefsRepo.setSignedIn(signedIn, displayName, email)
+    suspend fun updateProfile(displayName: String, avatarIndex: Int) =
+        prefsRepo.updateProfile(displayName, avatarIndex)
+    suspend fun setRememberMe(enabled: Boolean) = prefsRepo.setRememberMe(enabled)
+    suspend fun setShowAdultServers(enabled: Boolean) {
+        cachedNormalHomeFeed = null
+        prefsRepo.setShowAdultServers(enabled)
+    }
+
+    suspend fun setOnlyEnglishAndJapaneseSubs(enabled: Boolean) =
+        prefsRepo.setOnlyEnglishAndJapaneseSubs(enabled)
+
+    suspend fun setShowOnlyReadyOrEmbedServers(enabled: Boolean) =
+        prefsRepo.setShowOnlyReadyOrEmbedServers(enabled)
+
+    suspend fun setCatalogSource(source: CatalogSource) {
+        cachedNormalHomeFeed = null
+        aniListClient.clearHomeCache()
+        runCatching { dao.clearCachedHomeFeed() }
+        prefsRepo.setCatalogSource(source)
+    }
+
+    suspend fun setPreferredDubLanguage(language: String) =
+        prefsRepo.setPreferredDubLanguage(language)
+
+    suspend fun setRelatedLayoutMode(mode: com.example.data.local.RelatedLayoutMode) =
+        prefsRepo.setRelatedLayoutMode(mode)
+
+    suspend fun setMalAccessToken(token: String) {
+        cachedNormalHomeFeed = null
+        prefsRepo.setMalAccessToken(token)
+    }
+
+    suspend fun connectAniListToken(accessToken: String): Result<String> = safeApiCall {
+        val viewer = aniListSyncClient.fetchViewerProfile(accessToken)
+        prefsRepo.setAniListAccount(
+            accessToken = accessToken.trim().removePrefix("Bearer ").trim(),
+            userId = viewer.id,
+            username = viewer.name
+        )
+        prefsRepo.setSignedIn(true, viewer.name, "AniList • ${viewer.name}")
+        viewer.name
+    }
+
+    suspend fun connectAniListUsername(username: String): Result<String> = safeApiCall {
+        val clean = username.trim()
+        require(clean.isNotBlank()) { "Please enter your AniList username." }
+        prefsRepo.setAniListAccount(
+            accessToken = "",
+            userId = 0,
+            username = clean
+        )
+        prefsRepo.setSignedIn(true, clean, "AniList • $clean")
+        clean
+    }
+
+    suspend fun disconnectAniList() {
+        prefsRepo.clearAniListAccount()
+    }
+
+    suspend fun importFromMalUsername(username: String, eraseExisting: Boolean): Result<Int> = safeApiCall {
+        val clean = username.trim()
+        val imported = malSyncClient.fetchPublicUserList(clean)
+        if (eraseExisting) {
+            dao.observeWatchlist().first().forEach { dao.removeWatchlist(it.animeId) }
+        }
+        val now = System.currentTimeMillis()
+        imported.forEach { entry ->
+            dao.upsertWatchlist(
+                WatchlistEntity(
+                    animeId = entry.anime.id,
+                    title = entry.anime.title,
+                    posterKey = entry.anime.posterKey,
+                    accentColor = entry.anime.accentColor,
+                    rating = entry.anime.rating,
+                    type = entry.anime.type,
+                    subEpisodes = entry.anime.subEpisodes,
+                    dubEpisodes = entry.anime.dubEpisodes,
+                    totalEpisodes = entry.anime.totalEpisodes,
+                    status = entry.status.name,
+                    updatedAtMillis = now,
+                    ageRating = entry.anime.ageRating,
+                    quality = entry.anime.quality,
+                    isPinned = false
+                )
+            )
+            if (entry.watchedEpisodes > 0) {
+                dao.upsertWatchProgress(
+                    WatchProgressEntity(
+                        animeId = entry.anime.id,
+                        title = entry.anime.title,
+                        posterKey = entry.anime.posterKey,
+                        accentColor = entry.anime.accentColor,
+                        episodeNumber = entry.watchedEpisodes.coerceAtMost(entry.anime.totalEpisodes.coerceAtLeast(1)),
+                        episodeTitle = "Episode ${entry.watchedEpisodes}",
+                        positionSeconds = 0,
+                        durationSeconds = 24 * 60,
+                        audioType = AudioType.SUB.name,
+                        updatedAtMillis = now
+                    )
+                )
+            }
+        }
+        prefsRepo.setMalUsername(clean)
+        imported.size
+    }
+
+    suspend fun importFromAniListUser(username: String?, eraseExisting: Boolean): Result<Int> = safeApiCall {
+        val prefs = prefsRepo.preferencesFlow.first()
+        val effectiveUser = username?.trim()?.takeIf { it.isNotBlank() }
+            ?: prefs.anilistUsername.takeIf { it.isNotBlank() }
+        val imported = aniListSyncClient.fetchUserAnimeList(
+            username = effectiveUser,
+            userId = prefs.anilistUserId.takeIf { it > 0 && username.isNullOrBlank() },
+            accessToken = prefs.anilistAccessToken.takeIf { it.isNotBlank() }
+        )
+        if (eraseExisting) {
+            dao.observeWatchlist().first().forEach { dao.removeWatchlist(it.animeId) }
+        }
+        val now = System.currentTimeMillis()
+        imported.forEach { entry ->
+            dao.upsertWatchlist(
+                WatchlistEntity(
+                    animeId = entry.anime.id,
+                    title = entry.anime.title,
+                    posterKey = entry.anime.posterKey,
+                    accentColor = entry.anime.accentColor,
+                    rating = entry.anime.rating,
+                    type = entry.anime.type,
+                    subEpisodes = entry.anime.subEpisodes,
+                    dubEpisodes = entry.anime.dubEpisodes,
+                    totalEpisodes = entry.anime.totalEpisodes,
+                    status = entry.status.name,
+                    updatedAtMillis = now,
+                    ageRating = entry.anime.ageRating,
+                    quality = entry.anime.quality,
+                    isPinned = false
+                )
+            )
+            if (entry.progress > 0) {
+                dao.upsertWatchProgress(
+                    WatchProgressEntity(
+                        animeId = entry.anime.id,
+                        title = entry.anime.title,
+                        posterKey = entry.anime.posterKey,
+                        accentColor = entry.anime.accentColor,
+                        episodeNumber = entry.progress.coerceAtMost(entry.anime.totalEpisodes.coerceAtLeast(1)),
+                        episodeTitle = "Episode ${entry.progress}",
+                        positionSeconds = 0,
+                        durationSeconds = 24 * 60,
+                        audioType = AudioType.SUB.name,
+                        updatedAtMillis = now
+                    )
+                )
+            }
+        }
+        if (!effectiveUser.isNullOrBlank() && prefs.anilistAccessToken.isBlank()) {
+            prefsRepo.setAniListAccount("", 0, effectiveUser)
+        }
+        imported.size
+    }
+
+    suspend fun buildMalExportPayload(format: String, watchlist: List<WatchlistEntity>): Result<String> = safeApiCall {
+        val progress = dao.observeWatchProgress().first().associateBy { it.animeId }
+        val malIds = runCatching { malSyncClient.resolveMalIdsForExport(watchlist) }
+            .getOrDefault(emptyMap())
+        malSyncClient.buildExportPayload(
+            format = format,
+            watchlist = watchlist,
+            progressByAnimeId = progress,
+            malIdsByAnimeId = malIds
+        )
+    }
+
+    suspend fun saveSubtitleSettings(
+        sizeSp: Int,
+        styleIndex: Int,
+        colorIndex: Int,
+        bottomDp: Int,
+        shadowRadius: Float,
+        bgOpacity: Int
+    ) = prefsRepo.saveSubtitleSettings(
+        sizeSp = sizeSp,
+        styleIndex = styleIndex,
+        colorIndex = colorIndex,
+        bottomDp = bottomDp,
+        shadowRadius = shadowRadius,
+        bgOpacity = bgOpacity
+    )
+
+    suspend fun setServerMode(mode: ServerMode) {
+        if (mode != ServerMode.NORMAL) {
+            cachedNormalHomeFeed = null
+        }
+        networkModule.localTestServerInterceptor.setServerMode(mode)
+        prefsRepo.setServerMode(mode)
+    }
+
+    fun syncInterceptorMode(mode: ServerMode) {
+        if (mode != ServerMode.NORMAL) {
+            cachedNormalHomeFeed = null
+        }
+        networkModule.localTestServerInterceptor.setServerMode(mode)
+    }
+
+    suspend fun setUseTestApi(enabled: Boolean) {
+        if (useTestApiCached != enabled) {
+            cachedNormalHomeFeed = null
+        }
+        useTestApiCached = enabled
+        prefsRepo.setUseTestApi(enabled)
+    }
+
+    private suspend fun <T> safeApiCall(block: suspend () -> T): Result<T> =
+        withContext(Dispatchers.IO) {
+            try {
+                Result.success(block())
+            } catch (e: HttpException) {
+                val errorBody = e.response()?.errorBody()?.string()
+                val parsed = errorBody?.let {
+                    runCatching {
+                        networkModule.moshi.adapter(ServerErrorResponse::class.java).fromJson(it)
+                    }.getOrNull()
+                }
+                Result.failure(
+                    IllegalStateException(
+                        parsed?.message ?: "Server returned HTTP ${e.code()}: ${e.message()}"
+                    )
+                )
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    companion object {
+        private const val HOME_CACHE_KEY = "home_default"
+    }
+}

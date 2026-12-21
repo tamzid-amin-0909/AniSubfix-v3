@@ -1,0 +1,527 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.compose.runtime.Immutable
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AudioType
+import com.example.data.model.ServerMode
+import com.example.data.model.VideoQuality
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "anilab_prefs")
+
+enum class BitmapMode(val label: String, val tag: String) {
+    AUTO_HARDWARE("Auto (Hardware)", "hw"),
+    RGB_565("RGB_565 (Low RAM)", "565"),
+    ARGB_8888("Software ARGB_8888", "8888")
+}
+
+enum class PosterQualityPreset(val label: String, val scaleFactor: Float, val tag: String) {
+    FAST_LOW_RAM("Fast (165×220)", 0.73f, "low"),
+    STANDARD("Standard (225×300)", 1.0f, "std"),
+    SHARP("Sharp (300×400)", 1.33f, "hi"),
+    ORIGINAL("Original Image", 0f, "orig")
+}
+
+enum class RelatedLayoutMode(val label: String) {
+    SLIDER("Slider"),
+    GRID_2("2 Grids"),
+    GRID_3("3 Grids")
+}
+
+enum class CardLayerMode(val label: String, val tag: String) {
+    AUTO("Standard", "auto"),
+    HARDWARE_LAYER("GPU Layer Cache", "gpu")
+}
+
+enum class ScreenTransitionStyle(val label: String, val tag: String) {
+    SLIDE_AND_FADE("Slide + Fade", "slide"),
+    FADE_ONLY("Fade Only", "fade"),
+    NONE("Instant", "none")
+}
+
+enum class BottomChromeAnimStyle(val label: String, val tag: String) {
+    SLIDE_AND_FADE("Slide + Fade", "slide"),
+    FADE_ONLY("Fade Only", "fade"),
+    NONE("Instant", "none")
+}
+
+enum class PerformancePreset(val label: String) {
+    RECOMMENDED("Recommended Smooth"),
+    ULTRA_LITE("Ultra-Lite Zero Lag"),
+    FULL_MOTION("Full Motion")
+}
+
+enum class CatalogSource(val label: String, val subtitle: String) {
+    MAL("MyAnimeList", "Uses official MyAnimeList API v2"),
+    ANILIST("AniList", "Uses AniList GraphQL API")
+}
+
+@Immutable
+data class UserPreferences(
+    val defaultAudioType: AudioType = AudioType.SUB,
+    val defaultQuality: VideoQuality = VideoQuality.P1080,
+    val autoPlayNext: Boolean = true,
+    val skipIntroEnabled: Boolean = true,
+    val serverMode: ServerMode = ServerMode.NORMAL,
+    val isSignedIn: Boolean = false,
+    val displayName: String = "Demo",
+    val email: String = "demo@anilab.app",
+    val avatarIndex: Int = 0,
+    val rememberMe: Boolean = true,
+    val subtitleSizeSp: Int = 22,
+    val subtitleStyleIndex: Int = 0,
+    val subtitleColorIndex: Int = 0,
+    val subtitleBottomDp: Int = 18,
+    val subtitleShadowRadius: Float = 0f,
+    val subtitleBgOpacity: Int = 166,
+    val useTestApi: Boolean = false,
+    val customSkipIntroEnabled: Boolean = false,
+    val customSkipIntroSeconds: Int = 85,
+    val customSkipOutroEnabled: Boolean = false,
+    val customSkipOutroSeconds: Int = 90,
+    val overrideServerSkip: Boolean = false,
+    val searchThreeColumnGrid: Boolean = false,
+    val reduceAnimations: Boolean = false,
+    val loggingEnabled: Boolean = false,
+    val hasCompletedOnboarding: Boolean = false,
+    val lastAnnouncementDate: String = "",
+    val bitmapMode: BitmapMode = BitmapMode.AUTO_HARDWARE,
+    val posterQualityPreset: PosterQualityPreset = PosterQualityPreset.ORIGINAL,
+    val cardLayerMode: CardLayerMode = CardLayerMode.AUTO,
+    val screenTransitionStyle: ScreenTransitionStyle = ScreenTransitionStyle.SLIDE_AND_FADE,
+    val bottomChromeAnimStyle: BottomChromeAnimStyle = BottomChromeAnimStyle.SLIDE_AND_FADE,
+    val heroAutoSlideEnabled: Boolean = true,
+    val paceImagesDuringScroll: Boolean = true,
+    val imageCrossfadeEnabled: Boolean = true,
+    val imageDecodeConcurrency: Int = 1,
+    val anilistAccessToken: String = "",
+    val anilistUserId: Int = 0,
+    val anilistUsername: String = "",
+    val malUsername: String = "",
+    val malAccessToken: String = "",
+    val showAdultServers: Boolean = true,
+    val onlyEnglishAndJapaneseSubs: Boolean = true,
+    val showOnlyReadyOrEmbedServers: Boolean = false,
+    val catalogSource: CatalogSource = CatalogSource.MAL,
+    val preferredDubLanguage: String = "English",
+    val relatedLayoutMode: RelatedLayoutMode = RelatedLayoutMode.SLIDER,
+    val relatedLayoutUserSet: Boolean = false
+)
+
+class UserPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val DEFAULT_AUDIO = stringPreferencesKey("default_audio")
+        val DEFAULT_QUALITY = stringPreferencesKey("default_quality")
+        val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
+        val SKIP_INTRO = booleanPreferencesKey("skip_intro")
+        val SERVER_MODE = stringPreferencesKey("server_mode")
+        val IS_SIGNED_IN = booleanPreferencesKey("is_signed_in")
+        val DISPLAY_NAME = stringPreferencesKey("display_name")
+        val EMAIL = stringPreferencesKey("email")
+        val AVATAR_INDEX = intPreferencesKey("avatar_index")
+        val REMEMBER_ME = booleanPreferencesKey("remember_me")
+        val SUB_SIZE_SP = intPreferencesKey("sub_size_sp")
+        val SUB_STYLE_IDX = intPreferencesKey("sub_style_idx")
+        val SUB_COLOR_IDX = intPreferencesKey("sub_color_idx")
+        val SUB_BOTTOM_DP = intPreferencesKey("sub_bottom_dp")
+        val SUB_SHADOW_RADIUS = floatPreferencesKey("sub_shadow_radius")
+        val SUB_BG_OPACITY = intPreferencesKey("sub_bg_opacity")
+        val USE_TEST_API = booleanPreferencesKey("use_test_api")
+        val CUSTOM_SKIP_INTRO_ENABLED = booleanPreferencesKey("custom_skip_intro_enabled")
+        val CUSTOM_SKIP_INTRO_SECONDS = intPreferencesKey("custom_skip_intro_seconds")
+        val CUSTOM_SKIP_OUTRO_ENABLED = booleanPreferencesKey("custom_skip_outro_enabled")
+        val CUSTOM_SKIP_OUTRO_SECONDS = intPreferencesKey("custom_skip_outro_seconds")
+        val OVERRIDE_SERVER_SKIP = booleanPreferencesKey("override_server_skip")
+        val SEARCH_THREE_COLUMN_GRID = booleanPreferencesKey("search_three_column_grid")
+        val REDUCE_ANIMATIONS = booleanPreferencesKey("reduce_animations")
+        val LOGGING_ENABLED = booleanPreferencesKey("logging_enabled")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
+        val LAST_ANNOUNCEMENT_DATE = stringPreferencesKey("last_announcement_date")
+        val BITMAP_MODE = stringPreferencesKey("perf_bitmap_mode")
+        val POSTER_QUALITY_PRESET = stringPreferencesKey("perf_poster_quality")
+        val CARD_LAYER_MODE = stringPreferencesKey("perf_card_layer_mode")
+        val SCREEN_TRANSITION_STYLE = stringPreferencesKey("perf_screen_transition_style")
+        val BOTTOM_CHROME_ANIM_STYLE = stringPreferencesKey("perf_bottom_chrome_anim_style")
+        val HERO_AUTO_SLIDE_ENABLED = booleanPreferencesKey("perf_hero_auto_slide")
+        val PACE_IMAGES_DURING_SCROLL = booleanPreferencesKey("perf_pace_images_scroll")
+        val IMAGE_CROSSFADE_ENABLED = booleanPreferencesKey("perf_image_crossfade")
+        val IMAGE_DECODE_CONCURRENCY = intPreferencesKey("perf_image_decode_concurrency")
+        val ANILIST_ACCESS_TOKEN = stringPreferencesKey("anilist_access_token")
+        val ANILIST_USER_ID = intPreferencesKey("anilist_user_id")
+        val ANILIST_USERNAME = stringPreferencesKey("anilist_username")
+        val MAL_USERNAME = stringPreferencesKey("mal_username")
+        val MAL_ACCESS_TOKEN = stringPreferencesKey("mal_access_token")
+        val SHOW_ADULT_SERVERS = booleanPreferencesKey("show_adult_servers")
+        val ONLY_EN_JA_SUBS = booleanPreferencesKey("only_en_ja_subs")
+        val SHOW_ONLY_READY_OR_EMBED_SERVERS = booleanPreferencesKey("show_only_ready_or_embed_servers")
+        val CATALOG_SOURCE = stringPreferencesKey("catalog_source")
+        val PREFERRED_DUB_LANGUAGE = stringPreferencesKey("preferred_dub_language")
+        val RELATED_LAYOUT_MODE = stringPreferencesKey("related_layout_mode")
+        val RELATED_LAYOUT_USER_SET = booleanPreferencesKey("related_layout_user_set")
+    }
+
+    val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
+        val rawEmail = prefs[Keys.EMAIL].orEmpty()
+        val cleanEmail = if (rawEmail.isBlank() || rawEmail.contains("anilab.to", ignoreCase = true)) {
+            "demo@anilab.app"
+        } else {
+            rawEmail
+        }
+        val rawName = prefs[Keys.DISPLAY_NAME].orEmpty()
+        val cleanName = if (rawName.isBlank() || rawName.equals("AniLab Member", ignoreCase = true)) {
+            "Demo"
+        } else {
+            rawName
+        }
+        UserPreferences(
+            defaultAudioType = prefs[Keys.DEFAULT_AUDIO]?.let {
+                runCatching { AudioType.valueOf(it) }.getOrNull()
+            } ?: AudioType.SUB,
+            defaultQuality = prefs[Keys.DEFAULT_QUALITY]?.let {
+                runCatching { VideoQuality.valueOf(it) }.getOrNull()
+            } ?: VideoQuality.P1080,
+            autoPlayNext = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
+            skipIntroEnabled = prefs[Keys.SKIP_INTRO] ?: true,
+            serverMode = prefs[Keys.SERVER_MODE]?.let {
+                runCatching { ServerMode.valueOf(it) }.getOrNull()
+            } ?: ServerMode.NORMAL,
+            isSignedIn = prefs[Keys.IS_SIGNED_IN] ?: false,
+            displayName = cleanName,
+            email = cleanEmail,
+            avatarIndex = prefs[Keys.AVATAR_INDEX] ?: 0,
+            rememberMe = prefs[Keys.REMEMBER_ME] ?: true,
+            subtitleSizeSp = prefs[Keys.SUB_SIZE_SP] ?: 22,
+            subtitleStyleIndex = prefs[Keys.SUB_STYLE_IDX] ?: 0,
+            subtitleColorIndex = prefs[Keys.SUB_COLOR_IDX] ?: 0,
+            subtitleBottomDp = prefs[Keys.SUB_BOTTOM_DP] ?: 18,
+            subtitleShadowRadius = prefs[Keys.SUB_SHADOW_RADIUS] ?: 0f,
+            subtitleBgOpacity = prefs[Keys.SUB_BG_OPACITY] ?: 166,
+            useTestApi = prefs[Keys.USE_TEST_API] ?: false,
+            customSkipIntroEnabled = prefs[Keys.CUSTOM_SKIP_INTRO_ENABLED] ?: false,
+            customSkipIntroSeconds = (prefs[Keys.CUSTOM_SKIP_INTRO_SECONDS] ?: 85).coerceIn(10, 600),
+            customSkipOutroEnabled = prefs[Keys.CUSTOM_SKIP_OUTRO_ENABLED] ?: false,
+            customSkipOutroSeconds = (prefs[Keys.CUSTOM_SKIP_OUTRO_SECONDS] ?: 90).coerceIn(10, 600),
+            overrideServerSkip = prefs[Keys.OVERRIDE_SERVER_SKIP] ?: false,
+            searchThreeColumnGrid = prefs[Keys.SEARCH_THREE_COLUMN_GRID] ?: false,
+            reduceAnimations = prefs[Keys.REDUCE_ANIMATIONS] ?: false,
+            loggingEnabled = prefs[Keys.LOGGING_ENABLED] ?: false,
+            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
+            lastAnnouncementDate = prefs[Keys.LAST_ANNOUNCEMENT_DATE] ?: "",
+            bitmapMode = prefs[Keys.BITMAP_MODE]?.let {
+                runCatching { BitmapMode.valueOf(it) }.getOrNull()
+            } ?: BitmapMode.AUTO_HARDWARE,
+            posterQualityPreset = prefs[Keys.POSTER_QUALITY_PRESET]?.let {
+                runCatching { PosterQualityPreset.valueOf(it) }.getOrNull()
+            } ?: PosterQualityPreset.ORIGINAL,
+            cardLayerMode = prefs[Keys.CARD_LAYER_MODE]?.let {
+                runCatching { CardLayerMode.valueOf(it) }.getOrNull()
+            } ?: CardLayerMode.AUTO,
+            screenTransitionStyle = prefs[Keys.SCREEN_TRANSITION_STYLE]?.let {
+                runCatching { ScreenTransitionStyle.valueOf(it) }.getOrNull()
+            } ?: ScreenTransitionStyle.SLIDE_AND_FADE,
+            bottomChromeAnimStyle = prefs[Keys.BOTTOM_CHROME_ANIM_STYLE]?.let {
+                runCatching { BottomChromeAnimStyle.valueOf(it) }.getOrNull()
+            } ?: BottomChromeAnimStyle.SLIDE_AND_FADE,
+            heroAutoSlideEnabled = prefs[Keys.HERO_AUTO_SLIDE_ENABLED] ?: true,
+            paceImagesDuringScroll = prefs[Keys.PACE_IMAGES_DURING_SCROLL] ?: true,
+            imageCrossfadeEnabled = prefs[Keys.IMAGE_CROSSFADE_ENABLED] ?: true,
+            imageDecodeConcurrency = (prefs[Keys.IMAGE_DECODE_CONCURRENCY] ?: 1).coerceIn(1, 3),
+            anilistAccessToken = prefs[Keys.ANILIST_ACCESS_TOKEN].orEmpty(),
+            anilistUserId = prefs[Keys.ANILIST_USER_ID] ?: 0,
+            anilistUsername = prefs[Keys.ANILIST_USERNAME].orEmpty(),
+            malUsername = prefs[Keys.MAL_USERNAME].orEmpty(),
+            malAccessToken = prefs[Keys.MAL_ACCESS_TOKEN].orEmpty(),
+            showAdultServers = true,
+            onlyEnglishAndJapaneseSubs = prefs[Keys.ONLY_EN_JA_SUBS] ?: true,
+            showOnlyReadyOrEmbedServers = prefs[Keys.SHOW_ONLY_READY_OR_EMBED_SERVERS] ?: false,
+            catalogSource = prefs[Keys.CATALOG_SOURCE]?.let { raw ->
+                when (raw.uppercase()) {
+                    "JIKAN", "MAL" -> CatalogSource.MAL
+                    else -> runCatching { CatalogSource.valueOf(raw) }.getOrNull()
+                }
+            } ?: CatalogSource.MAL,
+            preferredDubLanguage = prefs[Keys.PREFERRED_DUB_LANGUAGE]?.trim()?.takeIf { it.isNotEmpty() } ?: "English",
+            relatedLayoutMode = prefs[Keys.RELATED_LAYOUT_MODE]?.let {
+                runCatching { RelatedLayoutMode.valueOf(it) }.getOrNull()
+            } ?: RelatedLayoutMode.SLIDER,
+            relatedLayoutUserSet = run {
+                val existing = prefs[Keys.RELATED_LAYOUT_MODE]?.let {
+                    runCatching { RelatedLayoutMode.valueOf(it) }.getOrNull()
+                }
+                prefs[Keys.RELATED_LAYOUT_USER_SET]
+                    ?: (existing != null && existing != RelatedLayoutMode.SLIDER)
+            }
+        )
+    }
+
+    suspend fun setDefaultAudio(audioType: AudioType) {
+        context.dataStore.edit { it[Keys.DEFAULT_AUDIO] = audioType.name }
+    }
+
+    suspend fun setDefaultQuality(quality: VideoQuality) {
+        context.dataStore.edit { it[Keys.DEFAULT_QUALITY] = quality.name }
+    }
+
+    suspend fun setAutoPlayNext(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_PLAY_NEXT] = enabled }
+    }
+
+    suspend fun setSkipIntro(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SKIP_INTRO] = enabled }
+    }
+
+    suspend fun setServerMode(mode: ServerMode) {
+        context.dataStore.edit { it[Keys.SERVER_MODE] = mode.name }
+    }
+
+    suspend fun setSignedIn(signedIn: Boolean, displayName: String? = null, email: String? = null) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.IS_SIGNED_IN] = signedIn
+            if (signedIn) {
+                prefs[Keys.DISPLAY_NAME] = "Demo"
+            } else if (!displayName.isNullOrBlank()) {
+                prefs[Keys.DISPLAY_NAME] = displayName.trim()
+            }
+            if (!email.isNullOrBlank()) prefs[Keys.EMAIL] = email.trim()
+        }
+    }
+
+    suspend fun updateProfile(displayName: String, avatarIndex: Int) {
+        context.dataStore.edit { prefs ->
+            if (displayName.isNotBlank()) prefs[Keys.DISPLAY_NAME] = displayName.trim()
+            prefs[Keys.AVATAR_INDEX] = avatarIndex
+        }
+    }
+
+    suspend fun setRememberMe(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.REMEMBER_ME] = enabled }
+    }
+
+    suspend fun saveSubtitleSettings(
+        sizeSp: Int,
+        styleIndex: Int,
+        colorIndex: Int,
+        bottomDp: Int,
+        shadowRadius: Float,
+        bgOpacity: Int
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SUB_SIZE_SP] = sizeSp.coerceIn(8, 40)
+            prefs[Keys.SUB_STYLE_IDX] = styleIndex.coerceIn(0, 4)
+            prefs[Keys.SUB_COLOR_IDX] = colorIndex.coerceIn(0, 7)
+            prefs[Keys.SUB_BOTTOM_DP] = bottomDp.coerceIn(0, 428)
+            prefs[Keys.SUB_SHADOW_RADIUS] = shadowRadius.coerceIn(0f, 32f)
+            prefs[Keys.SUB_BG_OPACITY] = bgOpacity.coerceIn(0, 255)
+        }
+    }
+
+    suspend fun setUseTestApi(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.USE_TEST_API] = enabled }
+    }
+
+    suspend fun setCustomSkipIntro(enabled: Boolean, seconds: Int? = null) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_SKIP_INTRO_ENABLED] = enabled
+            if (seconds != null) {
+                prefs[Keys.CUSTOM_SKIP_INTRO_SECONDS] = seconds.coerceIn(10, 600)
+            }
+        }
+    }
+
+    suspend fun setCustomSkipOutro(enabled: Boolean, seconds: Int? = null) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_SKIP_OUTRO_ENABLED] = enabled
+            if (seconds != null) {
+                prefs[Keys.CUSTOM_SKIP_OUTRO_SECONDS] = seconds.coerceIn(10, 600)
+            }
+        }
+    }
+
+    suspend fun setOverrideServerSkip(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.OVERRIDE_SERVER_SKIP] = enabled }
+    }
+
+    suspend fun setSearchThreeColumnGrid(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SEARCH_THREE_COLUMN_GRID] = enabled }
+    }
+
+    suspend fun setReduceAnimations(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.REDUCE_ANIMATIONS] = enabled }
+    }
+
+    suspend fun setLoggingEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LOGGING_ENABLED] = enabled }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.dataStore.edit { it[Keys.HAS_COMPLETED_ONBOARDING] = completed }
+    }
+
+    suspend fun setLastAnnouncementDate(dateIso: String) {
+        context.dataStore.edit { it[Keys.LAST_ANNOUNCEMENT_DATE] = dateIso }
+    }
+
+    suspend fun setBitmapMode(mode: BitmapMode) {
+        context.dataStore.edit { it[Keys.BITMAP_MODE] = mode.name }
+    }
+
+    suspend fun setPosterQualityPreset(preset: PosterQualityPreset) {
+        context.dataStore.edit { it[Keys.POSTER_QUALITY_PRESET] = preset.name }
+    }
+
+    suspend fun setCardLayerMode(mode: CardLayerMode) {
+        context.dataStore.edit { it[Keys.CARD_LAYER_MODE] = mode.name }
+    }
+
+    suspend fun setScreenTransitionStyle(style: ScreenTransitionStyle) {
+        context.dataStore.edit { it[Keys.SCREEN_TRANSITION_STYLE] = style.name }
+    }
+
+    suspend fun setBottomChromeAnimStyle(style: BottomChromeAnimStyle) {
+        context.dataStore.edit { it[Keys.BOTTOM_CHROME_ANIM_STYLE] = style.name }
+    }
+
+    suspend fun setHeroAutoSlideEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HERO_AUTO_SLIDE_ENABLED] = enabled }
+    }
+
+    suspend fun setPaceImagesDuringScroll(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PACE_IMAGES_DURING_SCROLL] = enabled }
+    }
+
+    suspend fun setImageCrossfadeEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.IMAGE_CROSSFADE_ENABLED] = enabled }
+    }
+
+    suspend fun setImageDecodeConcurrency(concurrency: Int) {
+        context.dataStore.edit { it[Keys.IMAGE_DECODE_CONCURRENCY] = concurrency.coerceIn(1, 3) }
+    }
+
+    suspend fun applyPerformancePreset(preset: PerformancePreset) {
+        context.dataStore.edit { prefs ->
+            when (preset) {
+                PerformancePreset.RECOMMENDED -> {
+                    prefs[Keys.REDUCE_ANIMATIONS] = false
+                    prefs[Keys.BITMAP_MODE] = BitmapMode.AUTO_HARDWARE.name
+                    prefs[Keys.POSTER_QUALITY_PRESET] = PosterQualityPreset.ORIGINAL.name
+                    prefs[Keys.CARD_LAYER_MODE] = CardLayerMode.AUTO.name
+                    prefs[Keys.SCREEN_TRANSITION_STYLE] = ScreenTransitionStyle.SLIDE_AND_FADE.name
+                    prefs[Keys.BOTTOM_CHROME_ANIM_STYLE] = BottomChromeAnimStyle.SLIDE_AND_FADE.name
+                    prefs[Keys.HERO_AUTO_SLIDE_ENABLED] = true
+                    prefs[Keys.PACE_IMAGES_DURING_SCROLL] = true
+                    prefs[Keys.IMAGE_CROSSFADE_ENABLED] = true
+                    prefs[Keys.IMAGE_DECODE_CONCURRENCY] = 1
+                }
+                PerformancePreset.ULTRA_LITE -> {
+                    prefs[Keys.REDUCE_ANIMATIONS] = true
+                    prefs[Keys.BITMAP_MODE] = BitmapMode.RGB_565.name
+                    prefs[Keys.POSTER_QUALITY_PRESET] = PosterQualityPreset.FAST_LOW_RAM.name
+                    prefs[Keys.CARD_LAYER_MODE] = CardLayerMode.AUTO.name
+                    prefs[Keys.SCREEN_TRANSITION_STYLE] = ScreenTransitionStyle.NONE.name
+                    prefs[Keys.BOTTOM_CHROME_ANIM_STYLE] = BottomChromeAnimStyle.NONE.name
+                    prefs[Keys.HERO_AUTO_SLIDE_ENABLED] = false
+                    prefs[Keys.PACE_IMAGES_DURING_SCROLL] = true
+                    prefs[Keys.IMAGE_CROSSFADE_ENABLED] = false
+                    prefs[Keys.IMAGE_DECODE_CONCURRENCY] = 1
+                }
+                PerformancePreset.FULL_MOTION -> {
+                    prefs[Keys.REDUCE_ANIMATIONS] = false
+                    prefs[Keys.BITMAP_MODE] = BitmapMode.AUTO_HARDWARE.name
+                    prefs[Keys.POSTER_QUALITY_PRESET] = PosterQualityPreset.ORIGINAL.name
+                    prefs[Keys.CARD_LAYER_MODE] = CardLayerMode.AUTO.name
+                    prefs[Keys.SCREEN_TRANSITION_STYLE] = ScreenTransitionStyle.SLIDE_AND_FADE.name
+                    prefs[Keys.BOTTOM_CHROME_ANIM_STYLE] = BottomChromeAnimStyle.SLIDE_AND_FADE.name
+                    prefs[Keys.HERO_AUTO_SLIDE_ENABLED] = true
+                    prefs[Keys.PACE_IMAGES_DURING_SCROLL] = false
+                    prefs[Keys.IMAGE_CROSSFADE_ENABLED] = true
+                    prefs[Keys.IMAGE_DECODE_CONCURRENCY] = 3
+                }
+            }
+        }
+    }
+
+    suspend fun setAniListSession(token: String, userId: Int, username: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ANILIST_ACCESS_TOKEN] = token.trim()
+            prefs[Keys.ANILIST_USER_ID] = userId
+            prefs[Keys.ANILIST_USERNAME] = username.trim()
+            if (username.isNotBlank()) {
+                prefs[Keys.IS_SIGNED_IN] = true
+                prefs[Keys.DISPLAY_NAME] = username.trim()
+            }
+        }
+    }
+
+    suspend fun setAniListAccount(accessToken: String, userId: Int, username: String) =
+        setAniListSession(token = accessToken, userId = userId, username = username)
+
+    suspend fun clearAniListSession() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.ANILIST_ACCESS_TOKEN)
+            prefs.remove(Keys.ANILIST_USER_ID)
+            prefs.remove(Keys.ANILIST_USERNAME)
+        }
+    }
+
+    suspend fun clearAniListAccount() = clearAniListSession()
+
+    suspend fun setMalUsername(username: String) {
+        context.dataStore.edit { it[Keys.MAL_USERNAME] = username.trim() }
+    }
+
+    suspend fun setMalAccessToken(token: String) {
+        context.dataStore.edit { it[Keys.MAL_ACCESS_TOKEN] = token.trim().removePrefix("Bearer ").trim() }
+    }
+
+    suspend fun setShowAdultServers(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_ADULT_SERVERS] = enabled }
+    }
+
+    suspend fun setOnlyEnglishAndJapaneseSubs(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ONLY_EN_JA_SUBS] = enabled }
+    }
+
+    suspend fun setShowOnlyReadyOrEmbedServers(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_ONLY_READY_OR_EMBED_SERVERS] = enabled }
+    }
+
+    suspend fun setCatalogSource(source: CatalogSource) {
+        context.dataStore.edit { it[Keys.CATALOG_SOURCE] = source.name }
+    }
+
+    suspend fun setPreferredDubLanguage(language: String) {
+        val clean = language.trim().ifBlank { "English" }
+        context.dataStore.edit { it[Keys.PREFERRED_DUB_LANGUAGE] = clean }
+    }
+
+    suspend fun setRelatedLayoutMode(mode: RelatedLayoutMode) {
+        context.dataStore.edit {
+            it[Keys.RELATED_LAYOUT_MODE] = mode.name
+            it[Keys.RELATED_LAYOUT_USER_SET] = true
+        }
+    }
+
+    suspend fun applyRemoteRelatedLayoutIfNotUserSet(mode: RelatedLayoutMode) {
+        context.dataStore.edit { prefs ->
+            val existing = prefs[Keys.RELATED_LAYOUT_MODE]?.let {
+                runCatching { RelatedLayoutMode.valueOf(it) }.getOrNull()
+            }
+            val isUserSet = prefs[Keys.RELATED_LAYOUT_USER_SET]
+                ?: (existing != null && existing != RelatedLayoutMode.SLIDER)
+            if (!isUserSet) {
+                prefs[Keys.RELATED_LAYOUT_MODE] = mode.name
+                prefs[Keys.RELATED_LAYOUT_USER_SET] = false
+            }
+        }
+    }
+}

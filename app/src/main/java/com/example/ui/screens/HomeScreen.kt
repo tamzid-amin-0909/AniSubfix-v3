@@ -1,0 +1,835 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.model.AnimeItem
+import com.example.data.model.ServerMode
+import com.example.ui.components.AniLabEmptyState
+import com.example.ui.components.AniLabErrorState
+import com.example.ui.components.AniLabHomeSkeleton
+import com.example.ui.components.AnimePosterCard
+import com.example.ui.components.AsyncPosterImage
+import com.example.ui.components.ContinueWatchingCard
+import com.example.ui.components.LocalBottomChromePadding
+import com.example.ui.components.LocalPerfSignature
+import com.example.ui.components.LocalReduceAnimations
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.ServerModePill
+import com.example.ui.components.VerticalPriorityHorizontalScroll
+import com.example.ui.theme.AniLabRed
+import com.example.ui.theme.AniLabSurface
+import com.example.ui.viewmodel.HomeUiState
+import com.example.ui.viewmodel.HomeViewModel
+import coil.size.Precision
+import coil.size.Scale
+import com.example.util.AniLabDiagnosticLogger
+import com.example.util.AniLabPerfConfig
+import com.example.util.DiagnosticScreen
+import com.example.util.TrackLazyListScrollPerformance
+import com.example.util.TrackPagerScrollPerformance
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+private val HeroBottomFadeBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color.Transparent,
+        AniLabSurface.copy(alpha = 0.60f),
+        AniLabSurface
+    )
+)
+
+private val HomePillShape = RoundedCornerShape(100.dp)
+private val HomeOvershootEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+private val HeroButtonPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+private val RowContentPadding = PaddingValues(horizontal = 24.dp)
+private val PosterCardWidthModifier = Modifier.width(150.dp)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun HomeScreen(
+    viewModel: HomeViewModel,
+    onAnimeClick: (String) -> Unit,
+    onWatchClick: (String, Int) -> Unit,
+    onSeeAllClick: (String, String) -> Unit,
+    onSearchClick: () -> Unit,
+    onNotificationsClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val homeListState = rememberLazyListState()
+    val continueRowState = rememberLazyListState()
+    val topTvRowState = rememberLazyListState()
+    val latestRowState = rememberLazyListState()
+    val trendingRowState = rememberLazyListState()
+    val topHitsRowState = rememberLazyListState()
+    val seasonalRowState = rememberLazyListState()
+    val topAllTimeRowState = rememberLazyListState()
+    val upcomingRowState = rememberLazyListState()
+    val moviesRowState = rememberLazyListState()
+    val ovaRowState = rememberLazyListState()
+    val specialsRowState = rememberLazyListState()
+    val suggestionsRowState = rememberLazyListState()
+
+    val onHeroPlayClick = remember(onWatchClick) { { anime: AnimeItem -> onWatchClick(anime.id, 1) } }
+    val onHeroBannerClick = remember(onAnimeClick) { { anime: AnimeItem -> onAnimeClick(anime.id) } }
+    val onSeeAllTopTv = remember(onSeeAllClick) { { onSeeAllClick("Top TV Series", "top_tv") } }
+    val onSeeAllLatest = remember(onSeeAllClick) { { onSeeAllClick("New Releases", "latest") } }
+    val onSeeAllTrending = remember(onSeeAllClick) { { onSeeAllClick("Most Favorite", "most_favorite") } }
+    val onSeeAllTopHits = remember(onSeeAllClick) { { onSeeAllClick("Top Hits Anime", "top_hits") } }
+    val onSeeAllSeasonal = remember(onSeeAllClick) { { title: String -> onSeeAllClick(title, "seasonal_current") } }
+    val onSeeAllTopAllTime = remember(onSeeAllClick) { { onSeeAllClick("Top All-Time", "top_all_time") } }
+    val onSeeAllUpcoming = remember(onSeeAllClick) { { onSeeAllClick("Top Upcoming", "top_upcoming") } }
+    val onSeeAllMovies = remember(onSeeAllClick) { { onSeeAllClick("Top Movies", "movies") } }
+    val onSeeAllOva = remember(onSeeAllClick) { { onSeeAllClick("Top OVA", "top_ova") } }
+    val onSeeAllSpecials = remember(onSeeAllClick) { { onSeeAllClick("Top Specials", "top_specials") } }
+    val onSeeAllSuggestions = remember(onSeeAllClick) { { onSeeAllClick("Suggested For You", "mal_suggestions") } }
+
+    when (val current = state) {
+        is HomeUiState.Loading -> {
+            AniLabHomeSkeleton(modifier = modifier.fillMaxSize())
+        }
+        is HomeUiState.Error -> {
+            AniLabErrorState(
+                message = current.message,
+                onRetry = viewModel::refresh,
+                onResetServerMode = if (current.serverMode != ServerMode.NORMAL) {
+                    viewModel::restoreNormalServerAndRefresh
+                } else {
+                    null
+                },
+                modifier = modifier
+            )
+        }
+        is HomeUiState.Success -> {
+            val feed = current.feed
+            val isFeedEmpty = feed.spotlight.isEmpty() &&
+                feed.trending.isEmpty() &&
+                feed.latestEpisodes.isEmpty() &&
+                feed.topTvSeries.isEmpty() &&
+                feed.seasonalAnime.isEmpty() &&
+                feed.popularMovies.isEmpty()
+            if (isFeedEmpty) {
+                Box(
+                    modifier = modifier
+                        .fillMaxSize()
+                        .background(AniLabSurface)
+                ) {
+                    HomeOverlayTopBar(
+                        serverMode = current.serverMode,
+                        onSearchClick = onSearchClick,
+                        onNotificationsClick = onNotificationsClick
+                    )
+                    AniLabEmptyState(
+                        title = "No Anime Available",
+                        subtitle = "The local test server returned an empty home feed (Empty Test Mode).",
+                        actionLabel = "Reload Catalog",
+                        onAction = viewModel::restoreNormalServerAndRefresh,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+            } else {
+                val bottomChromePadding = LocalBottomChromePadding.current
+                val isHeroVisible by remember(homeListState) {
+                    derivedStateOf { homeListState.firstVisibleItemIndex == 0 }
+                }
+                TrackLazyListScrollPerformance(
+                    state = homeListState,
+                    screenTag = "HOME_VERTICAL",
+                    screenFile = DiagnosticScreen.HOME.fileName
+                )
+                TrackLazyListScrollPerformance(
+                    state = continueRowState,
+                    screenTag = "HOME_CONTINUE_ROW",
+                    screenFile = DiagnosticScreen.HOME.fileName
+                )
+                TrackLazyListScrollPerformance(
+                    state = topTvRowState,
+                    screenTag = "HOME_TOP_TV_ROW",
+                    screenFile = DiagnosticScreen.HOME.fileName
+                )
+                TrackLazyListScrollPerformance(
+                    state = latestRowState,
+                    screenTag = "HOME_LATEST_ROW",
+                    screenFile = DiagnosticScreen.HOME.fileName
+                )
+                TrackLazyListScrollPerformance(
+                    state = trendingRowState,
+                    screenTag = "HOME_TRENDING_ROW",
+                    screenFile = DiagnosticScreen.HOME.fileName
+                )
+                TrackLazyListScrollPerformance(
+                    state = topHitsRowState,
+                    screenTag = "HOME_TOP_HITS_ROW",
+                    screenFile = DiagnosticScreen.HOME.fileName
+                )
+                TrackLazyListScrollPerformance(
+                    state = seasonalRowState,
+                    screenTag = "HOME_SEASONAL_ROW",
+                    screenFile = DiagnosticScreen.HOME.fileName
+                )
+                TrackLazyListScrollPerformance(
+                    state = topAllTimeRowState,
+                    screenTag = "HOME_TOP_ALL_TIME_ROW",
+                    screenFile = DiagnosticScreen.HOME.fileName
+                )
+                TrackLazyListScrollPerformance(
+                    state = moviesRowState,
+                    screenTag = "HOME_MOVIES_ROW",
+                    screenFile = DiagnosticScreen.HOME.fileName
+                )
+                VerticalPriorityHorizontalScroll {
+                    LazyColumn(
+                        state = homeListState,
+                        contentPadding = PaddingValues(bottom = 24.dp + bottomChromePadding),
+                        modifier = modifier
+                            .fillMaxSize()
+                            .background(AniLabSurface)
+                            .testTag("home_list")
+                    ) {
+                        if (feed.spotlight.isNotEmpty()) {
+                            item(key = "hero_spotlight", contentType = "hero_spotlight") {
+                                HomeHeroSlider(
+                                    items = feed.spotlight,
+                                    watchlistIds = current.watchlistIds,
+                                    serverMode = current.serverMode,
+                                    isHeroVisibleProvider = { isHeroVisible },
+                                    isParentScrollingProvider = { homeListState.isScrollInProgress },
+                                    onPlayClick = onHeroPlayClick,
+                                    onToggleWatchlist = viewModel::toggleWatchlist,
+                                    onBannerClick = onHeroBannerClick,
+                                    onSearchClick = onSearchClick,
+                                    onNotificationsClick = onNotificationsClick
+                                )
+                            }
+                        }
+
+                        if (current.continueWatching.isNotEmpty()) {
+                            item(key = "continue_watching", contentType = "continue_watching") {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Spacer(modifier = Modifier.height(20.dp))
+                                    SectionHeader(
+                                        title = "Continue Watching",
+                                        actionLabel = null
+                                    )
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    LazyRow(
+                                        state = continueRowState,
+                                        contentPadding = RowContentPadding,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            items = current.continueWatching,
+                                            key = { index, progress -> "${progress.animeId}_$index" },
+                                            contentType = { _, _ -> "continue_card" }
+                                        ) { _, progress ->
+                                            val onResume = remember(onWatchClick, progress.animeId, progress.episodeNumber) {
+                                                { onWatchClick(progress.animeId, progress.episodeNumber) }
+                                            }
+                                            val onDetail = remember(onAnimeClick, progress.animeId) {
+                                                { onAnimeClick(progress.animeId) }
+                                            }
+                                            val onRemove = remember(viewModel, progress.animeId) {
+                                                { viewModel.removeContinueWatching(progress.animeId) }
+                                            }
+                                            ContinueWatchingCard(
+                                                progress = progress,
+                                                onResumeClick = onResume,
+                                                onDetailClick = onDetail,
+                                                onRemove = onRemove
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val topTvItems = feed.topTvSeries.ifEmpty { feed.topAiring }
+                        if (topTvItems.isNotEmpty()) {
+                            item(key = "top_tv", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = "Top TV Series",
+                                    items = topTvItems,
+                                    listState = topTvRowState,
+                                    onSeeAllClick = onSeeAllTopTv,
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+
+                        if (feed.latestEpisodes.isNotEmpty()) {
+                            item(key = "latest_episodes", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = "New Releases",
+                                    items = feed.latestEpisodes,
+                                    listState = latestRowState,
+                                    onSeeAllClick = onSeeAllLatest,
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+
+                        if (feed.trending.isNotEmpty()) {
+                            item(key = "most_favorite", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = "Most Favorite",
+                                    items = feed.trending,
+                                    listState = trendingRowState,
+                                    onSeeAllClick = onSeeAllTrending,
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+
+                        if (feed.topTvSeries.isNotEmpty() && feed.topAiring.isNotEmpty()) {
+                            item(key = "top_hits", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = "Top Hits Anime",
+                                    items = feed.topAiring,
+                                    listState = topHitsRowState,
+                                    onSeeAllClick = onSeeAllTopHits,
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+
+                        if (feed.seasonalAnime.isNotEmpty()) {
+                            val seasonTitle = feed.seasonalTitle.ifBlank { "Current Season" }
+                            item(key = "seasonal_current", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = seasonTitle,
+                                    items = feed.seasonalAnime,
+                                    listState = seasonalRowState,
+                                    onSeeAllClick = { onSeeAllSeasonal(seasonTitle) },
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+
+                        if (feed.top100Mal.isNotEmpty()) {
+                            item(key = "top_all_time", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = "Top All-Time",
+                                    items = feed.top100Mal,
+                                    listState = topAllTimeRowState,
+                                    onSeeAllClick = onSeeAllTopAllTime,
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+
+                        if (feed.topUpcoming.isNotEmpty()) {
+                            item(key = "top_upcoming", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = "Top Upcoming",
+                                    items = feed.topUpcoming,
+                                    listState = upcomingRowState,
+                                    onSeeAllClick = onSeeAllUpcoming,
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+
+                        if (feed.popularMovies.isNotEmpty()) {
+                            item(key = "top_movies", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = "Top Movies",
+                                    items = feed.popularMovies,
+                                    listState = moviesRowState,
+                                    onSeeAllClick = onSeeAllMovies,
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+
+                        if (feed.topOva.isNotEmpty()) {
+                            item(key = "top_ova", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = "Top OVA",
+                                    items = feed.topOva,
+                                    listState = ovaRowState,
+                                    onSeeAllClick = onSeeAllOva,
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+
+                        if (feed.topSpecials.isNotEmpty()) {
+                            item(key = "top_specials", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = "Top Specials",
+                                    items = feed.topSpecials,
+                                    listState = specialsRowState,
+                                    onSeeAllClick = onSeeAllSpecials,
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+
+                        if (feed.personalizedSuggestions.isNotEmpty()) {
+                            item(key = "mal_suggestions", contentType = "poster_row") {
+                                HomePosterSection(
+                                    title = "Suggested For You",
+                                    items = feed.personalizedSuggestions,
+                                    listState = suggestionsRowState,
+                                    onSeeAllClick = onSeeAllSuggestions,
+                                    onAnimeClick = onAnimeClick
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomePosterSection(
+    title: String,
+    items: List<AnimeItem>,
+    listState: LazyListState,
+    onSeeAllClick: () -> Unit,
+    onAnimeClick: (String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Spacer(modifier = Modifier.height(24.dp))
+        SectionHeader(
+            title = title,
+            actionLabel = "See all",
+            onActionClick = onSeeAllClick
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalPosterRow(
+            items = items,
+            listState = listState,
+            onAnimeClick = onAnimeClick
+        )
+    }
+}
+
+@Composable
+private fun HomeOverlayTopBar(
+    serverMode: ServerMode,
+    onSearchClick: () -> Unit,
+    onNotificationsClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_app),
+                contentDescription = "AniLab logo",
+                modifier = Modifier.size(40.dp)
+            )
+            if (serverMode != ServerMode.NORMAL) {
+                Spacer(modifier = Modifier.width(10.dp))
+                ServerModePill(serverMode = serverMode)
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onSearchClick,
+                modifier = Modifier
+                    .size(44.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("top_search_button")
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_search),
+                    contentDescription = "Search anime",
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            IconButton(
+                onClick = onNotificationsClick,
+                modifier = Modifier
+                    .size(44.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("top_notification_button")
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_notification),
+                    contentDescription = "Notifications",
+                    modifier = Modifier.size(24.dp),
+                    colorFilter = ColorFilter.tint(Color.White)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeHeroSlider(
+    items: List<AnimeItem>,
+    watchlistIds: Set<String>,
+    serverMode: ServerMode,
+    isHeroVisibleProvider: () -> Boolean,
+    isParentScrollingProvider: () -> Boolean,
+    onPlayClick: (AnimeItem) -> Unit,
+    onToggleWatchlist: (AnimeItem, Boolean) -> Unit,
+    onBannerClick: (AnimeItem) -> Unit,
+    onSearchClick: () -> Unit,
+    onNotificationsClick: () -> Unit
+) {
+    val reduceAnimations = LocalReduceAnimations.current
+    val perfSignature = LocalPerfSignature.current
+    val heroAutoSlideEnabled = AniLabPerfConfig.heroAutoSlideEnabled
+    val pagerState = rememberPagerState(pageCount = { items.size })
+    TrackPagerScrollPerformance(
+        state = pagerState,
+        screenTag = "HOME_HERO_PAGER",
+        screenFile = DiagnosticScreen.HOME.fileName
+    )
+    LaunchedEffect(items.size, reduceAnimations, heroAutoSlideEnabled, perfSignature) {
+        if (items.size > 1 && heroAutoSlideEnabled) {
+            while (true) {
+                delay(5000L)
+                if (!pagerState.isScrollInProgress &&
+                    isHeroVisibleProvider() &&
+                    !isParentScrollingProvider()
+                ) {
+                    val nextPage = (pagerState.currentPage + 1) % items.size
+                    AniLabDiagnosticLogger.recordUiAnimationEvent("HERO_AUTO_SLIDE", "page=$nextPage")
+                    if (reduceAnimations) {
+                        pagerState.scrollToPage(nextPage)
+                    } else {
+                        pagerState.animateScrollToPage(
+                            page = nextPage,
+                            animationSpec = tween(durationMillis = 420, easing = HomeOvershootEasing)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(400.dp)
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = if (reduceAnimations) 0 else 1,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val anime = items[page]
+            val onClick = remember(onBannerClick, anime) { { onBannerClick(anime) } }
+            AsyncPosterImage(
+                posterKeyOrUrl = anime.bannerKey,
+                contentDescription = anime.title,
+                targetWidthPx = 720,
+                targetHeightPx = 420,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(onClick = onClick),
+                contentScale = ContentScale.Crop,
+                scale = Scale.FIT,
+                precision = Precision.INEXACT
+            )
+        }
+
+        // Seamless bottom blend into AniLabSurface without any top/mid translucent dark boxes
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(176.dp)
+                .align(Alignment.BottomCenter)
+                .background(HeroBottomFadeBrush)
+        )
+
+        // Floating top bar (ic_app + ic_search + ic_notification)
+        HomeOverlayTopBar(
+            serverMode = serverMode,
+            onSearchClick = onSearchClick,
+            onNotificationsClick = onNotificationsClick,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+
+        HomeHeroOverlayBottom(
+            items = items,
+            pagerState = pagerState,
+            watchlistIds = watchlistIds,
+            reduceAnimations = reduceAnimations,
+            onPlayClick = onPlayClick,
+            onToggleWatchlist = onToggleWatchlist,
+            onBannerClick = onBannerClick,
+            modifier = Modifier.align(Alignment.BottomStart)
+        )
+    }
+}
+
+@Composable
+private fun HomeHeroOverlayBottom(
+    items: List<AnimeItem>,
+    pagerState: PagerState,
+    watchlistIds: Set<String>,
+    reduceAnimations: Boolean,
+    onPlayClick: (AnimeItem) -> Unit,
+    onToggleWatchlist: (AnimeItem, Boolean) -> Unit,
+    onBannerClick: (AnimeItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentPage by remember { derivedStateOf { pagerState.currentPage.coerceIn(0, items.lastIndex) } }
+    val currentAnime = items[currentPage]
+    val inWatchlist = currentAnime.id in watchlistIds
+    val genreLine = remember(currentAnime.id) { currentAnime.genres.joinToString(", ") }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, bottom = 18.dp)
+    ) {
+        Text(
+            text = currentAnime.title,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable { onBannerClick(currentAnime) }
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = genreLine,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Button(
+                    onClick = { onPlayClick(currentAnime) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AniLabRed,
+                        contentColor = Color.White
+                    ),
+                    shape = HomePillShape,
+                    contentPadding = HeroButtonPadding,
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("hero_play_button")
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_play_home),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        colorFilter = ColorFilter.tint(Color.White)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Play",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { onToggleWatchlist(currentAnime, inWatchlist) },
+                    shape = HomePillShape,
+                    border = BorderStroke(1.5.dp, if (inWatchlist) AniLabRed else Color.White),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.Transparent,
+                        contentColor = if (inWatchlist) AniLabRed else Color.White
+                    ),
+                    contentPadding = HeroButtonPadding,
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("hero_mylist_button")
+                ) {
+                    if (inWatchlist) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = AniLabRed,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_add),
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            colorFilter = ColorFilter.tint(Color.White)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "My List",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (inWatchlist) AniLabRed else Color.White
+                    )
+                }
+            }
+
+            HomeHeroPagerDots(
+                count = items.size,
+                pagerState = pagerState,
+                reduceAnimations = reduceAnimations
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeHeroPagerDots(
+    count: Int,
+    pagerState: PagerState,
+    reduceAnimations: Boolean
+) {
+    if (count <= 0) return
+    val totalWidthDp = remember(count) { (11 * count + 5).dp }
+    val inactiveColor = Color.White.copy(alpha = 0.45f)
+
+    Canvas(
+        modifier = Modifier
+            .width(totalWidthDp)
+            .height(6.dp)
+    ) {
+        val dotHeight = size.height
+        val baseWidth = 6.dp.toPx()
+        val extraWidth = 10.dp.toPx()
+        val gap = 5.dp.toPx()
+        val radius = CornerRadius(dotHeight / 2f, dotHeight / 2f)
+        val activePos = if (reduceAnimations) {
+            pagerState.currentPage.coerceIn(0, count - 1).toFloat()
+        } else {
+            (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, (count - 1).toFloat())
+        }
+
+        var x = 0f
+        for (i in 0 until count) {
+            val weight = (1f - abs(activePos - i)).coerceIn(0f, 1f)
+            val width = baseWidth + extraWidth * weight
+            val color = if (weight >= 0.99f) {
+                AniLabRed
+            } else if (weight <= 0.01f) {
+                inactiveColor
+            } else {
+                lerp(inactiveColor, AniLabRed, weight)
+            }
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, 0f),
+                size = Size(width, dotHeight),
+                cornerRadius = radius
+            )
+            x += width + gap
+        }
+    }
+}
+
+@Composable
+private fun HorizontalPosterRow(
+    items: List<AnimeItem>,
+    listState: LazyListState,
+    onAnimeClick: (String) -> Unit
+) {
+    LazyRow(
+        state = listState,
+        contentPadding = RowContentPadding,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        itemsIndexed(
+            items = items,
+            key = { index, anime -> "${anime.id}_$index" },
+            contentType = { _, _ -> "poster_card" }
+        ) { _, anime ->
+            val onCardClick = remember(onAnimeClick, anime.id) { { onAnimeClick(anime.id) } }
+            AnimePosterCard(
+                anime = anime,
+                onClick = onCardClick,
+                modifier = PosterCardWidthModifier,
+                aspectRatio = 150f / 200f
+            )
+        }
+    }
+}
+
