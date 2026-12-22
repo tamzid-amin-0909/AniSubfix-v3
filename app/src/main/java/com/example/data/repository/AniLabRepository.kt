@@ -126,6 +126,7 @@ class AniLabRepository(context: Context) {
     private val downloadProbeSessions = ConcurrentHashMap<String, DownloadProbeSession>()
 
     private val playerAudioTrackCache = ConcurrentHashMap<String, List<com.example.data.model.DetectedAudioOption>>()
+    private val serverAudioTrackCache = ConcurrentHashMap<String, List<com.example.data.model.DetectedAudioOption>>()
     private val playerSubtitleCache = ConcurrentHashMap<String, List<SubtitleTrack>>()
 
     init {
@@ -677,12 +678,16 @@ class AniLabRepository(context: Context) {
                 (!year.isNullOrBlank() && !year.equals("All", true)) ||
                 (minRating != null && minRating > 0.0) ||
                 nsfwOnly
+            if (!aniListClient.hasFetchedServerGenres() && NetworkUtils.isOnline(appContext)) {
+                runCatching { aniListClient.fetchGenres(hideAdult = !includeNsfw) }
+            }
+            val liveGenres = aniListClient.getCachedGenresOrDefault()
             if (malRes.succeeded && (malRes.items.isNotEmpty() || (!hasSecondaryFilters && cleanQuery != null))) {
                 val maxCap = if (sectionKey == "top_100_mal") 100 else Int.MAX_VALUE
                 return CatalogResponse(
                     items = malRes.items,
                     totalCount = minOf(maxCap, malRes.totalItems.coerceAtLeast(malRes.items.size)),
-                    availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
+                    availableGenres = liveGenres,
                     currentPage = malRes.currentPage,
                     hasNextPage = malRes.hasNextPage && (sectionKey != "top_100_mal" || page < 4)
                 )
@@ -693,7 +698,7 @@ class AniLabRepository(context: Context) {
                     return CatalogResponse(
                         items = cachedHomeTop,
                         totalCount = cachedHomeTop.size,
-                        availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
+                        availableGenres = liveGenres,
                         currentPage = 1,
                         hasNextPage = false
                     )
@@ -705,7 +710,7 @@ class AniLabRepository(context: Context) {
                     return CatalogResponse(
                         items = emptyList(),
                         totalCount = 0,
-                        availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
+                        availableGenres = liveGenres,
                         currentPage = malRes.currentPage,
                         hasNextPage = false
                     )
@@ -777,7 +782,7 @@ class AniLabRepository(context: Context) {
                 return CatalogResponse(
                     items = malFallback.items,
                     totalCount = malFallback.totalItems.coerceAtLeast(malFallback.items.size),
-                    availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
+                    availableGenres = aniListClient.getCachedGenresOrDefault(),
                     currentPage = malFallback.currentPage,
                     hasNextPage = malFallback.hasNextPage
                 )
@@ -786,7 +791,7 @@ class AniLabRepository(context: Context) {
         return aniResult ?: CatalogResponse(
             items = emptyList(),
             totalCount = 0,
-            availableGenres = AniListMapper.DEFAULT_ANILIST_GENRES,
+            availableGenres = aniListClient.getCachedGenresOrDefault(),
             currentPage = page,
             hasNextPage = false
         )
@@ -1077,21 +1082,27 @@ class AniLabRepository(context: Context) {
                 add(SubtitleTrack(language = "Off", code = "OFF", sampleCue = "", url = ""))
             }
 
+            val cachedDetail = if (isOnline) {
+                aniListClient.peekCachedDetail(animeId) ?: getCachedAnimeDetailFast(animeId)
+            } else {
+                aniListClient.peekCachedDetail(animeId)
+            }
+            val cachedTotalEps = maxOf(
+                cachedDetail?.anime?.episodes?.size ?: 0,
+                cachedDetail?.anime?.totalEpisodes ?: 0
+            )
             if (preferOfflineOnly || !isOnline) {
                 val watchlist = dao.observeWatchlistEntry(animeId).first()
                 val sortedDownloaded = downloadedEpNumbers.sorted()
                 val dlIdx = sortedDownloaded.indexOf(episodeNumber)
                 val prevDownloaded = if (dlIdx > 0) sortedDownloaded[dlIdx - 1] else null
                 val nextDownloaded = if (dlIdx >= 0 && dlIdx < sortedDownloaded.lastIndex) sortedDownloaded[dlIdx + 1] else null
-                val totalEps = if (!isOnline) {
-                    sortedDownloaded.maxOrNull()?.coerceAtLeast(episodeNumber) ?: episodeNumber
-                } else {
-                    maxOf(
-                        watchlist?.totalEpisodes ?: 0,
-                        sortedDownloaded.maxOrNull() ?: 0,
-                        episodeNumber
-                    ).coerceAtLeast(1)
-                }
+                val totalEps = maxOf(
+                    watchlist?.totalEpisodes ?: 0,
+                    cachedTotalEps,
+                    sortedDownloaded.maxOrNull() ?: 0,
+                    episodeNumber
+                ).coerceAtLeast(1)
                 return@safeApiCall EpisodeStreamResponse(
                     animeId = animeId,
                     animeTitle = localDownload.animeTitle,
@@ -1118,6 +1129,7 @@ class AniLabRepository(context: Context) {
             val nextDownloaded = if (dlIdx >= 0 && dlIdx < sortedDownloaded.lastIndex) sortedDownloaded[dlIdx + 1] else null
             val totalEps = maxOf(
                 watchlist?.totalEpisodes ?: 0,
+                cachedTotalEps,
                 sortedDownloaded.maxOrNull() ?: 0,
                 episodeNumber
             ).coerceAtLeast(1)
@@ -1135,10 +1147,16 @@ class AniLabRepository(context: Context) {
                                 it.url.trim().ifBlank { "${it.language.lowercase()}|${it.code}" }
                             }
                         }
+                    val mergedTotal = maxOf(remote.totalAvailableEpisodes, totalEps)
+                    val mergedNext = if (episodeNumber < mergedTotal) episodeNumber + 1 else remote.nextEpisodeNumber
+                    val mergedPrev = if (episodeNumber > 1) episodeNumber - 1 else remote.prevEpisodeNumber
                     _liveStreamUpdates.tryEmit(
                         remote.copy(
                             servers = listOf(offlineServer) + remote.servers,
                             subtitles = mergedSubs,
+                            totalAvailableEpisodes = mergedTotal,
+                            prevEpisodeNumber = mergedPrev,
+                            nextEpisodeNumber = mergedNext,
                             downloadedEpisodeNumbers = downloadedEpNumbers,
                             isFromDownloads = preferOfflineOnly
                         )
@@ -1212,7 +1230,14 @@ class AniLabRepository(context: Context) {
                     srv.kind.equals("ondemand", ignoreCase = true)
             }
         }.sortedWith(
-            compareBy<StreamServer> { it.kind.equals("ondemand", ignoreCase = true) }
+            compareBy<StreamServer> { srv ->
+                val isReadyDirect = streamAggregator.isDownloadableDirectServer(srv)
+                when {
+                    isReadyDirect && com.example.data.remote.providers.ProviderCatalog.isMiruroServer(srv.providerId, srv.name) -> 0
+                    isReadyDirect -> 1
+                    else -> 2
+                }
+            }
         )
     }
 
@@ -1238,12 +1263,24 @@ class AniLabRepository(context: Context) {
         ): StreamDownloadOptions {
             val eligible = filterDownloadEligibleServers(servers, onlyReady = onlyReadyMode)
             val pickedDirect = eligible.firstOrNull { it.id == selectedId }
+                ?: eligible.firstOrNull {
+                    !it.kind.equals("ondemand", true) &&
+                        it.audioType.equals(requestedAudio, true) &&
+                        com.example.data.remote.providers.ProviderCatalog.isMiruroServer(it.providerId, it.name)
+                }
                 ?: eligible.firstOrNull { !it.kind.equals("ondemand", true) && it.audioType.equals(requestedAudio, true) }
+                ?: eligible.firstOrNull {
+                    !it.kind.equals("ondemand", true) &&
+                        com.example.data.remote.providers.ProviderCatalog.isMiruroServer(it.providerId, it.name)
+                }
                 ?: eligible.firstOrNull { !it.kind.equals("ondemand", true) }
                 ?: eligible.firstOrNull()
-            // Strictly scope audio tracks to the currently selected server so unrelated providers never leak phantom languages.
+            // Strictly scope audio tracks to the currently selected server URL so unrelated providers never leak phantom languages
+            // and re-probing the same server never flickers from N manifest tracks down to 1 inferred track.
             val audios = if (pickedDirect != null) {
-                StreamPlaylistParser.inferServerAudioOptions(pickedDirect)
+                val urlKey = pickedDirect.url.trim()
+                val cachedForServer = if (urlKey.isNotBlank()) serverAudioTrackCache[urlKey].orEmpty() else emptyList()
+                cachedForServer.ifEmpty { StreamPlaylistParser.inferServerAudioOptions(pickedDirect) }
             } else {
                 listOf(
                     com.example.data.model.DetectedAudioOption(
@@ -1480,7 +1517,14 @@ class AniLabRepository(context: Context) {
             }
 
             val selectedDirect = directServers.firstOrNull { it.id == targetServerId }
+                ?: directServers.firstOrNull {
+                    it.audioType.equals(requestedAudio, ignoreCase = true) &&
+                        com.example.data.remote.providers.ProviderCatalog.isMiruroServer(it.providerId, it.name)
+                }
                 ?: directServers.firstOrNull { it.audioType.equals(requestedAudio, ignoreCase = true) }
+                ?: directServers.firstOrNull {
+                    com.example.data.remote.providers.ProviderCatalog.isMiruroServer(it.providerId, it.name)
+                }
                 ?: directServers.firstOrNull()
             if (selectedDirect != null) {
                 targetServerId = selectedDirect.id
@@ -1511,6 +1555,13 @@ class AniLabRepository(context: Context) {
                     }.awaitAll()
                 }
                 probedHlsUrls = probedHlsUrls + subtitleScanCandidates.map { it.url }.toSet()
+                scannedMasters.forEach { (srv, parsed) ->
+                    val urlKey = srv.url.trim()
+                    val serverAudios = parsed?.audioTracks.orEmpty()
+                    if (urlKey.isNotBlank() && serverAudios.isNotEmpty()) {
+                        serverAudioTrackCache[urlKey] = serverAudios
+                    }
+                }
                 val hlsSubTracks = scannedMasters.flatMap { (srv, parsed) ->
                     parsed?.subtitleTracks.orEmpty().mapNotNull { opt ->
                         if (opt.url.isBlank() || opt.language.equals("off", ignoreCase = true)) null
@@ -1599,6 +1650,14 @@ class AniLabRepository(context: Context) {
             isProbing = false,
             isValidatingSubtitles = false
         )
+        val probedSelectedSrv = effectiveServers.firstOrNull { it.id == rawOptions.selectedServerId }
+        val probedUrlKey = probedSelectedSrv?.url?.trim().orEmpty()
+        if (probedUrlKey.isNotBlank() && rawOptions.audioOptions.isNotEmpty()) {
+            val existingCached = serverAudioTrackCache[probedUrlKey].orEmpty()
+            if (rawOptions.audioOptions.size >= existingCached.size) {
+                serverAudioTrackCache[probedUrlKey] = rawOptions.audioOptions
+            }
+        }
 
         val offOpt = rawOptions.subtitles.firstOrNull { it.language.equals("off", ignoreCase = true) }
             ?: com.example.data.model.DetectedSubtitleOption(id = "SUB_OFF", label = "Off", language = "off", url = "")

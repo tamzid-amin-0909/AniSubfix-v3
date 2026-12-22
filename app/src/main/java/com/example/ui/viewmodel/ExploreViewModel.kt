@@ -298,10 +298,9 @@ class ExploreViewModel(
                 sectionKey = current.sectionKey
             )
             result.onSuccess { response ->
-                val mergedGenres = (response.availableGenres + "Hentai")
-                    .filter { it.isNotBlank() && !it.equals("All", ignoreCase = true) }
-                    .distinct()
-                    .sorted()
+                val mergedGenres = com.example.data.remote.anilist.AniListMapper.dedupeGenres(
+                    response.availableGenres + "Hentai"
+                )
                 _uiState.update {
                     it.copy(
                         items = response.items,

@@ -219,7 +219,7 @@ data class PlayerUiState(
                     when {
                         srv.id in triedServerIds -> 4
                         isReadyDirect && !isRxPool &&
-                            com.example.data.remote.providers.ProviderCatalog.isMiruro(srv.providerId) -> 0
+                            com.example.data.remote.providers.ProviderCatalog.isMiruroServer(srv.providerId, srv.name) -> 0
                         isReadyDirect -> 1
                         !srv.kind.equals("ondemand", ignoreCase = true) -> 2
                         else -> 3
@@ -343,10 +343,16 @@ data class PlayerUiState(
         } else {
             curStream.durationSeconds
         }
+        val nextTotal = maxOf(curStream.totalAvailableEpisodes, updated.totalAvailableEpisodes)
+        val nextEpNum = if (curStream.episodeNumber < nextTotal) curStream.episodeNumber + 1 else updated.nextEpisodeNumber
+        val prevEpNum = if (curStream.episodeNumber > 1) curStream.episodeNumber - 1 else updated.prevEpisodeNumber
         val nextStream = curStream.copy(
             servers = mergedServers,
             subtitles = mergedSubs,
             durationSeconds = preservedDuration,
+            totalAvailableEpisodes = nextTotal,
+            prevEpisodeNumber = prevEpNum,
+            nextEpisodeNumber = nextEpNum,
             introStartSeconds = curStream.introStartSeconds ?: updated.introStartSeconds,
             introEndSeconds = curStream.introEndSeconds ?: updated.introEndSeconds,
             outroStartSeconds = curStream.outroStartSeconds ?: updated.outroStartSeconds,
@@ -410,6 +416,12 @@ data class PlayerUiState(
 
             val readyDirect = readyInDesired ?: if (!waitForDub) {
                 mergedServers.firstOrNull {
+                    it.url.isNotBlank() &&
+                        !it.kind.equals("ondemand", true) &&
+                        !it.kind.equals("embed", true) &&
+                        !it.kind.equals("iframe", true) &&
+                        com.example.data.remote.providers.ProviderCatalog.isMiruroServer(it.providerId, it.name)
+                } ?: mergedServers.firstOrNull {
                     it.url.isNotBlank() &&
                         !it.kind.equals("ondemand", true) &&
                         !it.kind.equals("embed", true) &&
@@ -797,7 +809,7 @@ class PlayerViewModel(
             }
         }
         loadEpisode(initialEpisodeNumber)
-        if (fromContinue && !fromDownloads) {
+        if (repository.isDeviceOnline() || fromContinue || fromDownloads) {
             refreshEpisodesInBackgroundFromContinue()
         }
     }
@@ -815,23 +827,27 @@ class PlayerViewModel(
         }
     }
 
-    private fun applyContinueEpisodeSnapshotIfChanged(
+    internal fun applyContinueEpisodeSnapshotIfChanged(
         state: PlayerUiState,
         freshTotal: Int,
         freshFillers: Set<Int>
     ): PlayerUiState {
         val curStream = state.stream ?: return state
         val curEp = curStream.episodeNumber
-        val expectedNext = if (curEp < freshTotal) curEp + 1 else null
-        if (curStream.totalAvailableEpisodes == freshTotal &&
+        val expectedTotal = maxOf(freshTotal, curEp).coerceAtLeast(1)
+        val expectedPrev = if (curEp > 1) curEp - 1 else null
+        val expectedNext = if (curEp < expectedTotal) curEp + 1 else null
+        if (curStream.totalAvailableEpisodes == expectedTotal &&
             curStream.fillerEpisodes == freshFillers &&
+            curStream.prevEpisodeNumber == expectedPrev &&
             curStream.nextEpisodeNumber == expectedNext
         ) {
             return state
         }
         return state.copy(
             stream = curStream.copy(
-                totalAvailableEpisodes = freshTotal,
+                totalAvailableEpisodes = expectedTotal,
+                prevEpisodeNumber = expectedPrev,
                 nextEpisodeNumber = expectedNext,
                 fillerEpisodes = freshFillers
             )
@@ -1025,6 +1041,12 @@ class PlayerViewModel(
                         it.url.isNotBlank() && !it.kind.equals("ondemand", ignoreCase = true)
                     } ?: if (effectiveAudio == AudioType.SUB || stream.isResolutionComplete) {
                         stream.servers.firstOrNull {
+                            it.url.isNotBlank() &&
+                                !it.kind.equals("ondemand", ignoreCase = true) &&
+                                !it.kind.equals("embed", ignoreCase = true) &&
+                                !it.kind.equals("iframe", ignoreCase = true) &&
+                                com.example.data.remote.providers.ProviderCatalog.isMiruroServer(it.providerId, it.name)
+                        } ?: stream.servers.firstOrNull {
                             it.url.isNotBlank() && !it.kind.equals("ondemand", ignoreCase = true)
                         }
                     } else {
@@ -1779,14 +1801,20 @@ class PlayerViewModel(
         preferredSessionAudio = audioType
         val state = _uiState.value
         val embeddedMatching = if (state.selectedServer?.url?.isNotBlank() == true && state.discoveredAudioTracks.isNotEmpty()) {
-            state.discoveredAudioTracks.firstOrNull { tr ->
-                val hay = "${tr.label} ${tr.subLabel}".lowercase()
-                if (audioType == AudioType.DUB) {
-                    hay.contains("english") || hay.contains("eng") || hay.contains("dub") ||
-                        tr.subLabel.substringBefore(" •").trim().equals("en", ignoreCase = true)
-                } else {
-                    hay.contains("japanese") || hay.contains("jpn") || hay.contains("orig") ||
-                        tr.subLabel.substringBefore(" •").trim().equals("ja", ignoreCase = true)
+            if (audioType == AudioType.DUB) {
+                state.discoveredAudioTracks.firstOrNull { tr ->
+                    val langCode = tr.subLabel.substringBefore(" •").trim()
+                    val hay = "${tr.label} ${tr.subLabel}".lowercase()
+                    !com.example.data.player.StreamPlaylistParser.isJapaneseAudioTrack(tr.label, langCode) &&
+                        (hay.contains("english") || hay.contains("eng") || langCode.equals("en", ignoreCase = true))
+                } ?: state.discoveredAudioTracks.firstOrNull { tr ->
+                    val langCode = tr.subLabel.substringBefore(" •").trim()
+                    !com.example.data.player.StreamPlaylistParser.isJapaneseAudioTrack(tr.label, langCode)
+                }
+            } else {
+                state.discoveredAudioTracks.firstOrNull { tr ->
+                    val langCode = tr.subLabel.substringBefore(" •").trim()
+                    com.example.data.player.StreamPlaylistParser.isJapaneseAudioTrack(tr.label, langCode)
                 }
             }
         } else {
@@ -1794,7 +1822,7 @@ class PlayerViewModel(
         }
         val matchingServer = state.serverForSlot1(audioType)
             ?: state.serversForAudio(audioType).firstOrNull()
-        if (embeddedMatching != null && (matchingServer == null || matchingServer.kind.equals("ondemand", true))) {
+        if (embeddedMatching != null && (state.discoveredAudioTracks.size > 1 || matchingServer == null || matchingServer.kind.equals("ondemand", true))) {
             _uiState.update {
                 it.copy(
                     selectedAudio = audioType,
@@ -1827,11 +1855,11 @@ class PlayerViewModel(
         _uiState.update { state ->
             val track = state.discoveredAudioTracks.firstOrNull { it.id == trackId }
             val nextAudio = if (track != null) {
-                val hay = "${track.label} ${track.subLabel}".lowercase()
-                when {
-                    hay.contains("english") || hay.contains("eng") || hay.contains("dub") -> AudioType.DUB
-                    hay.contains("japanese") || hay.contains("jpn") || hay.contains("ja ") || hay.contains("orig") -> AudioType.SUB
-                    else -> state.selectedAudio
+                val langCode = track.subLabel.substringBefore(" •").trim()
+                if (com.example.data.player.StreamPlaylistParser.isJapaneseAudioTrack(track.label, langCode)) {
+                    AudioType.SUB
+                } else {
+                    AudioType.DUB
                 }
             } else {
                 state.selectedAudio

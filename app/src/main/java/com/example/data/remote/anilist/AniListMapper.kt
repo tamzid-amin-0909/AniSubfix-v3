@@ -34,7 +34,7 @@ object AniListMapper {
     private val HTML_TAG_REGEX = Regex("<[^>]*>")
     private val MULTI_BLANK_LINE_REGEX = Regex("\\n{3,}")
 
-    val DEFAULT_ANILIST_GENRES = listOf(
+    val OFFICIAL_ANILIST_GENRES = listOf(
         "Action",
         "Adventure",
         "Comedy",
@@ -55,6 +55,30 @@ object AniListMapper {
         "Supernatural",
         "Thriller"
     )
+
+    val EXTRA_TAG_GENRES = listOf(
+        "Boys Love",
+        "Girls Love"
+    )
+
+    val DEFAULT_ANILIST_GENRES = (OFFICIAL_ANILIST_GENRES + EXTRA_TAG_GENRES).sorted()
+
+    fun normalizeGenreDisplay(raw: String): String {
+        val trimmed = raw.trim().replace(Regex("\\s+"), " ")
+        return when (trimmed.replace("'", "").lowercase(Locale.US)) {
+            "boys love" -> "Boys Love"
+            "girls love" -> "Girls Love"
+            else -> trimmed
+        }
+    }
+
+    fun dedupeGenres(genres: Iterable<String>): List<String> {
+        return genres
+            .map { normalizeGenreDisplay(it) }
+            .filter { it.isNotBlank() && !it.equals("All", ignoreCase = true) }
+            .distinctBy { it.replace("'", "").replace("-", " ").replace(Regex("\\s+"), " ").lowercase(Locale.US) }
+            .sortedBy { it.lowercase(Locale.US) }
+    }
 
     fun cacheMalId(animeId: String, malId: Int?) {
         if (malId != null && malId > 0) {

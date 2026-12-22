@@ -92,12 +92,11 @@ internal fun audioOptionUniqueKey(
     return "${opt.label.trim().lowercase()}|${opt.audioType.trim().lowercase()}|${opt.language.trim().lowercase()}|${opt.groupId.trim().lowercase()}|${opt.uri.trim()}|$index"
 }
 
+internal fun isJapaneseAudioOption(opt: com.example.data.model.DetectedAudioOption): Boolean =
+    com.example.data.player.StreamPlaylistParser.isJapaneseAudioTrack(opt.label, opt.language)
+
 internal fun isDubAudioOption(opt: com.example.data.model.DetectedAudioOption): Boolean =
-    opt.audioType.equals("Dub", ignoreCase = true) ||
-        opt.language.equals("en", ignoreCase = true) ||
-        opt.language.equals("eng", ignoreCase = true) ||
-        opt.label.contains("english", ignoreCase = true) ||
-        opt.label.contains("dub", ignoreCase = true)
+    !isJapaneseAudioOption(opt)
 
 internal fun isDownloadableServerOption(server: com.example.data.model.StreamServer): Boolean {
     val isEmbed = server.kind.equals("embed", ignoreCase = true) ||
@@ -237,21 +236,28 @@ fun DownloadEpisodesBottomSheet(
                 audioOptionUniqueKey(opt, idx) to opt
             }
             val currentMatch = keyedAudios.firstOrNull { (key, _) -> key == selectedAudioKey }
-            if (currentMatch == null) {
+                ?: selectedAudioLabel.takeIf { it.isNotBlank() }?.let { prevLabel ->
+                    keyedAudios.firstOrNull { (_, opt) ->
+                        opt.label.equals(prevLabel, ignoreCase = true)
+                    }
+                }
+            if (currentMatch != null) {
+                if (selectedAudioKey != currentMatch.first) {
+                    selectedAudioKey = currentMatch.first
+                }
+                selectedAudioLabel = currentMatch.second.label
+            } else {
                 val preferredForTab = if (selectedTab == AudioType.DUB) {
                     keyedAudios.firstOrNull { (_, opt) ->
                         opt.language.equals("en", ignoreCase = true) ||
                             opt.language.equals("eng", ignoreCase = true) ||
                             opt.label.contains("english", ignoreCase = true)
                     } ?: keyedAudios.firstOrNull { (_, opt) ->
-                        opt.audioType.equals("Dub", ignoreCase = true)
+                        isDubAudioOption(opt)
                     } ?: keyedAudios.first()
                 } else {
                     keyedAudios.firstOrNull { (_, opt) ->
-                        opt.audioType.equals("Sub", ignoreCase = true) &&
-                            (opt.language.equals("ja", ignoreCase = true) ||
-                                opt.language.equals("jpn", ignoreCase = true) ||
-                                opt.label.contains("japanese", ignoreCase = true))
+                        isJapaneseAudioOption(opt)
                     } ?: keyedAudios.firstOrNull { (_, opt) ->
                         opt.audioType.equals("Sub", ignoreCase = true)
                     } ?: keyedAudios.first()
@@ -343,25 +349,30 @@ fun DownloadEpisodesBottomSheet(
                                                     opt.language.equals("eng", ignoreCase = true) ||
                                                     opt.label.contains("english", ignoreCase = true)
                                             } ?: keyedAudios.firstOrNull { (_, opt) ->
-                                                opt.audioType.equals("Dub", ignoreCase = true)
+                                                isDubAudioOption(opt)
                                             }
                                         } else {
                                             keyedAudios.firstOrNull { (_, opt) ->
+                                                isJapaneseAudioOption(opt)
+                                            } ?: keyedAudios.firstOrNull { (_, opt) ->
                                                 opt.audioType.equals("Sub", ignoreCase = true)
                                             }
                                         }
                                         selectedAudioKey = nextAudio?.first.orEmpty()
                                         selectedAudioLabel = nextAudio?.second?.label ?: tab.label
-                                        val tabServer = downloadableServers.firstOrNull {
-                                            it.audioType.equals(tab.label, ignoreCase = true)
-                                        }
-                                        if (tabServer != null) {
-                                            selectedServerId = tabServer.id
-                                            activeServerSlot = 1
-                                            onProbeOptions(firstSelectedEp, tabServer.id, tab.label)
-                                        } else {
-                                            activeServerSlot = 1
-                                            onProbeOptions(firstSelectedEp, selectedServerId, tab.label)
+                                        val activeServerAlreadyHasTabTrack = nextAudio != null && downloadOptions.audioOptions.size > 1
+                                        if (!activeServerAlreadyHasTabTrack) {
+                                            val tabServer = downloadableServers.firstOrNull {
+                                                it.audioType.equals(tab.label, ignoreCase = true)
+                                            }
+                                            if (tabServer != null) {
+                                                selectedServerId = tabServer.id
+                                                activeServerSlot = 1
+                                                onProbeOptions(firstSelectedEp, tabServer.id, tab.label)
+                                            } else {
+                                                activeServerSlot = 1
+                                                onProbeOptions(firstSelectedEp, selectedServerId, tab.label)
+                                            }
                                         }
                                     }
                                 },
@@ -946,15 +957,21 @@ fun DownloadEpisodesBottomSheet(
                                             val targetTab = if (isDubAudioOption(opt)) AudioType.DUB else AudioType.SUB
                                             if (selectedTab != targetTab) {
                                                 selectedTab = targetTab
-                                                val tabServer = downloadableServers.firstOrNull {
-                                                    it.audioType.equals(targetTab.label, ignoreCase = true)
-                                                }
-                                                activeServerSlot = 1
-                                                if (tabServer != null) {
-                                                    selectedServerId = tabServer.id
-                                                    onProbeOptions(firstSelectedEp, tabServer.id, targetTab.label)
-                                                } else {
-                                                    onProbeOptions(firstSelectedEp, selectedServerId, targetTab.label)
+                                                // If the currently active server already exposes multiple audio tracks (including the one just tapped),
+                                                // keep it selected locally without re-probing to eliminate the 5 -> 1 -> 5 flicker.
+                                                val activeServerOwnsTrack = downloadOptions.audioOptions.size > 1 &&
+                                                    downloadableServers.any { it.id == selectedServerId && it.url.isNotBlank() }
+                                                if (!activeServerOwnsTrack) {
+                                                    val tabServer = downloadableServers.firstOrNull {
+                                                        it.audioType.equals(targetTab.label, ignoreCase = true)
+                                                    }
+                                                    activeServerSlot = 1
+                                                    if (tabServer != null) {
+                                                        selectedServerId = tabServer.id
+                                                        onProbeOptions(firstSelectedEp, tabServer.id, targetTab.label)
+                                                    } else {
+                                                        onProbeOptions(firstSelectedEp, selectedServerId, targetTab.label)
+                                                    }
                                                 }
                                             }
                                         }

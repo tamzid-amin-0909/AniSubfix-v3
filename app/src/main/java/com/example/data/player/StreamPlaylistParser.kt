@@ -44,12 +44,7 @@ object StreamPlaylistParser {
                 val uri = resolveUrl(masterUrl, attrs["URI"].orEmpty())
                 when (type) {
                     "AUDIO" -> {
-                        val audioType = if (
-                            name.contains("eng", ignoreCase = true) ||
-                            lang.equals("en", ignoreCase = true) ||
-                            lang.equals("eng", ignoreCase = true) ||
-                            name.contains("dub", ignoreCase = true)
-                        ) "Dub" else "Sub"
+                        val audioType = classifyAudioTrackType(name, lang, defaultType = "Sub")
                         audioTracks.add(
                             DetectedAudioOption(
                                 label = name.ifBlank { audioType },
@@ -145,13 +140,23 @@ object StreamPlaylistParser {
         }
     }
 
+    fun isJapaneseAudioTrack(label: String, language: String): Boolean {
+        val l = label.trim().lowercase()
+        val code = language.trim().lowercase().substringBefore('-').substringBefore('_')
+        return code in setOf("ja", "jp", "jpn", "japanese") ||
+            l.contains("japan") ||
+            l.contains("original") ||
+            l == "jp" || l == "ja" || l == "jpn"
+    }
+
     fun classifyAudioTrackType(label: String, language: String, defaultType: String = "Sub"): String {
-        val l = label.lowercase()
-        val code = language.lowercase().substringBefore('-').substringBefore('_')
+        val l = label.trim().lowercase()
+        val code = language.trim().lowercase().substringBefore('-').substringBefore('_')
         return when {
-            code in setOf("ja", "jp", "jpn") || l.contains("japan") || l.contains("original") -> "Sub"
-            code in setOf("en", "eng", "es", "spa", "hi", "hin", "fr", "de", "pt", "it", "ar", "ru") ||
-                l.contains("dub") || l.contains("eng") || l.contains("hindi") || l.contains("spanish") -> "Dub"
+            isJapaneseAudioTrack(label, language) -> "Sub"
+            code.isNotBlank() && code != "und" && code != "unknown" -> "Dub"
+            l.isNotBlank() && l != "sub" && l != "default" && l != "unknown" -> "Dub"
+            l.contains("dub") -> "Dub"
             else -> defaultType
         }
     }

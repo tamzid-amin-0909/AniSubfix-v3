@@ -3650,31 +3650,29 @@ fun GenresSubScreen(
     BackHandler(onBack = onBack)
     var searchQuery by remember { mutableStateOf("") }
     val allGenres = remember {
-        (com.example.data.remote.anilist.AniListMapper.DEFAULT_ANILIST_GENRES + listOf(
-            "Boys' Love",
-            "Girls' Love",
-            "Gourmet",
-            "Harem",
-            "Historical",
-            "Isekai",
-            "Josei",
-            "Martial Arts",
-            "Military",
-            "Music",
-            "Parody",
-            "Samurai",
-            "School",
-            "Seinen",
-            "Shoujo",
-            "Shounen",
-            "Space",
-            "Super Power",
-            "Vampire"
-        ))
-            .map { it.trim() }
-            .filter { it.isNotBlank() && !it.equals("All", ignoreCase = true) }
-            .distinctBy { it.lowercase() }
-            .sortedBy { it.lowercase() }
+        com.example.data.remote.anilist.AniListMapper.dedupeGenres(
+            com.example.data.remote.anilist.AniListMapper.DEFAULT_ANILIST_GENRES + listOf(
+                "Boys Love",
+                "Girls Love",
+                "Gourmet",
+                "Harem",
+                "Historical",
+                "Isekai",
+                "Josei",
+                "Martial Arts",
+                "Military",
+                "Music",
+                "Parody",
+                "Samurai",
+                "School",
+                "Seinen",
+                "Shoujo",
+                "Shounen",
+                "Space",
+                "Super Power",
+                "Vampire"
+            )
+        )
     }
     val filteredGenres = remember(searchQuery, allGenres) {
         val q = searchQuery.trim()

@@ -125,6 +125,13 @@ object ProviderCatalog {
 
     fun isMiruro(providerId: String): Boolean = providerId.lowercase() in miruroKeys
 
+    fun isMiruroServer(providerId: String, serverName: String = ""): Boolean {
+        val pid = providerId.lowercase()
+        return pid in miruroKeys ||
+            pid.startsWith("miruro") ||
+            serverName.contains("miruro", ignoreCase = true)
+    }
+
     fun isMiruroEmbed(providerId: String): Boolean = providerId.lowercase() in miruroEmbedKeys
 
     fun rxPriorityIndex(providerId: String): Int {

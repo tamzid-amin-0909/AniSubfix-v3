@@ -368,7 +368,7 @@ fun FilterScreen(
     val years = listOf("All", "2026", "2025", "2024", "2023", "2022", "2021", "2020", "2010s", "2000s", "Classic")
     val countries = listOf("All", "Japan", "China", "Korea")
     val genres = state.availableGenres.ifEmpty {
-        listOf("All", "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Hentai", "Mecha", "Mystery", "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural", "Thriller")
+        listOf("All") + com.example.data.remote.anilist.AniListMapper.DEFAULT_ANILIST_GENRES
     }
 
     Column(

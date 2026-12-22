@@ -137,18 +137,19 @@ fun AsyncPosterImage(
     targetHeightPx: Int = 300,
     contentScale: ContentScale = ContentScale.Crop,
     scale: Scale = Scale.FILL,
-    precision: Precision = Precision.INEXACT
+    precision: Precision = Precision.INEXACT,
+    crossfadeEnabled: Boolean = true
 ) {
     val context = LocalContext.current
     val perfSignature = LocalPerfSignature.current
-    val request = remember(posterKeyOrUrl, targetWidthPx, targetHeightPx, scale, precision, perfSignature, context) {
+    val request = remember(posterKeyOrUrl, targetWidthPx, targetHeightPx, scale, precision, crossfadeEnabled, perfSignature, context) {
         val imageData = PosterResolver.resolveImageData(posterKeyOrUrl)
         val useOriginal = AniLabPerfConfig.isOriginalPosterQuality()
         val scaledWidth = AniLabPerfConfig.scaledPx(targetWidthPx)
         val scaledHeight = AniLabPerfConfig.scaledPx(targetHeightPx)
         val useHardwareBitmaps = AniLabPerfConfig.shouldUseHardwareBitmaps()
         val useRgb565 = AniLabPerfConfig.shouldUseRgb565()
-        val crossfadeMs = if (AniLabPerfConfig.imageCrossfadeEnabled && !AniLabPerfConfig.reduceAnimations) 100 else 0
+        val crossfadeMs = if (crossfadeEnabled && AniLabPerfConfig.imageCrossfadeEnabled && !AniLabPerfConfig.reduceAnimations) 100 else 0
         val memCacheKey = if (useOriginal) {
             PosterResolver.memoryCacheKey(
                 imageData = imageData,

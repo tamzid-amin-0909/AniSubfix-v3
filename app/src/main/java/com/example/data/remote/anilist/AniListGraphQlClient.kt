@@ -70,6 +70,8 @@ class AniListGraphQlClient(
     @Volatile private var cachedHomeFeed: Pair<Long, HomeFeedResponse>? = null
     @Volatile private var cachedScheduleWindow: CachedScheduleEntry? = null
     @Volatile private var cachedGenres: List<String> = emptyList()
+    @Volatile private var officialServerGenres: List<String> = emptyList()
+    @Volatile private var genresFetchedAtMs: Long = 0L
     private val detailCache = ConcurrentHashMap<String, Pair<Long, AnimeDetailResponse>>()
 
     fun peekCachedDetail(animeId: String): AnimeDetailResponse? = detailCache[animeId]?.second
@@ -224,15 +226,21 @@ class AniListGraphQlClient(
             data.optJSONObject("popularMovies")?.optJSONArray("media")
         )
         val genresArr = data.optJSONArray("GenreCollection")
-        val genres = buildList {
+        val rawServerGenres = buildList {
             if (genresArr != null) {
                 for (i in 0 until genresArr.length()) {
                     val g = genresArr.optString(i).takeIf { it.isNotBlank() && it != "null" } ?: continue
-                    if (hideAdult && g.equals("Hentai", ignoreCase = true)) continue
                     add(g)
                 }
             }
-        }.ifEmpty { AniListMapper.DEFAULT_ANILIST_GENRES }.sorted()
+        }
+        if (rawServerGenres.isNotEmpty()) {
+            officialServerGenres = rawServerGenres.distinct()
+            genresFetchedAtMs = now
+        }
+        val genres = AniListMapper.dedupeGenres(
+            rawServerGenres.ifEmpty { AniListMapper.OFFICIAL_ANILIST_GENRES } + AniListMapper.EXTRA_TAG_GENRES
+        ).filter { !(hideAdult && it.equals("Hentai", ignoreCase = true)) }
         cachedGenres = genres
 
         val newReleases = latestList.ifEmpty { topAiring }
@@ -258,6 +266,40 @@ class AniListGraphQlClient(
         return feed
     }
 
+    fun hasFetchedServerGenres(): Boolean = officialServerGenres.isNotEmpty()
+
+    fun getCachedGenresOrDefault(): List<String> {
+        val base = cachedGenres.ifEmpty { AniListMapper.OFFICIAL_ANILIST_GENRES }
+        return AniListMapper.dedupeGenres(base + AniListMapper.EXTRA_TAG_GENRES)
+    }
+
+    suspend fun fetchGenres(hideAdult: Boolean = false): List<String> {
+        val now = System.currentTimeMillis()
+        if (officialServerGenres.isNotEmpty() && now - genresFetchedAtMs < 6L * 60 * 60 * 1000L) {
+            return getCachedGenresOrDefault()
+                .filter { !(hideAdult && it.equals("Hentai", ignoreCase = true)) }
+        }
+        val root = postGraphQl("query { GenreCollection }", JSONObject())
+        val genresArr = root.optJSONObject("data")?.optJSONArray("GenreCollection")
+        val rawServerGenres = buildList {
+            if (genresArr != null) {
+                for (i in 0 until genresArr.length()) {
+                    val g = genresArr.optString(i).takeIf { it.isNotBlank() && it != "null" } ?: continue
+                    add(g)
+                }
+            }
+        }
+        if (rawServerGenres.isNotEmpty()) {
+            officialServerGenres = rawServerGenres.distinct()
+            genresFetchedAtMs = now
+        }
+        val merged = AniListMapper.dedupeGenres(
+            rawServerGenres.ifEmpty { AniListMapper.OFFICIAL_ANILIST_GENRES } + AniListMapper.EXTRA_TAG_GENRES
+        )
+        cachedGenres = merged
+        return merged.filter { !(hideAdult && it.equals("Hentai", ignoreCase = true)) }
+    }
+
     suspend fun discoverCatalog(
         query: String? = null,
         genre: String? = null,
@@ -279,7 +321,7 @@ class AniListGraphQlClient(
             return CatalogResponse(
                 items = emptyList(),
                 totalCount = 0,
-                availableGenres = cachedGenres.ifEmpty { AniListMapper.DEFAULT_ANILIST_GENRES },
+                availableGenres = getCachedGenresOrDefault(),
                 currentPage = page,
                 hasNextPage = false
             )
@@ -351,26 +393,69 @@ class AniListGraphQlClient(
             if (adultFilter != null) put("isAdult", adultFilter)
         }
 
-        val root = runCatching { postGraphQl(gql, vars) }.getOrElse { err ->
+        var primaryError: Throwable? = null
+        var root = runCatching { postGraphQl(gql, vars) }.onFailure { primaryError = it }.getOrNull()
+        var pageObj = root?.optJSONObject("data")?.optJSONObject("Page")
+        var mediaArr = pageObj?.optJSONArray("media")
+        var items = AniListMapper.parseJsonArrayOfMedia(mediaArr)
+
+        // Fallback if AniList treats Girls Love / Boys Love differently from expected genre vs tag
+        if (items.isEmpty() && cleanGenre != null) {
+            val lowerGenre = cleanGenre.lowercase(Locale.US).replace("'", "")
+            val fallbackVars = when {
+                lowerGenre == "girls love" || lowerGenre == "yuri" -> {
+                    JSONObject(vars.toString()).apply {
+                        if (has("genres")) {
+                            remove("genres")
+                            put("tags", JSONArray().put("Yuri"))
+                        } else {
+                            remove("tags")
+                            put("genres", JSONArray().put("Girls Love"))
+                        }
+                    }
+                }
+                lowerGenre == "boys love" || lowerGenre == "yaoi" || lowerGenre == "bl" -> {
+                    JSONObject(vars.toString()).apply {
+                        if (has("genres")) {
+                            remove("genres")
+                            put("tags", JSONArray().put("Boys' Love"))
+                        } else {
+                            remove("tags")
+                            put("genres", JSONArray().put("Boys Love"))
+                        }
+                    }
+                }
+                else -> null
+            }
+            if (fallbackVars != null) {
+                val fbRoot = runCatching { postGraphQl(gql, fallbackVars) }.getOrNull()
+                val fbPage = fbRoot?.optJSONObject("data")?.optJSONObject("Page")
+                val fbItems = AniListMapper.parseJsonArrayOfMedia(fbPage?.optJSONArray("media"))
+                if (fbItems.isNotEmpty()) {
+                    root = fbRoot
+                    pageObj = fbPage
+                    items = fbItems
+                }
+            }
+        }
+
+        if (root == null) {
             if (tagFilters.isNotEmpty() || !officialGenre.isNullOrBlank()) {
                 return CatalogResponse(
                     items = emptyList(),
                     totalCount = 0,
-                    availableGenres = cachedGenres.ifEmpty { AniListMapper.DEFAULT_ANILIST_GENRES },
+                    availableGenres = getCachedGenresOrDefault(),
                     currentPage = page,
                     hasNextPage = false
                 )
             }
-            throw err
+            throw primaryError ?: IllegalStateException("AniList catalog request failed")
         }
-        val pageObj = root.optJSONObject("data")?.optJSONObject("Page")
-        val mediaArr = pageObj?.optJSONArray("media")
-        val items = AniListMapper.parseJsonArrayOfMedia(mediaArr)
         val pageInfo = pageObj?.optJSONObject("pageInfo")
         val total = pageInfo?.optInt("total", items.size) ?: items.size
         val currentPage = pageInfo?.optInt("currentPage", page) ?: page
         val hasNextPage = pageInfo?.optBoolean("hasNextPage", items.size >= perPage) ?: (items.size >= perPage)
-        val genres = cachedGenres.ifEmpty { AniListMapper.DEFAULT_ANILIST_GENRES }
+        val genres = getCachedGenresOrDefault()
 
         return CatalogResponse(
             items = items,
@@ -1333,30 +1418,32 @@ class AniListGraphQlClient(
         }
     }
 
-    private fun mapGenreOrTagFilter(genre: String?): Pair<String?, List<String>> {
+    internal fun mapGenreOrTagFilter(genre: String?): Pair<String?, List<String>> {
         val clean = genre?.trim()?.takeIf { it.isNotBlank() && !it.equals("All", ignoreCase = true) }
             ?: return null to emptyList()
+        val liveOfficial = officialServerGenres.ifEmpty { AniListMapper.OFFICIAL_ANILIST_GENRES }
         val normalizedAlias = when (clean.lowercase(Locale.US)) {
             "dark fantasy" -> "Fantasy"
             "suspense" -> "Thriller"
             "scifi", "sci fi" -> "Sci-Fi"
-            "boys love", "yaoi" -> "Boys' Love"
-            "girls love", "yuri" -> "Girls' Love"
             "erotica" -> "Ecchi"
             "avant garde", "dementia" -> "Psychological"
             "magic" -> "Fantasy"
             "magical girl", "magical girls" -> "Mahou Shoujo"
-            "boys' love" -> "Boys' Love"
-            "girls' love" -> "Girls' Love"
             else -> clean
         }
-        val official = AniListMapper.DEFAULT_ANILIST_GENRES.firstOrNull {
+        // Check live server GenreCollection first (handles Girls Love/Boys Love as official genre if AniList serves them there).
+        val official = liveOfficial.firstOrNull {
             it.equals(normalizedAlias, ignoreCase = true)
+        } ?: liveOfficial.firstOrNull {
+            it.replace("'", "").equals(normalizedAlias.replace("'", ""), ignoreCase = true)
         }
         if (official != null) {
             return official to emptyList()
         }
-        val tags = when (normalizedAlias.lowercase(Locale.US)) {
+        val tags = when (normalizedAlias.lowercase(Locale.US).replace("'", "")) {
+            "girls love", "yuri" -> listOf("Yuri")
+            "boys love", "yaoi", "bl" -> listOf("Boys' Love")
             "gourmet", "food" -> listOf("Food")
             "school" -> listOf("School")
             "shounen" -> listOf("Shounen")

@@ -195,25 +195,16 @@ fun DetailScreen(
                             .height(320.dp)
                             .background(AniLabCard)
                     ) {
-                        if (anime.posterKey.isNotBlank() && anime.posterKey != anime.bannerKey) {
-                            AsyncPosterImage(
-                                posterKeyOrUrl = anime.posterKey,
-                                contentDescription = null,
-                                targetWidthPx = 450,
-                                targetHeightPx = 600,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop,
-                                scale = Scale.FIT
-                            )
-                        }
+                        val backdropUrl = anime.bannerKey.ifBlank { anime.posterKey }
                         AsyncPosterImage(
-                            posterKeyOrUrl = anime.bannerKey,
+                            posterKeyOrUrl = backdropUrl,
                             contentDescription = anime.title,
                             targetWidthPx = 720,
                             targetHeightPx = 420,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
-                            scale = Scale.FIT
+                            scale = Scale.FIT,
+                            crossfadeEnabled = false
                         )
 
                         Box(
@@ -943,7 +934,8 @@ private fun AniLabEpisodeCard(
             targetHeightPx = 180,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            scale = Scale.FIT
+            scale = Scale.FIT,
+            crossfadeEnabled = false
         )
         Box(
             modifier = Modifier
