@@ -2418,6 +2418,12 @@ class AniLabRepository(context: Context) {
         prefsRepo.setCardLayerMode(mode)
     suspend fun setScreenTransitionStyle(style: com.example.data.local.ScreenTransitionStyle) =
         prefsRepo.setScreenTransitionStyle(style)
+    suspend fun setMorphStyle(style: com.example.data.local.MorphStyle) =
+        prefsRepo.setMorphStyle(style)
+    suspend fun setMorphIntensity(intensity: Float) =
+        prefsRepo.setMorphIntensity(intensity)
+    suspend fun setMorphDurationMs(durationMs: Int) =
+        prefsRepo.setMorphDurationMs(durationMs)
     suspend fun setBottomChromeAnimStyle(style: com.example.data.local.BottomChromeAnimStyle) =
         prefsRepo.setBottomChromeAnimStyle(style)
     suspend fun setHeroAutoSlideEnabled(enabled: Boolean) =

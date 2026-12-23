@@ -746,7 +746,7 @@ class MalApiClient(
                 .url(url)
                 .header("Accept", "application/json")
                 .header("X-MAL-CLIENT-ID", ANDROID_MAL_CLIENT_ID)
-                .header("User-Agent", "AniLab/1.1.6 (Android)")
+                .header("User-Agent", "AniLab/1.1.7 (Android)")
             val cleanToken = bearerToken?.trim()?.removePrefix("Bearer ")?.trim()
             if (!cleanToken.isNullOrBlank()) {
                 reqBuilder.header("Authorization", "Bearer $cleanToken")

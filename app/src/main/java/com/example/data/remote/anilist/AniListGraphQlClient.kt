@@ -1578,7 +1578,7 @@ class AniListGraphQlClient(
 
     companion object {
         const val ANILIST_URL = "https://graphql.anilist.co"
-        private const val USER_AGENT = "AniLab/1.1.6 (Android)"
+        private const val USER_AGENT = "AniLab/1.1.7 (Android)"
         private const val HOME_CACHE_TTL_MS = 5L * 60 * 1000
         private const val SCHEDULE_CACHE_TTL_MS = 10L * 60 * 1000
         private const val DETAIL_CACHE_TTL_MS = 10L * 60 * 1000

@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -47,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -117,6 +119,18 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val onLogoClick = remember(viewModel, context) {
+        {
+            viewModel.toggleCatalogSource { next ->
+                android.widget.Toast.makeText(
+                    context,
+                    "Data source: ${next.label}",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     val homeListState = rememberLazyListState()
     val continueRowState = rememberLazyListState()
@@ -178,6 +192,7 @@ fun HomeScreen(
                 ) {
                     HomeOverlayTopBar(
                         serverMode = current.serverMode,
+                        onLogoClick = onLogoClick,
                         onSearchClick = onSearchClick,
                         onNotificationsClick = onNotificationsClick
                     )
@@ -259,6 +274,7 @@ fun HomeScreen(
                                     onPlayClick = onHeroPlayClick,
                                     onToggleWatchlist = viewModel::toggleWatchlist,
                                     onBannerClick = onHeroBannerClick,
+                                    onLogoClick = onLogoClick,
                                     onSearchClick = onSearchClick,
                                     onNotificationsClick = onNotificationsClick
                                 )
@@ -472,6 +488,7 @@ private fun HomePosterSection(
 @Composable
 private fun HomeOverlayTopBar(
     serverMode: ServerMode,
+    onLogoClick: () -> Unit,
     onSearchClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -485,11 +502,20 @@ private fun HomeOverlayTopBar(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_app),
-                contentDescription = "AniLab logo",
-                modifier = Modifier.size(40.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .clickable(onClick = onLogoClick)
+                    .testTag("home_logo_toggle_source"),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_app),
+                    contentDescription = "Switch anime data source",
+                    modifier = Modifier.size(40.dp)
+                )
+            }
             if (serverMode != ServerMode.NORMAL) {
                 Spacer(modifier = Modifier.width(10.dp))
                 ServerModePill(serverMode = serverMode)
@@ -539,6 +565,7 @@ private fun HomeHeroSlider(
     onPlayClick: (AnimeItem) -> Unit,
     onToggleWatchlist: (AnimeItem, Boolean) -> Unit,
     onBannerClick: (AnimeItem) -> Unit,
+    onLogoClick: () -> Unit,
     onSearchClick: () -> Unit,
     onNotificationsClick: () -> Unit
 ) {
@@ -612,6 +639,7 @@ private fun HomeHeroSlider(
         // Floating top bar (ic_app + ic_search + ic_notification)
         HomeOverlayTopBar(
             serverMode = serverMode,
+            onLogoClick = onLogoClick,
             onSearchClick = onSearchClick,
             onNotificationsClick = onNotificationsClick,
             modifier = Modifier.align(Alignment.TopCenter)

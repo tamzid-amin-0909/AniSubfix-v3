@@ -48,6 +48,46 @@ enum class ScreenTransitionStyle(val label: String, val tag: String) {
     NONE("Instant", "none")
 }
 
+enum class MorphStyle(
+    val label: String,
+    val tag: String,
+    val modeIndex: Int,
+    val subtitle: String
+) {
+    OFF("Off", "off", 0, "No morphing — crisp instant switches"),
+    LOVE_HEART("Love Heart", "love", 1, "Expanding glowing heart melt"),
+    LIQUID_WAVE("Liquid Wave", "liquid", 2, "Fluid sine wave displacement"),
+    LAVA_FLOW("Lava Flow", "lava", 3, "Molten rising lava blobs"),
+    WATER_RIPPLE("Water Ripple", "ripple", 4, "Concentric pond ripples"),
+    VORTEX_SWIRL("Vortex Swirl", "swirl", 5, "Twisting whirlpool pull"),
+    LIQUID_GLASS("Liquid Glass", "glass", 6, "Refracted prismatic glass"),
+    INK_BLEED("Ink Bleed", "ink", 7, "Watercolor ink bloom"),
+    PIXEL_MELT("Pixel Melt", "pixel", 8, "Dissolving mosaic blocks"),
+    WAVE_CURTAIN("Wave Curtain", "curtain", 9, "Parting liquid ribbons"),
+    RADIAL_BLOOM("Radial Bloom", "bloom", 10, "Petal-lobed iris burst"),
+    HEAT_HAZE("Heat Haze", "heat", 11, "Rising mirage shimmer"),
+    GLITCH_WAVE("Glitch Wave", "glitch", 12, "RGB scanline wave slice"),
+    DIAMOND_MORPH("Diamond Morph", "diamond", 13, "Expanding diamond prism"),
+    SPIRAL_WIPE("Spiral Wipe", "spiral", 14, "Curled spiral sweep"),
+    BUBBLE_RISE("Bubble Rise", "bubbles", 15, "Merging floating bubbles"),
+    WIND_DRIFT("Wind Drift", "wind", 16, "Silky horizontal breeze"),
+    STARBURST("Starburst", "star", 17, "Five-point radiant star"),
+    CHECKER_MELT("Checker Melt", "checker", 18, "Undulating liquid tiles"),
+    MELTING_DRIP("Melting Drip", "drip", 19, "Paint drips sliding down"),
+    PORTAL_ZOOM("Portal Zoom", "portal", 20, "Curved radial lens pull");
+
+    companion object {
+        const val DEFAULT_INTENSITY = 0.45f
+        const val MIN_INTENSITY = 0.2f
+        const val MAX_INTENSITY = 1.6f
+        const val DEFAULT_DURATION_MS = 320
+        const val MIN_DURATION_MS = 180
+        const val MAX_DURATION_MS = 1200
+
+        val activeStyles: List<MorphStyle> get() = entries.filter { it != OFF }
+    }
+}
+
 enum class BottomChromeAnimStyle(val label: String, val tag: String) {
     SLIDE_AND_FADE("Slide + Fade", "slide"),
     FADE_ONLY("Fade Only", "fade"),
@@ -98,6 +138,9 @@ data class UserPreferences(
     val posterQualityPreset: PosterQualityPreset = PosterQualityPreset.ORIGINAL,
     val cardLayerMode: CardLayerMode = CardLayerMode.AUTO,
     val screenTransitionStyle: ScreenTransitionStyle = ScreenTransitionStyle.SLIDE_AND_FADE,
+    val morphStyle: MorphStyle = MorphStyle.OFF,
+    val morphIntensity: Float = MorphStyle.DEFAULT_INTENSITY,
+    val morphDurationMs: Int = MorphStyle.DEFAULT_DURATION_MS,
     val bottomChromeAnimStyle: BottomChromeAnimStyle = BottomChromeAnimStyle.SLIDE_AND_FADE,
     val heroAutoSlideEnabled: Boolean = true,
     val paceImagesDuringScroll: Boolean = true,
@@ -151,6 +194,9 @@ class UserPreferencesRepository(private val context: Context) {
         val POSTER_QUALITY_PRESET = stringPreferencesKey("perf_poster_quality")
         val CARD_LAYER_MODE = stringPreferencesKey("perf_card_layer_mode")
         val SCREEN_TRANSITION_STYLE = stringPreferencesKey("perf_screen_transition_style")
+        val MORPH_STYLE = stringPreferencesKey("perf_morph_style")
+        val MORPH_INTENSITY = floatPreferencesKey("perf_morph_intensity")
+        val MORPH_DURATION_MS = intPreferencesKey("perf_morph_duration_ms")
         val BOTTOM_CHROME_ANIM_STYLE = stringPreferencesKey("perf_bottom_chrome_anim_style")
         val HERO_AUTO_SLIDE_ENABLED = booleanPreferencesKey("perf_hero_auto_slide")
         val PACE_IMAGES_DURING_SCROLL = booleanPreferencesKey("perf_pace_images_scroll")
@@ -229,6 +275,13 @@ class UserPreferencesRepository(private val context: Context) {
             screenTransitionStyle = prefs[Keys.SCREEN_TRANSITION_STYLE]?.let {
                 runCatching { ScreenTransitionStyle.valueOf(it) }.getOrNull()
             } ?: ScreenTransitionStyle.SLIDE_AND_FADE,
+            morphStyle = prefs[Keys.MORPH_STYLE]?.let {
+                runCatching { MorphStyle.valueOf(it) }.getOrNull()
+            } ?: MorphStyle.OFF,
+            morphIntensity = (prefs[Keys.MORPH_INTENSITY] ?: MorphStyle.DEFAULT_INTENSITY)
+                .coerceIn(MorphStyle.MIN_INTENSITY, MorphStyle.MAX_INTENSITY),
+            morphDurationMs = (prefs[Keys.MORPH_DURATION_MS] ?: MorphStyle.DEFAULT_DURATION_MS)
+                .coerceIn(MorphStyle.MIN_DURATION_MS, MorphStyle.MAX_DURATION_MS),
             bottomChromeAnimStyle = prefs[Keys.BOTTOM_CHROME_ANIM_STYLE]?.let {
                 runCatching { BottomChromeAnimStyle.valueOf(it) }.getOrNull()
             } ?: BottomChromeAnimStyle.SLIDE_AND_FADE,
@@ -387,6 +440,20 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SCREEN_TRANSITION_STYLE] = style.name }
     }
 
+    suspend fun setMorphStyle(style: MorphStyle) {
+        context.dataStore.edit { it[Keys.MORPH_STYLE] = style.name }
+    }
+
+    suspend fun setMorphIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(MorphStyle.MIN_INTENSITY, MorphStyle.MAX_INTENSITY)
+        context.dataStore.edit { it[Keys.MORPH_INTENSITY] = clamped }
+    }
+
+    suspend fun setMorphDurationMs(durationMs: Int) {
+        val clamped = durationMs.coerceIn(MorphStyle.MIN_DURATION_MS, MorphStyle.MAX_DURATION_MS)
+        context.dataStore.edit { it[Keys.MORPH_DURATION_MS] = clamped }
+    }
+
     suspend fun setBottomChromeAnimStyle(style: BottomChromeAnimStyle) {
         context.dataStore.edit { it[Keys.BOTTOM_CHROME_ANIM_STYLE] = style.name }
     }
@@ -416,6 +483,7 @@ class UserPreferencesRepository(private val context: Context) {
                     prefs[Keys.POSTER_QUALITY_PRESET] = PosterQualityPreset.ORIGINAL.name
                     prefs[Keys.CARD_LAYER_MODE] = CardLayerMode.AUTO.name
                     prefs[Keys.SCREEN_TRANSITION_STYLE] = ScreenTransitionStyle.SLIDE_AND_FADE.name
+                    prefs[Keys.MORPH_STYLE] = MorphStyle.OFF.name
                     prefs[Keys.BOTTOM_CHROME_ANIM_STYLE] = BottomChromeAnimStyle.SLIDE_AND_FADE.name
                     prefs[Keys.HERO_AUTO_SLIDE_ENABLED] = true
                     prefs[Keys.PACE_IMAGES_DURING_SCROLL] = true
@@ -428,6 +496,7 @@ class UserPreferencesRepository(private val context: Context) {
                     prefs[Keys.POSTER_QUALITY_PRESET] = PosterQualityPreset.FAST_LOW_RAM.name
                     prefs[Keys.CARD_LAYER_MODE] = CardLayerMode.AUTO.name
                     prefs[Keys.SCREEN_TRANSITION_STYLE] = ScreenTransitionStyle.NONE.name
+                    prefs[Keys.MORPH_STYLE] = MorphStyle.OFF.name
                     prefs[Keys.BOTTOM_CHROME_ANIM_STYLE] = BottomChromeAnimStyle.NONE.name
                     prefs[Keys.HERO_AUTO_SLIDE_ENABLED] = false
                     prefs[Keys.PACE_IMAGES_DURING_SCROLL] = true
@@ -440,6 +509,7 @@ class UserPreferencesRepository(private val context: Context) {
                     prefs[Keys.POSTER_QUALITY_PRESET] = PosterQualityPreset.ORIGINAL.name
                     prefs[Keys.CARD_LAYER_MODE] = CardLayerMode.AUTO.name
                     prefs[Keys.SCREEN_TRANSITION_STYLE] = ScreenTransitionStyle.SLIDE_AND_FADE.name
+                    prefs[Keys.MORPH_STYLE] = MorphStyle.LIQUID_WAVE.name
                     prefs[Keys.BOTTOM_CHROME_ANIM_STYLE] = BottomChromeAnimStyle.SLIDE_AND_FADE.name
                     prefs[Keys.HERO_AUTO_SLIDE_ENABLED] = true
                     prefs[Keys.PACE_IMAGES_DURING_SCROLL] = false

@@ -201,7 +201,7 @@ class MalListSyncClient(
     }
 
     private companion object {
-        const val USER_AGENT = "AniLab/1.1.6 (Android)"
+        const val USER_AGENT = "AniLab/1.1.7 (Android)"
         const val MAX_IMPORT_ITEMS = 250
     }
 }

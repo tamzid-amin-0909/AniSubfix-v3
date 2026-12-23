@@ -84,7 +84,7 @@ import com.example.ui.components.AniLabEpisodesRowSkeleton
 import com.example.ui.components.AniLabErrorState
 import com.example.ui.components.AniLabLoadingSkeleton
 import com.example.ui.components.AnimePosterCard
-import com.example.ui.components.AsyncPosterImage
+import com.example.ui.components.LiquidMorphPosterImage
 import com.example.ui.components.LocalNavigateToDownloads
 import com.example.ui.components.LocalReduceAnimations
 import com.example.ui.components.PosterResolver
@@ -196,15 +196,14 @@ fun DetailScreen(
                             .background(AniLabCard)
                     ) {
                         val backdropUrl = anime.bannerKey.ifBlank { anime.posterKey }
-                        AsyncPosterImage(
+                        LiquidMorphPosterImage(
                             posterKeyOrUrl = backdropUrl,
                             contentDescription = anime.title,
                             targetWidthPx = 720,
                             targetHeightPx = 420,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
-                            scale = Scale.FIT,
-                            crossfadeEnabled = false
+                            scale = Scale.FIT
                         )
 
                         Box(
@@ -927,15 +926,14 @@ private fun AniLabEpisodeCard(
             .clickable(onClick = onPlay)
             .testTag("episode_card_${episode.number}")
     ) {
-        AsyncPosterImage(
+        LiquidMorphPosterImage(
             posterKeyOrUrl = bannerKey,
             contentDescription = "Episode ${episode.number}",
             targetWidthPx = 240,
             targetHeightPx = 180,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            scale = Scale.FIT,
-            crossfadeEnabled = false
+            scale = Scale.FIT
         )
         Box(
             modifier = Modifier

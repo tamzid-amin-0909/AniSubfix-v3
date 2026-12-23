@@ -12,6 +12,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -79,6 +81,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
 import com.example.data.local.BottomChromeAnimStyle
+import com.example.data.local.MorphStyle
 import com.example.data.local.ScreenTransitionStyle
 import com.example.data.local.UserPreferences
 import com.example.data.local.WatchProgressEntity
@@ -93,7 +96,11 @@ import com.example.ui.components.AnilabUpdatePrompt
 import com.example.ui.components.AnilifeResolverHosts
 import com.example.ui.components.CloudflareChallengeHost
 import com.example.ui.components.FloatingContinueBar
+import com.example.ui.components.LiquidScreenMorphContainer
 import com.example.ui.components.LocalBottomChromePadding
+import com.example.ui.components.LocalMorphDurationMs
+import com.example.ui.components.LocalMorphIntensity
+import com.example.ui.components.LocalMorphStyle
 import com.example.ui.components.LocalNavigateToDownloads
 import com.example.ui.components.LocalPerfSignature
 import com.example.ui.components.LocalReduceAnimations
@@ -213,6 +220,9 @@ fun AniLabApp(
     val reduceAnimations = prefs.reduceAnimations
     val loggingEnabled = prefs.loggingEnabled
     val screenTransitionStyle = prefs.screenTransitionStyle
+    val morphStyle = prefs.morphStyle
+    val morphIntensity = prefs.morphIntensity
+    val morphDurationMs = prefs.morphDurationMs
     val bottomChromeAnimStyle = prefs.bottomChromeAnimStyle
 
     LaunchedEffect(loggingEnabled) {
@@ -374,6 +384,9 @@ fun AniLabApp(
             LocalNavigateToDownloads provides navigateToDownloads,
             LocalReduceAnimations provides reduceAnimations,
             LocalPerfSignature provides perfSignature,
+            LocalMorphStyle provides morphStyle,
+            LocalMorphIntensity provides morphIntensity,
+            LocalMorphDurationMs provides morphDurationMs,
             LocalBottomChromePadding provides compactBottomChromePadding
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -413,83 +426,115 @@ fun AniLabApp(
                     }
 
                     val effectiveNavAnim = if (reduceAnimations) ScreenTransitionStyle.NONE else screenTransitionStyle
-                    NavHost(
-                        navController = navController,
-                        startDestination = AniLabRoutes.ROUTE_SPLASH,
-                        enterTransition = {
-                            when (effectiveNavAnim) {
-                                ScreenTransitionStyle.NONE -> EnterTransition.None
-                                ScreenTransitionStyle.FADE_ONLY -> fadeIn(animationSpec = tween(120))
-                                ScreenTransitionStyle.SLIDE_AND_FADE -> {
-                                    val from = initialState.destination.route
-                                    val to = targetState.destination.route
-                                    val isTabSwitch = from in TopLevelRouteSet && to in TopLevelRouteSet
-                                    when {
-                                        isTabSwitch -> fadeIn(animationSpec = tween(135))
-                                        (from == AniLabRoutes.ROUTE_WELCOME || from == AniLabRoutes.ROUTE_LOGIN) &&
-                                            to == AniLabRoutes.ROUTE_HOME ->
-                                            fadeIn(animationSpec = tween(150, easing = DantotsuOvershootEasing))
-                                        from == AniLabRoutes.ROUTE_SPLASH && to == AniLabRoutes.ROUTE_WELCOME ->
-                                            fadeIn(animationSpec = tween(150, easing = DantotsuOvershootEasing))
-                                        else ->
-                                            fadeIn(animationSpec = tween(160, easing = DantotsuOvershootEasing)) +
-                                                slideInHorizontally(
-                                                    animationSpec = tween(160, easing = DantotsuOvershootEasing),
-                                                    initialOffsetX = { it / 16 }
-                                                )
-                                    }
-                                }
-                            }
-                        },
-                        exitTransition = {
-                            when (effectiveNavAnim) {
-                                ScreenTransitionStyle.NONE -> ExitTransition.None
-                                ScreenTransitionStyle.FADE_ONLY -> fadeOut(animationSpec = tween(90))
-                                ScreenTransitionStyle.SLIDE_AND_FADE -> {
-                                    val from = initialState.destination.route
-                                    val to = targetState.destination.route
-                                    val isTabSwitch = from in TopLevelRouteSet && to in TopLevelRouteSet
-                                    when {
-                                        isTabSwitch -> fadeOut(animationSpec = tween(90))
-                                        (from == AniLabRoutes.ROUTE_WELCOME || from == AniLabRoutes.ROUTE_LOGIN) &&
-                                            to == AniLabRoutes.ROUTE_HOME ->
-                                            fadeOut(animationSpec = tween(100))
-                                        else -> ExitTransition.None
-                                    }
-                                }
-                            }
-                        },
-                        popEnterTransition = {
-                            when (effectiveNavAnim) {
-                                ScreenTransitionStyle.NONE -> EnterTransition.None
-                                ScreenTransitionStyle.FADE_ONLY -> fadeIn(animationSpec = tween(120))
-                                ScreenTransitionStyle.SLIDE_AND_FADE -> {
-                                    val from = initialState.destination.route
-                                    val to = targetState.destination.route
-                                    if (from in TopLevelRouteSet && to in TopLevelRouteSet) {
-                                        fadeIn(animationSpec = tween(135))
-                                    } else {
-                                        EnterTransition.None
-                                    }
-                                }
-                            }
-                        },
-                        popExitTransition = {
-                            when (effectiveNavAnim) {
-                                ScreenTransitionStyle.NONE -> ExitTransition.None
-                                ScreenTransitionStyle.FADE_ONLY -> fadeOut(animationSpec = tween(90))
-                                ScreenTransitionStyle.SLIDE_AND_FADE ->
-                                    fadeOut(animationSpec = tween(120)) +
-                                        slideOutHorizontally(
-                                            animationSpec = tween(120),
-                                            targetOffsetX = { it / 16 }
-                                        )
-                            }
-                        },
+                    val activeMorphStyle = if (reduceAnimations) MorphStyle.OFF else morphStyle
+                    val isMorphNav = activeMorphStyle != MorphStyle.OFF
+                    val skipLiquidShader = currentRoute?.startsWith("player") == true ||
+                        currentRoute == AniLabRoutes.ROUTE_SPLASH
+                    val isMorphTargetReady = visibleEntries.size <= 1 &&
+                        visibleEntries.lastOrNull()?.destination?.route == currentRoute
+                    LiquidScreenMorphContainer(
+                        routeKey = currentRoute,
+                        morphStyle = activeMorphStyle,
+                        enabled = isMorphNav,
+                        isTargetReady = isMorphTargetReady,
+                        skipShaderForRoute = skipLiquidShader,
+                        intensity = morphIntensity,
+                        durationMs = morphDurationMs,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = AniLabRoutes.ROUTE_SPLASH,
+                            enterTransition = {
+                                if (isMorphNav) {
+                                    EnterTransition.None
+                                } else {
+                                    when (effectiveNavAnim) {
+                                        ScreenTransitionStyle.NONE -> EnterTransition.None
+                                        ScreenTransitionStyle.FADE_ONLY -> fadeIn(animationSpec = tween(120))
+                                        ScreenTransitionStyle.SLIDE_AND_FADE -> {
+                                            val from = initialState.destination.route
+                                            val to = targetState.destination.route
+                                            val isTabSwitch = from in TopLevelRouteSet && to in TopLevelRouteSet
+                                            when {
+                                                isTabSwitch -> fadeIn(animationSpec = tween(135))
+                                                (from == AniLabRoutes.ROUTE_WELCOME || from == AniLabRoutes.ROUTE_LOGIN) &&
+                                                    to == AniLabRoutes.ROUTE_HOME ->
+                                                    fadeIn(animationSpec = tween(150, easing = DantotsuOvershootEasing))
+                                                from == AniLabRoutes.ROUTE_SPLASH && to == AniLabRoutes.ROUTE_WELCOME ->
+                                                    fadeIn(animationSpec = tween(150, easing = DantotsuOvershootEasing))
+                                                else ->
+                                                    fadeIn(animationSpec = tween(160, easing = DantotsuOvershootEasing)) +
+                                                        slideInHorizontally(
+                                                            animationSpec = tween(160, easing = DantotsuOvershootEasing),
+                                                            initialOffsetX = { it / 16 }
+                                                        )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            exitTransition = {
+                                if (isMorphNav) {
+                                    ExitTransition.None
+                                } else {
+                                    when (effectiveNavAnim) {
+                                        ScreenTransitionStyle.NONE -> ExitTransition.None
+                                        ScreenTransitionStyle.FADE_ONLY -> fadeOut(animationSpec = tween(90))
+                                        ScreenTransitionStyle.SLIDE_AND_FADE -> {
+                                            val from = initialState.destination.route
+                                            val to = targetState.destination.route
+                                            val isTabSwitch = from in TopLevelRouteSet && to in TopLevelRouteSet
+                                            when {
+                                                isTabSwitch -> fadeOut(animationSpec = tween(90))
+                                                (from == AniLabRoutes.ROUTE_WELCOME || from == AniLabRoutes.ROUTE_LOGIN) &&
+                                                    to == AniLabRoutes.ROUTE_HOME ->
+                                                    fadeOut(animationSpec = tween(100))
+                                                else -> ExitTransition.None
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            popEnterTransition = {
+                                if (isMorphNav) {
+                                    EnterTransition.None
+                                } else {
+                                    when (effectiveNavAnim) {
+                                        ScreenTransitionStyle.NONE -> EnterTransition.None
+                                        ScreenTransitionStyle.FADE_ONLY -> fadeIn(animationSpec = tween(120))
+                                        ScreenTransitionStyle.SLIDE_AND_FADE -> {
+                                            val from = initialState.destination.route
+                                            val to = targetState.destination.route
+                                            if (from in TopLevelRouteSet && to in TopLevelRouteSet) {
+                                                fadeIn(animationSpec = tween(135))
+                                            } else {
+                                                EnterTransition.None
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            popExitTransition = {
+                                if (isMorphNav) {
+                                    ExitTransition.None
+                                } else {
+                                    when (effectiveNavAnim) {
+                                        ScreenTransitionStyle.NONE -> ExitTransition.None
+                                        ScreenTransitionStyle.FADE_ONLY -> fadeOut(animationSpec = tween(90))
+                                        ScreenTransitionStyle.SLIDE_AND_FADE ->
+                                            fadeOut(animationSpec = tween(120)) +
+                                                slideOutHorizontally(
+                                                    animationSpec = tween(120),
+                                                    targetOffsetX = { it / 16 }
+                                                )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        ) {
                         composable(AniLabRoutes.ROUTE_SPLASH) {
                             SplashScreen(
                                 isGateReady = remoteGate != null,
@@ -844,6 +889,7 @@ fun AniLabApp(
                                 onBack = { navController.popBackStack() }
                             )
                         }
+                    }
                     }
                 }
 

@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.CatalogSource
 import com.example.data.local.WatchProgressEntity
 import com.example.data.local.WatchlistEntity
 import com.example.data.model.AnimeItem
@@ -208,6 +209,15 @@ class HomeViewModel(
         viewModelScope.launch {
             repository.setServerMode(ServerMode.NORMAL)
             refresh()
+        }
+    }
+
+    fun toggleCatalogSource(onSwitched: (CatalogSource) -> Unit = {}) {
+        viewModelScope.launch {
+            val current = repository.preferencesFlow.first().catalogSource
+            val next = if (current == CatalogSource.MAL) CatalogSource.ANILIST else CatalogSource.MAL
+            repository.setCatalogSource(next)
+            onSwitched(next)
         }
     }
 }

@@ -42,7 +42,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.ServerMode
+import com.example.ui.components.LiquidScreenMorphContainer
 import com.example.ui.components.LocalBottomChromePadding
+import com.example.ui.components.LocalReduceAnimations
 import com.example.ui.components.ServerModePill
 import com.example.ui.theme.AniLabDialog
 import com.example.ui.theme.AniLabRed
@@ -57,6 +59,7 @@ private enum class ProfileDestination {
     GENRES,
     SECURITY,
     SUBTITLE_SETTINGS,
+    MORPH_SETTINGS,
     HELP_CENTER,
     AUTH
 }
@@ -82,6 +85,17 @@ fun ProfileScreen(
         onDispose { onSubScreenChanged(false) }
     }
 
+    val reduceAnimations = LocalReduceAnimations.current
+    val activeMorphStyle = if (reduceAnimations) com.example.data.local.MorphStyle.OFF else prefs.morphStyle
+
+    LiquidScreenMorphContainer(
+        routeKey = destination.name,
+        morphStyle = activeMorphStyle,
+        enabled = activeMorphStyle != com.example.data.local.MorphStyle.OFF,
+        intensity = prefs.morphIntensity,
+        durationMs = prefs.morphDurationMs,
+        modifier = modifier.fillMaxSize()
+    ) {
     when (destination) {
         ProfileDestination.EDIT_PROFILE -> {
             EditProfileSubScreen(
@@ -93,7 +107,7 @@ fun ProfileScreen(
                 onAutoPlayChange = viewModel::setAutoPlayNext,
                 onSkipIntroChange = viewModel::setSkipIntro
             )
-            return
+            return@LiquidScreenMorphContainer
         }
         ProfileDestination.MAL_SYNC -> {
             MalSyncSubScreen(
@@ -111,7 +125,7 @@ fun ProfileScreen(
                 },
                 onSaveMalToken = viewModel::setMalAccessToken
             )
-            return
+            return@LiquidScreenMorphContainer
         }
         ProfileDestination.PLAYER_SETTINGS -> {
             PlayerSettingsSubScreen(
@@ -130,16 +144,17 @@ fun ProfileScreen(
                 onPreferredDubLanguageChange = viewModel::setPreferredDubLanguage,
                 onRelatedLayoutModeChange = viewModel::setRelatedLayoutMode,
                 onOnlyEnglishAndJapaneseSubsChange = viewModel::setOnlyEnglishAndJapaneseSubs,
-                onShowOnlyReadyOrEmbedServersChange = viewModel::setShowOnlyReadyOrEmbedServers
+                onShowOnlyReadyOrEmbedServersChange = viewModel::setShowOnlyReadyOrEmbedServers,
+                onOpenMorphSettings = { destination = ProfileDestination.MORPH_SETTINGS }
             )
-            return
+            return@LiquidScreenMorphContainer
         }
         ProfileDestination.GENRES -> {
             GenresSubScreen(
                 onGenreClick = { genre -> onGenreClick(genre) },
                 onBack = { destination = ProfileDestination.MAIN }
             )
-            return
+            return@LiquidScreenMorphContainer
         }
         ProfileDestination.SECURITY -> {
             SecuritySubScreen(
@@ -149,7 +164,7 @@ fun ProfileScreen(
                 onClearSearchHistory = viewModel::clearSearchHistory,
                 onBack = { destination = ProfileDestination.MAIN }
             )
-            return
+            return@LiquidScreenMorphContainer
         }
         ProfileDestination.SUBTITLE_SETTINGS -> {
             SubtitleSettingsSubScreen(
@@ -158,7 +173,19 @@ fun ProfileScreen(
                 onSaveSettings = viewModel::saveSubtitleSettings,
                 onOnlyEnglishAndJapaneseSubsChange = viewModel::setOnlyEnglishAndJapaneseSubs
             )
-            return
+            return@LiquidScreenMorphContainer
+        }
+        ProfileDestination.MORPH_SETTINGS -> {
+            MorphSettingsSubScreen(
+                selectedStyle = prefs.morphStyle,
+                intensity = prefs.morphIntensity,
+                durationMs = prefs.morphDurationMs,
+                onSelectStyle = viewModel::setMorphStyle,
+                onIntensityChange = viewModel::setMorphIntensity,
+                onDurationMsChange = viewModel::setMorphDurationMs,
+                onBack = { destination = ProfileDestination.PLAYER_SETTINGS }
+            )
+            return@LiquidScreenMorphContainer
         }
         ProfileDestination.HELP_CENTER -> {
             HelpCenterSubScreen(
@@ -176,13 +203,14 @@ fun ProfileScreen(
                 onPosterQualityPresetChange = viewModel::setPosterQualityPreset,
                 onCardLayerModeChange = viewModel::setCardLayerMode,
                 onScreenTransitionStyleChange = viewModel::setScreenTransitionStyle,
+                onMorphStyleChange = viewModel::setMorphStyle,
                 onBottomChromeAnimStyleChange = viewModel::setBottomChromeAnimStyle,
                 onHeroAutoSlideChange = viewModel::setHeroAutoSlideEnabled,
                 onPaceImagesDuringScrollChange = viewModel::setPaceImagesDuringScroll,
                 onImageCrossfadeChange = viewModel::setImageCrossfadeEnabled,
                 onImageDecodeConcurrencyChange = viewModel::setImageDecodeConcurrency
             )
-            return
+            return@LiquidScreenMorphContainer
         }
         ProfileDestination.AUTH -> {
             LoginLandingScreen(
@@ -192,14 +220,14 @@ fun ProfileScreen(
                     destination = ProfileDestination.MAIN
                 }
             )
-            return
+            return@LiquidScreenMorphContainer
         }
         ProfileDestination.MAIN -> Unit
     }
 
     // Main Profile matching res/layout/fragment_profile.xml 1:1
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(AniLabSurface)
             .verticalScroll(rememberScrollState())
@@ -457,6 +485,7 @@ fun ProfileScreen(
                 viewModel.logOut()
             }
         )
+    }
     }
 }
 

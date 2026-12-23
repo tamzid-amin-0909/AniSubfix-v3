@@ -4,6 +4,7 @@ import android.os.Build
 import com.example.data.local.BitmapMode
 import com.example.data.local.BottomChromeAnimStyle
 import com.example.data.local.CardLayerMode
+import com.example.data.local.MorphStyle
 import com.example.data.local.PosterQualityPreset
 import com.example.data.local.ScreenTransitionStyle
 import com.example.data.local.UserPreferences
@@ -17,6 +18,9 @@ object AniLabPerfConfig {
     @Volatile var posterQualityPreset: PosterQualityPreset = PosterQualityPreset.ORIGINAL
     @Volatile var cardLayerMode: CardLayerMode = CardLayerMode.AUTO
     @Volatile var screenTransitionStyle: ScreenTransitionStyle = ScreenTransitionStyle.SLIDE_AND_FADE
+    @Volatile var morphStyle: MorphStyle = MorphStyle.OFF
+    @Volatile var morphIntensity: Float = MorphStyle.DEFAULT_INTENSITY
+    @Volatile var morphDurationMs: Int = MorphStyle.DEFAULT_DURATION_MS
     @Volatile var bottomChromeAnimStyle: BottomChromeAnimStyle = BottomChromeAnimStyle.SLIDE_AND_FADE
     @Volatile var heroAutoSlideEnabled: Boolean = true
     @Volatile var paceImagesDuringScroll: Boolean = true
@@ -29,6 +33,9 @@ object AniLabPerfConfig {
         posterQualityPreset = prefs.posterQualityPreset
         cardLayerMode = prefs.cardLayerMode
         screenTransitionStyle = prefs.screenTransitionStyle
+        morphStyle = prefs.morphStyle
+        morphIntensity = prefs.morphIntensity
+        morphDurationMs = prefs.morphDurationMs
         bottomChromeAnimStyle = prefs.bottomChromeAnimStyle
         heroAutoSlideEnabled = prefs.heroAutoSlideEnabled
         paceImagesDuringScroll = prefs.paceImagesDuringScroll
@@ -57,5 +64,5 @@ object AniLabPerfConfig {
     }
 
     fun summaryTag(): String =
-        "bmp=${bitmapMode.tag}|res=${posterQualityPreset.tag}|layer=${cardLayerMode.tag}|nav=${screenTransitionStyle.tag}|bar=${bottomChromeAnimStyle.tag}|pace=$paceImagesDuringScroll|conc=$imageDecodeConcurrency|xfade=$imageCrossfadeEnabled|reduce=$reduceAnimations"
+        "bmp=${bitmapMode.tag}|res=${posterQualityPreset.tag}|layer=${cardLayerMode.tag}|nav=${screenTransitionStyle.tag}|morph=${morphStyle.tag}(${(morphIntensity * 100).toInt()}%/${morphDurationMs}ms)|bar=${bottomChromeAnimStyle.tag}|pace=$paceImagesDuringScroll|conc=$imageDecodeConcurrency|xfade=$imageCrossfadeEnabled|reduce=$reduceAnimations"
 }

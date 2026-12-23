@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.BitmapMode
 import com.example.data.local.BottomChromeAnimStyle
 import com.example.data.local.CardLayerMode
+import com.example.data.local.MorphStyle
 import com.example.data.local.CatalogSource
 import com.example.data.local.PerformancePreset
 import com.example.data.local.PosterQualityPreset
@@ -120,6 +121,18 @@ class ProfileViewModel(
 
     fun setScreenTransitionStyle(style: ScreenTransitionStyle) {
         viewModelScope.launch { repository.setScreenTransitionStyle(style) }
+    }
+
+    fun setMorphStyle(style: MorphStyle) {
+        viewModelScope.launch { repository.setMorphStyle(style) }
+    }
+
+    fun setMorphIntensity(intensity: Float) {
+        viewModelScope.launch { repository.setMorphIntensity(intensity) }
+    }
+
+    fun setMorphDurationMs(durationMs: Int) {
+        viewModelScope.launch { repository.setMorphDurationMs(durationMs) }
     }
 
     fun setBottomChromeAnimStyle(style: BottomChromeAnimStyle) {

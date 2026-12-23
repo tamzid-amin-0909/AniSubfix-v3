@@ -94,6 +94,7 @@ import com.example.data.local.BitmapMode
 import com.example.data.local.BottomChromeAnimStyle
 import com.example.data.local.CardLayerMode
 import com.example.data.local.CatalogSource
+import com.example.data.local.MorphStyle
 import com.example.data.local.PerformancePreset
 import com.example.data.local.PosterQualityPreset
 import com.example.data.local.RelatedLayoutMode
@@ -695,6 +696,7 @@ fun HelpCenterSubScreen(
     onPosterQualityPresetChange: (PosterQualityPreset) -> Unit = {},
     onCardLayerModeChange: (CardLayerMode) -> Unit = {},
     onScreenTransitionStyleChange: (ScreenTransitionStyle) -> Unit = {},
+    onMorphStyleChange: (MorphStyle) -> Unit = {},
     onBottomChromeAnimStyleChange: (BottomChromeAnimStyle) -> Unit = {},
     onHeroAutoSlideChange: (Boolean) -> Unit = {},
     onPaceImagesDuringScrollChange: (Boolean) -> Unit = {},
@@ -895,6 +897,15 @@ fun HelpCenterSubScreen(
                             labelOf = { it.label },
                             tagPrefix = "tuning_nav_anim",
                             onSelect = onScreenTransitionStyleChange
+                        )
+
+                        TuningChoiceRow(
+                            title = "Morphing Effects (20 Styles)",
+                            options = MorphStyle.entries,
+                            selected = prefs.morphStyle,
+                            labelOf = { it.label },
+                            tagPrefix = "tuning_morph_style",
+                            onSelect = onMorphStyleChange
                         )
 
                         TuningChoiceRow(
@@ -1822,11 +1833,12 @@ private fun SubtitleSliderRow(
  * Matches the sleek AniLab video progress slider UI: thin 3.5dp track, #D9232E active fill, crisp white circular thumb.
  */
 @Composable
-private fun AniLabSubtitleSlider(
+internal fun AniLabSubtitleSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     steps: Int,
     onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val span = (range.endInclusive - range.start).coerceAtLeast(0.001f)
@@ -1848,10 +1860,14 @@ private fun AniLabSubtitleSlider(
             .pointerInput(range, steps) {
                 detectTapGestures { offset ->
                     dispatchPosition(offset.x, size.width.toFloat())
+                    onValueChangeFinished()
                 }
             }
             .pointerInput(range, steps) {
-                detectHorizontalDragGestures { change, _ ->
+                detectHorizontalDragGestures(
+                    onDragEnd = { onValueChangeFinished() },
+                    onDragCancel = { onValueChangeFinished() }
+                ) { change, _ ->
                     change.consume()
                     dispatchPosition(change.position.x, size.width.toFloat())
                 }
@@ -1914,7 +1930,8 @@ fun PlayerSettingsSubScreen(
     onPreferredDubLanguageChange: (String) -> Unit = {},
     onRelatedLayoutModeChange: (RelatedLayoutMode) -> Unit = {},
     onOnlyEnglishAndJapaneseSubsChange: (Boolean) -> Unit = {},
-    onShowOnlyReadyOrEmbedServersChange: (Boolean) -> Unit = {}
+    onShowOnlyReadyOrEmbedServersChange: (Boolean) -> Unit = {},
+    onOpenMorphSettings: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -2523,6 +2540,47 @@ fun PlayerSettingsSubScreen(
                             checkedTrackColor = AniLabRed
                         ),
                         modifier = Modifier.testTag("player_settings_only_ready_or_embed_switch")
+                    )
+                }
+            }
+
+            Surface(
+                color = AniLabCard,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenMorphSettings)
+                    .testTag("player_settings_morph_effects_row")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Morphing effects",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = prefs.morphStyle.label,
+                            fontSize = 12.sp,
+                            color = if (prefs.morphStyle == MorphStyle.OFF) AniLabTextSecondary else AniLabRed
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_arrow_setting),
+                        contentDescription = "Open morphing effects",
+                        modifier = Modifier.size(20.dp),
+                        colorFilter = ColorFilter.tint(Color.White)
                     )
                 }
             }
