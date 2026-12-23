@@ -964,6 +964,8 @@ val LocalPerfSignature = staticCompositionLocalOf { "" }
 val LocalMorphStyle = staticCompositionLocalOf { com.example.data.local.MorphStyle.OFF }
 val LocalMorphIntensity = staticCompositionLocalOf { com.example.data.local.MorphStyle.DEFAULT_INTENSITY }
 val LocalMorphDurationMs = staticCompositionLocalOf { com.example.data.local.MorphStyle.DEFAULT_DURATION_MS }
+val LocalMorphEdgeGlowEnabled = staticCompositionLocalOf { false }
+val LocalMorphDisabledPages = staticCompositionLocalOf<Set<String>> { emptySet() }
 val LocalBottomChromePadding = staticCompositionLocalOf { 0.dp }
 
 @Composable

@@ -7,6 +7,7 @@ import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -17,10 +18,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -33,8 +38,13 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
 import coil.request.CachePolicy
@@ -44,11 +54,16 @@ import coil.size.Precision
 import coil.size.Scale
 import coil.size.Size
 import com.example.R
+import com.example.data.local.MorphPage
 import com.example.data.local.MorphStyle
 import com.example.ui.theme.AniLabCard
+import com.example.ui.theme.AniLabSurface
 import com.example.util.AniLabPerfConfig
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -106,11 +121,14 @@ fun LiquidMorphPosterImage(
     precision: Precision = Precision.INEXACT,
     durationMs: Int = LocalMorphDurationMs.current,
     intensity: Float = LocalMorphIntensity.current,
-    morphStyle: MorphStyle = LocalMorphStyle.current
+    morphStyle: MorphStyle = LocalMorphStyle.current,
+    showEdgeGlow: Boolean = LocalMorphEdgeGlowEnabled.current
 ) {
     val context = LocalContext.current
     val perfSignature = LocalPerfSignature.current
     val reduceAnimations = LocalReduceAnimations.current
+    val disabledPages = LocalMorphDisabledPages.current
+    val posterMorphAllowed = MorphPage.DETAIL_POSTERS.tag !in disabledPages
     val resolvedKey = posterKeyOrUrl.trim()
 
     var currentFrame by remember { mutableStateOf<LoadedPosterFrame?>(null) }
@@ -179,6 +197,7 @@ fun LiquidMorphPosterImage(
 
         if (existing != null &&
             morphStyle != MorphStyle.OFF &&
+            posterMorphAllowed &&
             LiquidMorphMath.shouldMorphImageChange(existing.key, resolvedKey) &&
             !reduceAnimations
         ) {
@@ -218,6 +237,7 @@ fun LiquidMorphPosterImage(
                     progress = LiquidMorphMath.easeInOutCubic(morphProgress.value),
                     morphStyle = morphStyle,
                     intensity = intensity,
+                    showEdgeGlow = showEdgeGlow,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -245,6 +265,7 @@ fun MorphImagePairCanvas(
     progress: Float,
     morphStyle: MorphStyle,
     intensity: Float = MorphStyle.DEFAULT_INTENSITY,
+    showEdgeGlow: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (morphStyle == MorphStyle.OFF || prevBitmap.isRecycled || nextBitmap.isRecycled) {
@@ -266,16 +287,19 @@ fun MorphImagePairCanvas(
             progress = progress,
             morphStyle = morphStyle,
             intensity = intensity,
+            showEdgeGlow = showEdgeGlow,
             modifier = modifier
         )
     } else {
         val prevImage = remember(prevBitmap) { prevBitmap.asImageBitmap() }
         val nextImage = remember(nextBitmap) { nextBitmap.asImageBitmap() }
-        LegacyMorphCanvas(
+        UnifiedMorphCanvas(
             prevImage = prevImage,
             nextImage = nextImage,
             progress = progress,
             morphStyle = morphStyle,
+            intensity = intensity,
+            showEdgeGlow = showEdgeGlow,
             modifier = modifier
         )
     }
@@ -289,6 +313,7 @@ private fun AgslMorphImageCanvas(
     progress: Float,
     morphStyle: MorphStyle,
     intensity: Float,
+    showEdgeGlow: Boolean,
     modifier: Modifier = Modifier
 ) {
     val shaderBundle = remember(prevBitmap, nextBitmap) {
@@ -309,11 +334,13 @@ private fun AgslMorphImageCanvas(
     if (shaderBundle == null) {
         val prevImage = remember(prevBitmap) { prevBitmap.asImageBitmap() }
         val nextImage = remember(nextBitmap) { nextBitmap.asImageBitmap() }
-        LegacyMorphCanvas(
+        UnifiedMorphCanvas(
             prevImage = prevImage,
             nextImage = nextImage,
             progress = progress,
             morphStyle = morphStyle,
+            intensity = intensity,
+            showEdgeGlow = showEdgeGlow,
             modifier = modifier
         )
         return
@@ -325,6 +352,7 @@ private fun AgslMorphImageCanvas(
         shader.setFloatUniform("uProgress", progress.coerceIn(0f, 1f))
         shader.setFloatUniform("uIntensity", intensity.coerceIn(MorphStyle.MIN_INTENSITY, MorphStyle.MAX_INTENSITY))
         shader.setFloatUniform("uMode", morphStyle.modeIndex.toFloat())
+        shader.setFloatUniform("uGlowEnabled", if (showEdgeGlow) 1f else 0f)
         drawIntoCanvas { canvas ->
             canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
         }
@@ -365,11 +393,12 @@ private enum class ScreenMorphPhase {
  * True **two-frame combination** screen morph container:
  *
  * - Keeps the latest rendered frame of the current screen recorded into [prevLayer].
- * - The exact moment [routeKey] changes, freezes [prevLayer] (Screen A), records the new screen
- *   into [nextLayer] (Screen B) while holding [prevLayer] visible so Screen B never flashes early.
- * - Captures both bitmaps and blends Screen A directly into Screen B through [MorphImagePairCanvas]
- *   using the user's selected [MorphStyle], [intensity], and [durationMs].
- * - Completely zero-overhead when [morphStyle] is [MorphStyle.OFF].
+ * - The exact moment [routeKey] changes, freezes [prevLayer] (Screen A), attaches and records
+ *   the new screen into [nextLayer] (Screen B) underneath an opaque cover so Screen B never flashes
+ *   early while guaranteeing RenderThread rasterizes [nextLayer] before capture.
+ * - Captures both bitmaps and blends Screen A directly into Screen B through [MorphImagePairCanvas].
+ * - Any touch or swipe immediately cancels an active capture/morph without consuming the pointer event,
+ *   and edge-swipe / active-pointer navigation skips launching the morph cleanly.
  */
 @Composable
 fun LiquidScreenMorphContainer(
@@ -381,22 +410,56 @@ fun LiquidScreenMorphContainer(
     skipShaderForRoute: Boolean = false,
     intensity: Float = LocalMorphIntensity.current,
     durationMs: Int = LocalMorphDurationMs.current,
+    showEdgeGlow: Boolean = LocalMorphEdgeGlowEnabled.current,
+    disabledPages: Set<String> = emptySet(),
     content: @Composable () -> Unit
 ) {
     val activeStyleEnabled = enabled && morphStyle != MorphStyle.OFF
     val prevLayer = rememberGraphicsLayer()
     val nextLayer = rememberGraphicsLayer()
     val currentTargetReady by rememberUpdatedState(isTargetReady)
+    val latestRouteKey by rememberUpdatedState(routeKey)
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestStyle by rememberUpdatedState(morphStyle)
+    val latestDisabledPages by rememberUpdatedState(disabledPages)
+    val scope = rememberCoroutineScope()
 
     var recordedRoute by remember { mutableStateOf<String?>(null) }
     var morphPhase by remember { mutableStateOf(ScreenMorphPhase.IDLE) }
     var transitionPrevBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var transitionNextBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var activeMorphJob by remember { mutableStateOf<Job?>(null) }
+    var isPointerDown by remember { mutableStateOf(false) }
+    var lastEdgeSwipeReleaseMs by remember { mutableLongStateOf(0L) }
+    var captureTick by remember { mutableIntStateOf(0) }
+    var prevLayerHasFrame by remember { mutableStateOf(false) }
+    val nextLayerRecordedTick = remember { intArrayOf(0) }
     val morphProgress = remember { Animatable(1f) }
+
+    val cancelActiveMorph: () -> Unit = remember(scope, morphProgress) {
+        {
+            activeMorphJob?.cancel()
+            activeMorphJob = null
+            recordedRoute = latestRouteKey
+            morphPhase = ScreenMorphPhase.IDLE
+            transitionPrevBitmap = null
+            transitionNextBitmap = null
+            scope.launch { morphProgress.snapTo(1f) }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activeMorphJob?.cancel()
+            activeMorphJob = null
+        }
+    }
 
     LaunchedEffect(routeKey, activeStyleEnabled, skipShaderForRoute) {
         val prev = recordedRoute
         if (!activeStyleEnabled || skipShaderForRoute || prev == null || routeKey == null || prev == routeKey) {
+            activeMorphJob?.cancel()
+            activeMorphJob = null
             recordedRoute = routeKey
             morphPhase = ScreenMorphPhase.IDLE
             transitionPrevBitmap = null
@@ -405,59 +468,167 @@ fun LiquidScreenMorphContainer(
             return@LaunchedEffect
         }
 
-        try {
-            morphPhase = ScreenMorphPhase.CAPTURING_NEXT
-            // Wait until NavHost removes the outgoing backstack entry (crucial when returning to Home),
-            // so nextLayer records the real incoming screen instead of a second frame of the old screen.
-            var waited = 0
-            while (!currentTargetReady && waited < 18) {
-                withFrameNanos { }
-                waited++
-            }
-            // Wait two more frames after target is on top so layout & draw complete cleanly into nextLayer.
-            withFrameNanos { }
-            withFrameNanos { }
-
-            val bmpA = withTimeoutOrNull(350) { prevLayer.toSafeAndroidBitmap() }
-            var bmpB = withTimeoutOrNull(350) { nextLayer.toSafeAndroidBitmap() }
-
-            // If readable software frames look identical, give the incoming screen up to 4 more frames to paint.
-            var retries = 0
-            while (bmpA != null && bmpB != null && areBitmapsEffectivelyIdentical(bmpA, bmpB) && retries < 4) {
-                withFrameNanos { }
-                bmpB = withTimeoutOrNull(200) { nextLayer.toSafeAndroidBitmap() }
-                retries++
-            }
-
-            if (bmpA != null && bmpB != null) {
-                transitionPrevBitmap = bmpA
-                transitionNextBitmap = bmpB
-                morphPhase = ScreenMorphPhase.MORPHING
-                morphProgress.snapTo(0f)
-                morphProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = durationMs.coerceIn(MorphStyle.MIN_DURATION_MS, MorphStyle.MAX_DURATION_MS),
-                        easing = LinearEasing
-                    )
-                )
-            }
-        } finally {
+        // Smart swipe handling: skip morphing if the user is actively pressing/swiping
+        // (e.g., predictive back swipe from Details -> Home) or just released an edge swipe.
+        // Also respect per-page morph toggles.
+        val nowMs = SystemClock.uptimeMillis()
+        val swipeInProgress = isPointerDown || (nowMs - lastEdgeSwipeReleaseMs) in 0L..260L
+        val allowedByPageToggle = MorphPage.isEnabledForTransition(prev, routeKey, latestDisabledPages)
+        if (swipeInProgress || !prevLayerHasFrame || !allowedByPageToggle) {
+            activeMorphJob?.cancel()
+            activeMorphJob = null
             recordedRoute = routeKey
             morphPhase = ScreenMorphPhase.IDLE
             transitionPrevBitmap = null
             transitionNextBitmap = null
             morphProgress.snapTo(1f)
+            return@LaunchedEffect
         }
+
+        activeMorphJob?.cancel()
+        val targetRoute = routeKey
+        lateinit var job: Job
+        job = scope.launch {
+            try {
+                morphPhase = ScreenMorphPhase.CAPTURING_NEXT
+                // Snapshot outgoing Screen A right away while prevLayer is frozen and untouched.
+                val bmpA = withTimeoutOrNull(450) { prevLayer.toSafeAndroidBitmap() }
+                if (bmpA == null || isPointerDown) return@launch
+
+                // Wait until NavHost removes the outgoing backstack entry (crucial for Detail -> Home).
+                var waited = 0
+                while (!currentTargetReady && waited < 24) {
+                    if (isPointerDown) return@launch
+                    withFrameNanos { }
+                    waited++
+                }
+
+                // Force nextLayer to re-record the settled incoming screen and verify draw executed.
+                val requiredTick = captureTick + 1
+                captureTick = requiredTick
+                var drawWait = 0
+                while (nextLayerRecordedTick[0] < requiredTick && drawWait < 8) {
+                    if (isPointerDown) return@launch
+                    withFrameNanos { }
+                    drawWait++
+                }
+                // Let RenderThread rasterize full incoming content (prevents blank/dark Home frames).
+                withFrameNanos { }
+                withFrameNanos { }
+                withFrameNanos { }
+                if (isPointerDown) return@launch
+
+                var bmpB = withTimeoutOrNull(450) { nextLayer.toSafeAndroidBitmap() }
+
+                // If readable software frames look identical or uniform dark/blank, retry a few frames.
+                var retries = 0
+                while (bmpB != null &&
+                    (areBitmapsEffectivelyIdentical(bmpA, bmpB) || isBitmapMostlyUniform(bmpB)) &&
+                    retries < 6
+                ) {
+                    if (isPointerDown) return@launch
+                    val retryTick = captureTick + 1
+                    captureTick = retryTick
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    bmpB = withTimeoutOrNull(300) { nextLayer.toSafeAndroidBitmap() }
+                    retries++
+                }
+
+                // Never morph into a uniform black/gray blank frame.
+                if (bmpB != null && !isBitmapMostlyUniform(bmpB) && !isPointerDown && latestStyle != MorphStyle.OFF) {
+                    transitionPrevBitmap = bmpA
+                    transitionNextBitmap = bmpB
+                    morphPhase = ScreenMorphPhase.MORPHING
+                    morphProgress.snapTo(0f)
+                    morphProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = latestDurationMs.coerceIn(
+                                MorphStyle.MIN_DURATION_MS,
+                                MorphStyle.MAX_DURATION_MS
+                            ),
+                            easing = LinearEasing
+                        )
+                    )
+                }
+            } finally {
+                if (activeMorphJob === job) {
+                    activeMorphJob = null
+                    recordedRoute = targetRoute
+                    morphPhase = ScreenMorphPhase.IDLE
+                    transitionPrevBitmap = null
+                    transitionNextBitmap = null
+                    morphProgress.snapTo(1f)
+                }
+            }
+        }
+        activeMorphJob = job
     }
+
+    val transitionAllowed = recordedRoute == null ||
+        routeKey == recordedRoute ||
+        MorphPage.isEnabledForTransition(recordedRoute, routeKey, disabledPages)
 
     val holdPrevLayer = activeStyleEnabled &&
         !skipShaderForRoute &&
+        transitionAllowed &&
         recordedRoute != null &&
         routeKey != recordedRoute &&
+        prevLayerHasFrame &&
         morphPhase != ScreenMorphPhase.MORPHING
 
-    Box(modifier = modifier) {
+    Box(
+        modifier = modifier.pointerInput(activeStyleEnabled, skipShaderForRoute) {
+            if (!activeStyleEnabled || skipShaderForRoute) return@pointerInput
+            val edgeZonePx = 40.dp.toPx()
+            val touchSlop = viewConfiguration.touchSlop
+            var dragStartX: Float? = null
+            var dragStartY: Float? = null
+            var edgeSwipeDetected = false
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val changes = event.changes
+                    val anyPressed = changes.any { it.pressed }
+                    val freshDown = changes.any { it.changedToDown() }
+                    val firstPressed = changes.firstOrNull { it.pressed }
+
+                    if (freshDown && firstPressed != null) {
+                        dragStartX = firstPressed.position.x
+                        dragStartY = firstPressed.position.y
+                        edgeSwipeDetected = false
+                    } else if (anyPressed && firstPressed != null && dragStartX != null && dragStartY != null) {
+                        val startX = dragStartX!!
+                        val startY = dragStartY!!
+                        val dx = firstPressed.position.x - startX
+                        val dy = firstPressed.position.y - startY
+                        val startedAtEdge = startX <= edgeZonePx || startX >= size.width - edgeZonePx
+                        if (startedAtEdge && abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.2f) {
+                            edgeSwipeDetected = true
+                        }
+                    }
+
+                    isPointerDown = anyPressed
+                    if (!anyPressed) {
+                        if (edgeSwipeDetected) {
+                            lastEdgeSwipeReleaseMs = SystemClock.uptimeMillis()
+                        }
+                        dragStartX = null
+                        dragStartY = null
+                        edgeSwipeDetected = false
+                    }
+
+                    // Observe-only cancel: never consumes the event so touches/swipes pass straight through.
+                    val userInteractedDuringMorph = morphPhase != ScreenMorphPhase.IDLE &&
+                        (freshDown || (anyPressed && changes.any { it.positionChanged() }))
+                    if (userInteractedDuringMorph) {
+                        cancelActiveMorph()
+                    }
+                }
+            }
+        }
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -468,21 +639,28 @@ fun LiquidScreenMorphContainer(
                     }
                     when {
                         morphPhase == ScreenMorphPhase.MORPHING -> {
-                            // Keep incoming screen drawn underneath while overlay blends both frames.
+                            // Keep incoming screen live underneath while overlay blends both frames.
                             drawContent()
                         }
                         holdPrevLayer || morphPhase == ScreenMorphPhase.CAPTURING_NEXT -> {
-                            // Freeze prevLayer (Screen A), capture Screen B into nextLayer offscreen.
+                            // Read captureTick so Compose re-records nextLayer deterministically after target is ready.
+                            val activeTick = captureTick
                             nextLayer.record {
+                                drawRect(color = AniLabSurface)
                                 this@drawWithContent.drawContent()
                             }
+                            nextLayerRecordedTick[0] = activeTick
+                            // Attach nextLayer behind opaque prevLayer (never draw a bare dark rect in between).
+                            drawLayer(nextLayer)
                             drawLayer(prevLayer)
                         }
                         else -> {
-                            // Normal settled frame: record Screen A continuously so it's ready before navigation.
+                            // Normal settled frame: record opaque Screen A continuously so it's ready before navigation.
                             prevLayer.record {
+                                drawRect(color = AniLabSurface)
                                 this@drawWithContent.drawContent()
                             }
+                            prevLayerHasFrame = true
                             drawLayer(prevLayer)
                         }
                     }
@@ -505,6 +683,7 @@ fun LiquidScreenMorphContainer(
                 progress = LiquidMorphMath.easeInOutCubic(morphProgress.value),
                 morphStyle = morphStyle,
                 intensity = intensity,
+                showEdgeGlow = showEdgeGlow,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -527,5 +706,26 @@ private fun areBitmapsEffectivelyIdentical(a: Bitmap, b: Bitmap): Boolean {
             }
         }
         true
+    }.getOrDefault(false)
+}
+
+private fun isBitmapMostlyUniform(bitmap: Bitmap): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.config == Bitmap.Config.HARDWARE) {
+        return false
+    }
+    if (bitmap.isRecycled || bitmap.width <= 1 || bitmap.height <= 1) return true
+    return runCatching {
+        val sample = bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+        val xs = intArrayOf(bitmap.width / 6, bitmap.width / 3, bitmap.width / 2, (bitmap.width * 2) / 3, (bitmap.width * 5) / 6)
+        val ys = intArrayOf(bitmap.height / 6, bitmap.height / 3, bitmap.height / 2, (bitmap.height * 2) / 3, (bitmap.height * 5) / 6)
+        var sameCount = 0
+        var total = 0
+        for (x in xs) {
+            for (y in ys) {
+                total++
+                if (bitmap.getPixel(x, y) == sample) sameCount++
+            }
+        }
+        sameCount >= total - 1
     }.getOrDefault(false)
 }

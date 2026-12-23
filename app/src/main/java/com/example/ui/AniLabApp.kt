@@ -98,7 +98,9 @@ import com.example.ui.components.CloudflareChallengeHost
 import com.example.ui.components.FloatingContinueBar
 import com.example.ui.components.LiquidScreenMorphContainer
 import com.example.ui.components.LocalBottomChromePadding
+import com.example.ui.components.LocalMorphDisabledPages
 import com.example.ui.components.LocalMorphDurationMs
+import com.example.ui.components.LocalMorphEdgeGlowEnabled
 import com.example.ui.components.LocalMorphIntensity
 import com.example.ui.components.LocalMorphStyle
 import com.example.ui.components.LocalNavigateToDownloads
@@ -223,6 +225,8 @@ fun AniLabApp(
     val morphStyle = prefs.morphStyle
     val morphIntensity = prefs.morphIntensity
     val morphDurationMs = prefs.morphDurationMs
+    val morphEdgeGlowEnabled = prefs.morphEdgeGlowEnabled
+    val morphDisabledPages = prefs.morphDisabledPages
     val bottomChromeAnimStyle = prefs.bottomChromeAnimStyle
 
     LaunchedEffect(loggingEnabled) {
@@ -387,6 +391,8 @@ fun AniLabApp(
             LocalMorphStyle provides morphStyle,
             LocalMorphIntensity provides morphIntensity,
             LocalMorphDurationMs provides morphDurationMs,
+            LocalMorphEdgeGlowEnabled provides morphEdgeGlowEnabled,
+            LocalMorphDisabledPages provides morphDisabledPages,
             LocalBottomChromePadding provides compactBottomChromePadding
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -440,6 +446,8 @@ fun AniLabApp(
                         skipShaderForRoute = skipLiquidShader,
                         intensity = morphIntensity,
                         durationMs = morphDurationMs,
+                        showEdgeGlow = morphEdgeGlowEnabled,
+                        disabledPages = morphDisabledPages,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -499,15 +507,16 @@ fun AniLabApp(
                                 }
                             },
                             popEnterTransition = {
-                                if (isMorphNav) {
+                                val from = initialState.destination.route
+                                val to = targetState.destination.route
+                                val isDetailToHome = from?.startsWith("detail") == true && to == AniLabRoutes.ROUTE_HOME
+                                if (isMorphNav || isDetailToHome) {
                                     EnterTransition.None
                                 } else {
                                     when (effectiveNavAnim) {
                                         ScreenTransitionStyle.NONE -> EnterTransition.None
                                         ScreenTransitionStyle.FADE_ONLY -> fadeIn(animationSpec = tween(120))
                                         ScreenTransitionStyle.SLIDE_AND_FADE -> {
-                                            val from = initialState.destination.route
-                                            val to = targetState.destination.route
                                             if (from in TopLevelRouteSet && to in TopLevelRouteSet) {
                                                 fadeIn(animationSpec = tween(135))
                                             } else {
@@ -518,7 +527,10 @@ fun AniLabApp(
                                 }
                             },
                             popExitTransition = {
-                                if (isMorphNav) {
+                                val from = initialState.destination.route
+                                val to = targetState.destination.route
+                                val isDetailToHome = from?.startsWith("detail") == true && to == AniLabRoutes.ROUTE_HOME
+                                if (isMorphNav || isDetailToHome) {
                                     ExitTransition.None
                                 } else {
                                     when (effectiveNavAnim) {

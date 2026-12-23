@@ -135,6 +135,14 @@ class ProfileViewModel(
         viewModelScope.launch { repository.setMorphDurationMs(durationMs) }
     }
 
+    fun setMorphEdgeGlowEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setMorphEdgeGlowEnabled(enabled) }
+    }
+
+    fun setMorphPageEnabled(page: com.example.data.local.MorphPage, enabled: Boolean) {
+        viewModelScope.launch { repository.setMorphPageEnabled(page, enabled) }
+    }
+
     fun setBottomChromeAnimStyle(style: BottomChromeAnimStyle) {
         viewModelScope.launch { repository.setBottomChromeAnimStyle(style) }
     }

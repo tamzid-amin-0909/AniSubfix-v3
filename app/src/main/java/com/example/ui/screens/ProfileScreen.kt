@@ -92,8 +92,10 @@ fun ProfileScreen(
         routeKey = destination.name,
         morphStyle = activeMorphStyle,
         enabled = activeMorphStyle != com.example.data.local.MorphStyle.OFF,
+        skipShaderForRoute = com.example.data.local.MorphPage.PROFILE.tag in prefs.morphDisabledPages,
         intensity = prefs.morphIntensity,
         durationMs = prefs.morphDurationMs,
+        showEdgeGlow = prefs.morphEdgeGlowEnabled,
         modifier = modifier.fillMaxSize()
     ) {
     when (destination) {
@@ -180,9 +182,13 @@ fun ProfileScreen(
                 selectedStyle = prefs.morphStyle,
                 intensity = prefs.morphIntensity,
                 durationMs = prefs.morphDurationMs,
+                edgeGlowEnabled = prefs.morphEdgeGlowEnabled,
+                disabledPages = prefs.morphDisabledPages,
                 onSelectStyle = viewModel::setMorphStyle,
                 onIntensityChange = viewModel::setMorphIntensity,
                 onDurationMsChange = viewModel::setMorphDurationMs,
+                onEdgeGlowEnabledChange = viewModel::setMorphEdgeGlowEnabled,
+                onTogglePage = viewModel::setMorphPageEnabled,
                 onBack = { destination = ProfileDestination.PLAYER_SETTINGS }
             )
             return@LiquidScreenMorphContainer

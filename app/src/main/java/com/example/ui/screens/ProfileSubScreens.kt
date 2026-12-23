@@ -1976,6 +1976,47 @@ fun PlayerSettingsSubScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenMorphSettings)
+                    .testTag("player_settings_morph_effects_row")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Morphing effects",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = prefs.morphStyle.label,
+                            fontSize = 12.sp,
+                            color = if (prefs.morphStyle == MorphStyle.OFF) AniLabTextSecondary else AniLabRed
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_arrow_setting),
+                        contentDescription = "Open morphing effects",
+                        modifier = Modifier.size(20.dp),
+                        colorFilter = ColorFilter.tint(Color.White)
+                    )
+                }
+            }
+
+            Surface(
+                color = AniLabCard,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -2540,47 +2581,6 @@ fun PlayerSettingsSubScreen(
                             checkedTrackColor = AniLabRed
                         ),
                         modifier = Modifier.testTag("player_settings_only_ready_or_embed_switch")
-                    )
-                }
-            }
-
-            Surface(
-                color = AniLabCard,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenMorphSettings)
-                    .testTag("player_settings_morph_effects_row")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Morphing effects",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = prefs.morphStyle.label,
-                            fontSize = 12.sp,
-                            color = if (prefs.morphStyle == MorphStyle.OFF) AniLabTextSecondary else AniLabRed
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_arrow_setting),
-                        contentDescription = "Open morphing effects",
-                        modifier = Modifier.size(20.dp),
-                        colorFilter = ColorFilter.tint(Color.White)
                     )
                 }
             }

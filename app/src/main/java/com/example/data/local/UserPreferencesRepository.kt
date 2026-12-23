@@ -77,14 +77,61 @@ enum class MorphStyle(
     PORTAL_ZOOM("Portal Zoom", "portal", 20, "Curved radial lens pull");
 
     companion object {
-        const val DEFAULT_INTENSITY = 0.45f
-        const val MIN_INTENSITY = 0.2f
+        const val DEFAULT_INTENSITY = 0f
+        const val MIN_INTENSITY = 0f
         const val MAX_INTENSITY = 1.6f
         const val DEFAULT_DURATION_MS = 320
         const val MIN_DURATION_MS = 180
         const val MAX_DURATION_MS = 1200
 
         val activeStyles: List<MorphStyle> get() = entries.filter { it != OFF }
+    }
+}
+
+enum class MorphPage(
+    val label: String,
+    val tag: String
+) {
+    HOME("Home", "home"),
+    SCHEDULE("Schedule", "schedule"),
+    MY_LIST("My List", "my_list"),
+    PROFILE("Profile", "profile"),
+    SEARCH("Search", "search"),
+    EXPLORE("Explore & Genres", "explore"),
+    DETAILS("Details", "details"),
+    DETAIL_POSTERS("Detail Posters", "detail_posters"),
+    NOTIFICATIONS("Notifications", "notifications");
+
+    companion object {
+        fun fromRoute(route: String?): MorphPage? {
+            if (route.isNullOrBlank()) return null
+            return when {
+                route == "home" -> HOME
+                route == "schedule" -> SCHEDULE
+                route == "my_list" -> MY_LIST
+                route == "profile" -> PROFILE
+                route == "search" -> SEARCH
+                route == "filter" || route.startsWith("explore") || route.startsWith("category") -> EXPLORE
+                route.startsWith("detail") -> DETAILS
+                route == "notifications" -> NOTIFICATIONS
+                else -> null
+            }
+        }
+
+        fun isEnabledForTransition(
+            fromRoute: String?,
+            toRoute: String?,
+            disabledPages: Set<String>
+        ): Boolean {
+            val fromPage = fromRoute?.let(::fromRoute)
+            val toPage = toRoute?.let(::fromRoute)
+            // Keep Details -> Home completely normal with no morph animation.
+            if (fromPage == DETAILS && toPage == HOME) return false
+            if (disabledPages.isEmpty()) return true
+            if (fromPage != null && fromPage.tag in disabledPages) return false
+            if (toPage != null && toPage.tag in disabledPages) return false
+            return true
+        }
     }
 }
 
@@ -141,6 +188,8 @@ data class UserPreferences(
     val morphStyle: MorphStyle = MorphStyle.OFF,
     val morphIntensity: Float = MorphStyle.DEFAULT_INTENSITY,
     val morphDurationMs: Int = MorphStyle.DEFAULT_DURATION_MS,
+    val morphEdgeGlowEnabled: Boolean = false,
+    val morphDisabledPages: Set<String> = emptySet(),
     val bottomChromeAnimStyle: BottomChromeAnimStyle = BottomChromeAnimStyle.SLIDE_AND_FADE,
     val heroAutoSlideEnabled: Boolean = true,
     val paceImagesDuringScroll: Boolean = true,
@@ -197,6 +246,8 @@ class UserPreferencesRepository(private val context: Context) {
         val MORPH_STYLE = stringPreferencesKey("perf_morph_style")
         val MORPH_INTENSITY = floatPreferencesKey("perf_morph_intensity")
         val MORPH_DURATION_MS = intPreferencesKey("perf_morph_duration_ms")
+        val MORPH_EDGE_GLOW_ENABLED = booleanPreferencesKey("perf_morph_edge_glow")
+        val MORPH_DISABLED_PAGES = stringPreferencesKey("perf_morph_disabled_pages")
         val BOTTOM_CHROME_ANIM_STYLE = stringPreferencesKey("perf_bottom_chrome_anim_style")
         val HERO_AUTO_SLIDE_ENABLED = booleanPreferencesKey("perf_hero_auto_slide")
         val PACE_IMAGES_DURING_SCROLL = booleanPreferencesKey("perf_pace_images_scroll")
@@ -282,6 +333,13 @@ class UserPreferencesRepository(private val context: Context) {
                 .coerceIn(MorphStyle.MIN_INTENSITY, MorphStyle.MAX_INTENSITY),
             morphDurationMs = (prefs[Keys.MORPH_DURATION_MS] ?: MorphStyle.DEFAULT_DURATION_MS)
                 .coerceIn(MorphStyle.MIN_DURATION_MS, MorphStyle.MAX_DURATION_MS),
+            morphEdgeGlowEnabled = prefs[Keys.MORPH_EDGE_GLOW_ENABLED] ?: false,
+            morphDisabledPages = prefs[Keys.MORPH_DISABLED_PAGES]
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet(),
             bottomChromeAnimStyle = prefs[Keys.BOTTOM_CHROME_ANIM_STYLE]?.let {
                 runCatching { BottomChromeAnimStyle.valueOf(it) }.getOrNull()
             } ?: BottomChromeAnimStyle.SLIDE_AND_FADE,
@@ -452,6 +510,27 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setMorphDurationMs(durationMs: Int) {
         val clamped = durationMs.coerceIn(MorphStyle.MIN_DURATION_MS, MorphStyle.MAX_DURATION_MS)
         context.dataStore.edit { it[Keys.MORPH_DURATION_MS] = clamped }
+    }
+
+    suspend fun setMorphEdgeGlowEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.MORPH_EDGE_GLOW_ENABLED] = enabled }
+    }
+
+    suspend fun setMorphPageEnabled(page: MorphPage, enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.MORPH_DISABLED_PAGES]
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            if (enabled) {
+                current.remove(page.tag)
+            } else {
+                current.add(page.tag)
+            }
+            prefs[Keys.MORPH_DISABLED_PAGES] = current.sorted().joinToString(",")
+        }
     }
 
     suspend fun setBottomChromeAnimStyle(style: BottomChromeAnimStyle) {

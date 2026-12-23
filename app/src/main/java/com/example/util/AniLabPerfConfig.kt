@@ -21,6 +21,8 @@ object AniLabPerfConfig {
     @Volatile var morphStyle: MorphStyle = MorphStyle.OFF
     @Volatile var morphIntensity: Float = MorphStyle.DEFAULT_INTENSITY
     @Volatile var morphDurationMs: Int = MorphStyle.DEFAULT_DURATION_MS
+    @Volatile var morphEdgeGlowEnabled: Boolean = false
+    @Volatile var morphDisabledPages: Set<String> = emptySet()
     @Volatile var bottomChromeAnimStyle: BottomChromeAnimStyle = BottomChromeAnimStyle.SLIDE_AND_FADE
     @Volatile var heroAutoSlideEnabled: Boolean = true
     @Volatile var paceImagesDuringScroll: Boolean = true
@@ -36,6 +38,8 @@ object AniLabPerfConfig {
         morphStyle = prefs.morphStyle
         morphIntensity = prefs.morphIntensity
         morphDurationMs = prefs.morphDurationMs
+        morphEdgeGlowEnabled = prefs.morphEdgeGlowEnabled
+        morphDisabledPages = prefs.morphDisabledPages
         bottomChromeAnimStyle = prefs.bottomChromeAnimStyle
         heroAutoSlideEnabled = prefs.heroAutoSlideEnabled
         paceImagesDuringScroll = prefs.paceImagesDuringScroll
@@ -64,5 +68,5 @@ object AniLabPerfConfig {
     }
 
     fun summaryTag(): String =
-        "bmp=${bitmapMode.tag}|res=${posterQualityPreset.tag}|layer=${cardLayerMode.tag}|nav=${screenTransitionStyle.tag}|morph=${morphStyle.tag}(${(morphIntensity * 100).toInt()}%/${morphDurationMs}ms)|bar=${bottomChromeAnimStyle.tag}|pace=$paceImagesDuringScroll|conc=$imageDecodeConcurrency|xfade=$imageCrossfadeEnabled|reduce=$reduceAnimations"
+        "bmp=${bitmapMode.tag}|res=${posterQualityPreset.tag}|layer=${cardLayerMode.tag}|nav=${screenTransitionStyle.tag}|morph=${morphStyle.tag}(${(morphIntensity * 100).toInt()}%/${morphDurationMs}ms/glow=$morphEdgeGlowEnabled)|bar=${bottomChromeAnimStyle.tag}|pace=$paceImagesDuringScroll|conc=$imageDecodeConcurrency|xfade=$imageCrossfadeEnabled|reduce=$reduceAnimations"
 }

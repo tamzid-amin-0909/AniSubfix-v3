@@ -2424,6 +2424,10 @@ class AniLabRepository(context: Context) {
         prefsRepo.setMorphIntensity(intensity)
     suspend fun setMorphDurationMs(durationMs: Int) =
         prefsRepo.setMorphDurationMs(durationMs)
+    suspend fun setMorphEdgeGlowEnabled(enabled: Boolean) =
+        prefsRepo.setMorphEdgeGlowEnabled(enabled)
+    suspend fun setMorphPageEnabled(page: com.example.data.local.MorphPage, enabled: Boolean) =
+        prefsRepo.setMorphPageEnabled(page, enabled)
     suspend fun setBottomChromeAnimStyle(style: com.example.data.local.BottomChromeAnimStyle) =
         prefsRepo.setBottomChromeAnimStyle(style)
     suspend fun setHeroAutoSlideEnabled(enabled: Boolean) =

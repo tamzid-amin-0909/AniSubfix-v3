@@ -2,12 +2,15 @@ package com.example.ui.screens
 
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,10 +29,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.MorphPage
 import com.example.data.local.MorphStyle
 import com.example.ui.components.LiquidMorphMath
 import com.example.ui.components.MorphImagePairCanvas
@@ -64,17 +67,21 @@ import com.example.ui.theme.AniLabTextMuted
 import kotlin.math.roundToInt
 
 /**
- * Settings screen allowing the user to switch between Off (default) and 20 distinct
- * two-frame morphing transitions, using the exact same slider style as Subtitle Settings.
+ * Compact settings screen for selecting Off (default) or 20 distinct morphing transitions,
+ * using the exact Subtitle Settings sliders with smaller preview, cards, and mini toggle switches.
  */
 @Composable
 fun MorphSettingsSubScreen(
     selectedStyle: MorphStyle,
     intensity: Float,
     durationMs: Int,
+    edgeGlowEnabled: Boolean,
+    disabledPages: Set<String>,
     onSelectStyle: (MorphStyle) -> Unit,
     onIntensityChange: (Float) -> Unit,
     onDurationMsChange: (Int) -> Unit,
+    onEdgeGlowEnabledChange: (Boolean) -> Unit,
+    onTogglePage: (MorphPage, Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -120,6 +127,9 @@ fun MorphSettingsSubScreen(
         )
     }
 
+    val allStyleRows = remember { MorphStyle.entries.chunked(3) }
+    val pageRows = remember { MorphPage.entries.chunked(2) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -129,7 +139,7 @@ fun MorphSettingsSubScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -141,15 +151,14 @@ fun MorphSettingsSubScreen(
                 Image(
                     painter = painterResource(id = R.drawable.ic_back),
                     contentDescription = "Back",
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(6.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Morphing effects",
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 20.sp,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     color = Color.White,
@@ -158,34 +167,33 @@ fun MorphSettingsSubScreen(
                 )
                 Text(
                     text = "Active: ${selectedStyle.label}",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = if (selectedStyle == MorphStyle.OFF) AniLabTextMuted else AniLabRed,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
         }
-
-        val activeRows = remember { MorphStyle.activeStyles.chunked(2) }
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("morph_settings_list"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item(key = "preview") {
                 Surface(
                     color = AniLabCard,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, AniLabBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(172.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .height(104.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(AniLabCard)
                     ) {
                         val bmpA = if (swapDirection) previewBitmaps.first else previewBitmaps.second
@@ -197,13 +205,14 @@ fun MorphSettingsSubScreen(
                                 progress = LiquidMorphMath.easeInOutCubic(previewProgress.value),
                                 morphStyle = selectedStyle,
                                 intensity = localIntensity,
+                                showEdgeGlow = edgeGlowEnabled,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(64.dp)
+                                .height(42.dp)
                                 .align(Alignment.BottomCenter)
                                 .background(
                                     Brush.verticalGradient(
@@ -215,7 +224,7 @@ fun MorphSettingsSubScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -223,31 +232,40 @@ fun MorphSettingsSubScreen(
                                 text = selectedStyle.label,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            OutlinedButton(
-                                onClick = { replayToken++ },
-                                enabled = selectedStyle != MorphStyle.OFF,
-                                shape = RoundedCornerShape(100.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selectedStyle != MorphStyle.OFF) AniLabRed else AniLabBorder
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .clickable(enabled = selectedStyle != MorphStyle.OFF) {
+                                        replayToken++
+                                    }
                                     .testTag("morph_preview_replay")
                             ) {
-                                Text(
-                                    text = if (selectedStyle == MorphStyle.OFF) "Off" else "Replay",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(100.dp))
+                                        .background(Color(0x88121318))
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (selectedStyle != MorphStyle.OFF) AniLabRed else AniLabBorder,
+                                            shape = RoundedCornerShape(100.dp)
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = if (selectedStyle == MorphStyle.OFF) "Off" else "Replay",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -257,14 +275,21 @@ fun MorphSettingsSubScreen(
             item(key = "sliders") {
                 Surface(
                     color = AniLabCard,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, AniLabBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        Text(
+                            text = "Low intensity and low time are recommended for smooth animations.",
+                            fontSize = 11.sp,
+                            color = AniLabTextMuted,
+                            lineHeight = 14.sp,
+                            modifier = Modifier.testTag("morph_low_settings_tip")
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -272,13 +297,13 @@ fun MorphSettingsSubScreen(
                         ) {
                             Text(
                                 text = "Intensity",
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                             Text(
                                 text = "${(localIntensity * 100).roundToInt()}%",
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = AniLabRed
                             )
@@ -298,8 +323,6 @@ fun MorphSettingsSubScreen(
                                 .testTag("morph_intensity_slider")
                         )
 
-                        Spacer(modifier = Modifier.height(4.dp))
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -307,13 +330,13 @@ fun MorphSettingsSubScreen(
                         ) {
                             Text(
                                 text = "Time (Duration)",
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                             Text(
                                 text = "${localDurationMs.roundToInt()} ms",
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = AniLabRed
                             )
@@ -334,43 +357,130 @@ fun MorphSettingsSubScreen(
                                 .height(32.dp)
                                 .testTag("morph_duration_slider")
                         )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    onEdgeGlowEnabledChange(!edgeGlowEnabled)
+                                    if (selectedStyle != MorphStyle.OFF) replayToken++
+                                }
+                                .testTag("morph_edge_glow_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "White shade / edge glow",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            CompactToggleSwitch(
+                                checked = edgeGlowEnabled,
+                                modifier = Modifier.testTag("morph_edge_glow_switch")
+                            )
+                        }
                     }
                 }
             }
 
-            item(key = "style_off") {
-                MorphStyleCard(
-                    style = MorphStyle.OFF,
-                    indexLabel = "OFF",
-                    selected = selectedStyle == MorphStyle.OFF,
-                    onClick = { onSelectStyle(MorphStyle.OFF) },
-                    modifier = Modifier.fillMaxWidth()
-                )
+            item(key = "styles_grid") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    allStyleRows.forEachIndexed { rowIdx, triplet ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            triplet.forEach { style ->
+                                val label = if (style == MorphStyle.OFF) "OFF" else style.modeIndex.toString().padStart(2, '0')
+                                MorphStyleChipCard(
+                                    style = style,
+                                    indexLabel = label,
+                                    selected = selectedStyle == style,
+                                    onClick = {
+                                        if (selectedStyle == style) {
+                                            if (style != MorphStyle.OFF) replayToken++
+                                        } else {
+                                            onSelectStyle(style)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(3 - triplet.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             }
 
-            items(count = activeRows.size, key = { idx -> "row_$idx" }) { rowIdx ->
-                val pair = activeRows[rowIdx]
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            item(key = "page_toggles") {
+                Surface(
+                    color = AniLabCard,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, AniLabBorder),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    pair.forEach { style ->
-                        MorphStyleCard(
-                            style = style,
-                            indexLabel = style.modeIndex.toString().padStart(2, '0'),
-                            selected = selectedStyle == style,
-                            onClick = {
-                                if (selectedStyle == style) {
-                                    replayToken++
-                                } else {
-                                    onSelectStyle(style)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Show animation on pages",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
                         )
-                    }
-                    if (pair.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
+                        pageRows.forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                pair.forEach { page ->
+                                    val isEnabled = page.tag !in disabledPages
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(AniLabSurface.copy(alpha = 0.65f))
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isEnabled) AniLabRed.copy(alpha = 0.45f) else AniLabBorder,
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable { onTogglePage(page, !isEnabled) }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            .testTag("morph_page_row_${page.tag}"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = page.label,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isEnabled) Color.White else AniLabTextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        CompactToggleSwitch(
+                                            checked = isEnabled,
+                                            modifier = Modifier.testTag("morph_page_switch_${page.tag}")
+                                        )
+                                    }
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -378,8 +488,50 @@ fun MorphSettingsSubScreen(
     }
 }
 
+/**
+ * Purely visual compact toggle switch (32.dp x 18.dp). The enclosing row handles clicks
+ * with [minimumInteractiveComponentSize] to preserve accessible 48.dp touch targets.
+ */
 @Composable
-private fun MorphStyleCard(
+private fun CompactToggleSwitch(
+    checked: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) AniLabRed else AniLabSurface,
+        animationSpec = tween(durationMillis = 120),
+        label = "compact_toggle_track"
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 15.dp else 2.dp,
+        animationSpec = tween(durationMillis = 120),
+        label = "compact_toggle_thumb"
+    )
+    Box(
+        modifier = modifier
+            .width(32.dp)
+            .height(18.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .border(
+                width = 1.dp,
+                color = if (checked) AniLabRed else AniLabBorder,
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(13.dp)
+                .clip(CircleShape)
+                .background(if (checked) Color.White else AniLabTextMuted)
+        )
+    }
+}
+
+@Composable
+private fun MorphStyleChipCard(
     style: MorphStyle,
     indexLabel: String,
     selected: Boolean,
@@ -388,20 +540,20 @@ private fun MorphStyleCard(
 ) {
     Surface(
         color = if (selected) AniLabRed.copy(alpha = 0.16f) else AniLabCard,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
+            width = if (selected) 1.25.dp else 1.dp,
             color = if (selected) AniLabRed else AniLabBorder
         ),
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag("morph_style_${style.tag}")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -410,20 +562,20 @@ private fun MorphStyleCard(
             ) {
                 Text(
                     text = indexLabel,
-                    fontSize = 11.sp,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (selected) AniLabRed else AniLabTextMuted
                 )
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(5.dp)
                         .clip(CircleShape)
                         .background(if (selected) AniLabRed else Color.Transparent)
                 )
             }
             Text(
                 text = style.label,
-                fontSize = 14.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
                 maxLines = 1,
