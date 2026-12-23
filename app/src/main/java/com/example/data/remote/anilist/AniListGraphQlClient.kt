@@ -73,8 +73,15 @@ class AniListGraphQlClient(
     @Volatile private var officialServerGenres: List<String> = emptyList()
     @Volatile private var genresFetchedAtMs: Long = 0L
     private val detailCache = ConcurrentHashMap<String, Pair<Long, AnimeDetailResponse>>()
+    private val fillerResolver = FillerEpisodeResolver(client)
 
     fun peekCachedDetail(animeId: String): AnimeDetailResponse? = detailCache[animeId]?.second
+
+    fun peekFillerEpisodes(aniListId: Int?, malId: Int?): Set<Int>? =
+        fillerResolver.peekCached(aniListId, malId)
+
+    suspend fun resolveFillerEpisodes(aniListId: Int?, malId: Int?): Set<Int> =
+        fillerResolver.resolve(aniListId, malId)
 
     fun clearHomeCache() {
         cachedHomeFeed = null
@@ -498,7 +505,7 @@ class AniListGraphQlClient(
                 ?: AniListMapper.peekMalId(animeId)
                 ?: numericAniListId?.let { withTimeoutOrNull(2_500L) { resolveMalIdByAniListId(it) } }
             if (targetMalId != null && targetMalId > 0) {
-                val (malFull, aniResp, fillers) = coroutineScope {
+                val (malFull, aniResp, preFillers) = coroutineScope {
                     val malDeferred = async {
                         malApiClient.fetchFullAnimeDetail(
                             malId = targetMalId,
@@ -517,7 +524,20 @@ class AniListGraphQlClient(
                             )
                         }
                     }
-                    Triple(malDeferred.await(), aniDeferred.await(), emptySet<Int>())
+                    val fillerDeferred = async {
+                        withTimeoutOrNull(3_000L) {
+                            fillerResolver.resolve(numericAniListId, targetMalId)
+                        }.orEmpty()
+                    }
+                    Triple(malDeferred.await(), aniDeferred.await(), fillerDeferred.await())
+                }
+                val resolvedAniListId = numericAniListId ?: aniResp?.anime?.id?.toIntOrNull()
+                val fillers = if (preFillers.isNotEmpty() || resolvedAniListId == null) {
+                    preFillers
+                } else {
+                    withTimeoutOrNull(2_500L) {
+                        fillerResolver.resolve(resolvedAniListId, targetMalId)
+                    }.orEmpty()
                 }
                 if (malFull != null) {
                     val response = mergeMalAndAniListDetail(
@@ -532,10 +552,18 @@ class AniListGraphQlClient(
                     return response
                 }
                 if (aniResp != null) {
+                    val patchedEpisodes = if (fillers.isEmpty()) {
+                        aniResp.anime.episodes
+                    } else {
+                        aniResp.anime.episodes.map { ep ->
+                            if (ep.number in fillers && !ep.isFiller) ep.copy(isFiller = true) else ep
+                        }
+                    }
                     val normalizedAni = aniResp.copy(
                         anime = aniResp.anime.copy(
                             id = animeId,
-                            malId = aniResp.anime.malId ?: targetMalId
+                            malId = aniResp.anime.malId ?: targetMalId,
+                            episodes = patchedEpisodes
                         )
                     )
                     cacheDetail(animeId, normalizedAni)
@@ -559,9 +587,12 @@ class AniListGraphQlClient(
 
         val fallbackMalId = malPrefixedId ?: AniListMapper.peekMalId(animeId)
         if (fallbackMalId != null) {
+            val fallbackFillers = withTimeoutOrNull(2_500L) {
+                fillerResolver.resolve(numericId, fallbackMalId)
+            }.orEmpty()
             val malFull = malApiClient.fetchFullAnimeDetail(
                 malId = fallbackMalId,
-                fillerEpisodes = emptySet(),
+                fillerEpisodes = fallbackFillers,
                 forceRefresh = forceRefresh
             )
             if (malFull != null) {
@@ -650,7 +681,8 @@ class AniListGraphQlClient(
                     )
                 }
             } else null
-            Triple(quickAniZip, emptySet(), cachedMal)
+            val cachedFillers = fillerResolver.peekCached(resolvedAniListId, aniListMalId).orEmpty()
+            Triple(quickAniZip, cachedFillers, cachedMal)
         } else {
             coroutineScope {
                 val zipDeferred = async {
@@ -660,17 +692,23 @@ class AniListGraphQlClient(
                         AniZipMappingsResult()
                     }
                 }
+                val fillerDeferred = async {
+                    withTimeoutOrNull(3_000L) {
+                        fillerResolver.resolve(resolvedAniListId.takeIf { it > 0 }, aniListMalId)
+                    }.orEmpty()
+                }
                 val malSequentialDeferred = async {
                     if (!includeMalQuickMeta) return@async null
                     val mId = aniListMalId ?: return@async null
                     withTimeoutOrNull(4_500L) { malApiClient.fetchQuickMeta(mId) }
                 }
                 val zipResult = zipDeferred.await()
+                val fillerResult = fillerDeferred.await()
                 var malResult = malSequentialDeferred.await()
                 if (includeMalQuickMeta && aniListMalId == null && zipResult.malId != null && malResult == null) {
                     malResult = withTimeoutOrNull(3_000L) { malApiClient.fetchQuickMeta(zipResult.malId) }
                 }
-                Triple(zipResult, emptySet<Int>(), malResult)
+                Triple(zipResult, fillerResult, malResult)
             }
         }
 
@@ -828,7 +866,11 @@ class AniListGraphQlClient(
                 withTimeoutOrNull(2_800L) { aniZipClient.fetchMappings(aniListId) }
             } else null
         }
-        val fillerDeferred = async<Set<Int>?> { null }
+        val fillerDeferred = async<Set<Int>?> {
+            withTimeoutOrNull(4_000L) {
+                fillerResolver.resolve(aniListId, malId)
+            }
+        }
         val malMetaDeferred = async {
             if (malId != null && malId > 0 && base.anime.ageRating == "PG-13") {
                 withTimeoutOrNull(3_200L) { malApiClient.fetchQuickMeta(malId) }

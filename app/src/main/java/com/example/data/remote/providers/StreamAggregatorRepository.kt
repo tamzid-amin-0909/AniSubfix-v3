@@ -499,11 +499,15 @@ internal class StreamAggregatorRepository(
                     cachedDetail?.totalEpisodes ?: 0,
                     episodeNumber
                 ).coerceAtLeast(1)
+                val cachedAlId = animeId.removePrefix("al_").toIntOrNull()
+                    ?.takeIf { !animeId.startsWith("mal_") && it > 0 }
                 val freshFillers = cachedDetail?.episodes
                     ?.filter { it.isFiller }
                     ?.map { it.number }
                     ?.toSet()
                     ?.takeIf { it.isNotEmpty() }
+                    ?: aniListClient.peekFillerEpisodes(cachedAlId, cachedDetail?.malId ?: cached.response.malId)
+                        ?.takeIf { it.isNotEmpty() }
                     ?: cached.response.fillerEpisodes
                 val liveFilteredServers = cached.response.servers.filter { srv ->
                     if (srv.kind.equals("ondemand", ignoreCase = true)) {
@@ -556,6 +560,10 @@ internal class StreamAggregatorRepository(
         val checkedSubProviders = fastNativeIds.toMutableSet()
         val checkedDubProviders = (fastNativeIds - setOf("animeheaven", "hanime", "hstream", "hentaihaven")).toMutableSet()
         val miruroDone = AtomicBoolean(isRxOrHentai || (resolveMedia.anilistId <= 0 && (resolveMedia.malId ?: 0) <= 0))
+        val detailFillersInitial = detail?.episodes?.filter { it.isFiller }?.map { it.number }?.toSet().orEmpty()
+        var resolvedFillerEpisodes: Set<Int> = detailFillersInitial.ifEmpty {
+            aniListClient.peekFillerEpisodes(resolveMedia.anilistId, resolveMedia.malId).orEmpty()
+        }
 
         fun buildSnapshot(isResolutionComplete: Boolean): EpisodeStreamResponse {
             val miruroMatched = miruroDone.get() || ((resolveMedia.anilistId > 0 || (resolveMedia.malId ?: 0) > 0) &&
@@ -724,6 +732,12 @@ internal class StreamAggregatorRepository(
                 episodeNumber
             ).coerceAtLeast(1)
 
+            val resolvedFillers = if (resolvedFillerEpisodes.isNotEmpty()) {
+                resolvedFillerEpisodes
+            } else {
+                aniListClient.peekFillerEpisodes(resolveMedia.anilistId, resolveMedia.malId).orEmpty()
+            }
+
             return EpisodeStreamResponse(
                 animeId = animeId,
                 animeTitle = detail?.title ?: resolveMedia.titles.first(),
@@ -744,7 +758,7 @@ internal class StreamAggregatorRepository(
                 prevEpisodeNumber = if (episodeNumber > 1) episodeNumber - 1 else null,
                 nextEpisodeNumber = if (episodeNumber < totalEps) episodeNumber + 1 else null,
                 totalAvailableEpisodes = totalEps,
-                fillerEpisodes = detail?.episodes?.filter { it.isFiller }?.map { it.number }?.toSet().orEmpty(),
+                fillerEpisodes = resolvedFillers,
                 isResolutionComplete = isResolutionComplete
             )
         }
@@ -800,6 +814,28 @@ internal class StreamAggregatorRepository(
             val firstPlayableReady = CompletableDeferred<Unit>()
             val firstEmitted = AtomicBoolean(false)
             val allBackgroundDone = AtomicBoolean(false)
+
+            if (resolvedFillerEpisodes.isEmpty()) {
+                bgScope.launch {
+                    val fetched = withTimeoutOrNull(4_000L) {
+                        aniListClient.resolveFillerEpisodes(resolveMedia.anilistId, resolveMedia.malId)
+                    }.orEmpty()
+                    if (fetched.isNotEmpty()) {
+                        val updated = stateMutex.withLock {
+                            resolvedFillerEpisodes = fetched
+                            if (firstEmitted.get()) {
+                                buildSnapshot(isResolutionComplete = allBackgroundDone.get())
+                            } else {
+                                null
+                            }
+                        }
+                        if (updated != null) {
+                            episodeCache[cacheKey] = CachedEpisodeResult(updated, System.currentTimeMillis())
+                            onProgressiveUpdate(updated)
+                        }
+                    }
+                }
+            }
 
             val miruroJob: Job? = if (!isRxOrHentai && (resolveMedia.anilistId > 0 || (resolveMedia.malId ?: 0) > 0)) {
                 bgScope.launch {
@@ -1069,6 +1105,15 @@ internal class StreamAggregatorRepository(
                 }.awaitAll().filterNotNull().forEach { res ->
                     processAndMergeResult(res)
                 }
+            }
+        }
+
+        if (resolvedFillerEpisodes.isEmpty()) {
+            val fetched = withTimeoutOrNull(2_000L) {
+                aniListClient.resolveFillerEpisodes(resolveMedia.anilistId, resolveMedia.malId)
+            }.orEmpty()
+            if (fetched.isNotEmpty()) {
+                resolvedFillerEpisodes = fetched
             }
         }
 

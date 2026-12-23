@@ -80,6 +80,23 @@ class PipeClient(
     suspend fun resolveTitleId(anilistId: Int, malId: Int? = null): String? =
         title(anilistId, malId)?.id
 
+    /**
+     * Filler episode numbers reported by Miruro's catalog `canon_type` field (only exact `filler`
+     * rows, matching [isFillerEpisode]). Reuses cached title & episode lists and avoids extra play calls.
+     */
+    suspend fun getFillerEpisodes(anilistId: Int, malId: Int? = null): Set<Int> {
+        val resolvedTitle = title(anilistId, malId) ?: return emptySet()
+        val episodes = episodeList(resolvedTitle.id)
+        if (episodes.isEmpty()) return emptySet()
+        return episodes.mapNotNull { ep ->
+            if (isFillerEpisode(null, ep.canonType)) {
+                ep.number.toInt().takeIf { it > 0 && ep.number == it.toDouble() }
+            } else {
+                null
+            }
+        }.toSet()
+    }
+
     suspend fun getWatchPageUrl(
         anilistId: Int,
         malId: Int?,
