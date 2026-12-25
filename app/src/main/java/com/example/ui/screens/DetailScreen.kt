@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -196,9 +197,25 @@ fun DetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(320.dp)
+                            .clipToBounds()
                             .background(AniLabCard)
                     ) {
-                        val backdropUrl = anime.bannerKey.ifBlank { anime.posterKey }
+                        val rawBackdrop = anime.bannerKey.ifBlank { anime.posterKey }
+                        val backdropUrl = remember(anime.id, anime.malId, rawBackdrop) {
+                            com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
+                                animeId = anime.id,
+                                malId = anime.malId,
+                                candidate = rawBackdrop,
+                                isBanner = true
+                            ).ifBlank {
+                                com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
+                                    animeId = anime.id,
+                                    malId = anime.malId,
+                                    candidate = anime.posterKey,
+                                    isBanner = false
+                                )
+                            }
+                        }
                         LiquidMorphPosterImage(
                             posterKeyOrUrl = backdropUrl,
                             contentDescription = anime.title,

@@ -195,7 +195,7 @@ data class UserPreferences(
     val heroAutoSlideEnabled: Boolean = true,
     val paceImagesDuringScroll: Boolean = true,
     val imageCrossfadeEnabled: Boolean = true,
-    val imageDecodeConcurrency: Int = 2,
+    val imageDecodeConcurrency: Int = 1,
     val anilistAccessToken: String = "",
     val anilistUserId: Int = 0,
     val anilistUsername: String = "",
@@ -283,6 +283,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SHOW_HD_BADGE = booleanPreferencesKey("show_hd_badge")
         val SUMMON_RARITY_TITLES = stringPreferencesKey("summon_rarity_titles")
         val MIGRATED_MIXED_V119 = booleanPreferencesKey("migrated_mixed_v119")
+        val MIGRATED_DECODE_THREAD_1 = booleanPreferencesKey("migrated_decode_thread_1")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -364,7 +365,11 @@ class UserPreferencesRepository(private val context: Context) {
             heroAutoSlideEnabled = prefs[Keys.HERO_AUTO_SLIDE_ENABLED] ?: true,
             paceImagesDuringScroll = prefs[Keys.PACE_IMAGES_DURING_SCROLL] ?: true,
             imageCrossfadeEnabled = prefs[Keys.IMAGE_CROSSFADE_ENABLED] ?: true,
-            imageDecodeConcurrency = (prefs[Keys.IMAGE_DECODE_CONCURRENCY] ?: 2).coerceIn(1, 3),
+            imageDecodeConcurrency = if (prefs[Keys.MIGRATED_DECODE_THREAD_1] != true) {
+                1
+            } else {
+                (prefs[Keys.IMAGE_DECODE_CONCURRENCY] ?: 1).coerceIn(1, 3)
+            },
             anilistAccessToken = prefs[Keys.ANILIST_ACCESS_TOKEN].orEmpty(),
             anilistUserId = prefs[Keys.ANILIST_USER_ID] ?: 0,
             anilistUsername = prefs[Keys.ANILIST_USERNAME].orEmpty(),
@@ -600,7 +605,10 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setImageDecodeConcurrency(concurrency: Int) {
-        context.dataStore.edit { it[Keys.IMAGE_DECODE_CONCURRENCY] = concurrency.coerceIn(1, 3) }
+        context.dataStore.edit {
+            it[Keys.IMAGE_DECODE_CONCURRENCY] = concurrency.coerceIn(1, 3)
+            it[Keys.MIGRATED_DECODE_THREAD_1] = true
+        }
     }
 
     suspend fun applyPerformancePreset(preset: PerformancePreset) {
@@ -617,7 +625,8 @@ class UserPreferencesRepository(private val context: Context) {
                     prefs[Keys.HERO_AUTO_SLIDE_ENABLED] = true
                     prefs[Keys.PACE_IMAGES_DURING_SCROLL] = true
                     prefs[Keys.IMAGE_CROSSFADE_ENABLED] = true
-                    prefs[Keys.IMAGE_DECODE_CONCURRENCY] = 2
+                    prefs[Keys.IMAGE_DECODE_CONCURRENCY] = 1
+                    prefs[Keys.MIGRATED_DECODE_THREAD_1] = true
                 }
                 PerformancePreset.ULTRA_LITE -> {
                     prefs[Keys.REDUCE_ANIMATIONS] = true
@@ -767,14 +776,19 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     /**
-     * One-time migration for v1.1.9: switches existing users on MAL or AniList to MIXED once.
-     * After this flag is persisted, any future manual switch by the user is preserved.
+     * One-time migration for v1.1.9: switches existing users on MAL or AniList to MIXED once,
+     * and sets image decode concurrency back to 1 thread for smoother Home startup.
+     * After these flags are persisted, any future manual change by the user is preserved.
      */
     suspend fun ensureMigratedToMixedV119() {
         context.dataStore.edit { prefs ->
             if (prefs[Keys.MIGRATED_MIXED_V119] != true) {
                 prefs[Keys.CATALOG_SOURCE] = CatalogSource.MIXED.name
                 prefs[Keys.MIGRATED_MIXED_V119] = true
+            }
+            if (prefs[Keys.MIGRATED_DECODE_THREAD_1] != true) {
+                prefs[Keys.IMAGE_DECODE_CONCURRENCY] = 1
+                prefs[Keys.MIGRATED_DECODE_THREAD_1] = true
             }
         }
     }

@@ -151,8 +151,8 @@ class AniLabApplication : Application(), ImageLoaderFactory {
             .components {
                 add(AniLabImagePerfInterceptor(this@AniLabApplication))
             }
-            .bitmapFactoryMaxParallelism(4)
-            .fetcherDispatcher(Dispatchers.IO.limitedParallelism(6))
+            .bitmapFactoryMaxParallelism(2)
+            .fetcherDispatcher(Dispatchers.IO.limitedParallelism(4))
             .decoderDispatcher(Dispatchers.Default.limitedParallelism(3))
             .memoryCache {
                 MemoryCache.Builder(this)
@@ -173,6 +173,7 @@ class AniLabApplication : Application(), ImageLoaderFactory {
             .allowRgb565(!useHardwareBitmaps)
             .crossfade(false)
             .build()
+            .also { PosterResolver.markImageLoaderReady() }
     }
 
     override fun onCreate() {
@@ -184,10 +185,10 @@ class AniLabApplication : Application(), ImageLoaderFactory {
         com.example.data.remote.network.CloudflareClearanceStore.init(this, appScope)
         runCatching { com.anilili.data.AppGraph.ensureInit(this) }
             .onFailure { AniLabCrashReporter.recordHandledException("APP_GRAPH_INIT", it) }
-        // Warm welcome backdrop (only if onboarding pending) + DB/video caches off main thread
+        // Warm Coil ImageLoader, welcome backdrop (if onboarding pending), + DB/video caches off main thread
         appScope.launch {
+            val loader = Coil.imageLoader(this@AniLabApplication)
             if (!repository.hasCompletedOnboarding()) {
-                val loader = Coil.imageLoader(this@AniLabApplication)
                 val useHardwareBitmaps = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 val welcomeKey = PosterResolver.drawableMemoryCacheKey(
                     drawableResId = R.drawable.background_movie_welcome,

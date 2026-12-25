@@ -145,7 +145,10 @@ class HomeViewModel(
             repository.liveHomeFeedUpdates.collect { updatedFeed ->
                 val prefs = repository.preferencesFlow.first()
                 if (prefs.serverMode == ServerMode.NORMAL && !prefs.useTestApi) {
-                    feedResultState.value = Result.success(updatedFeed)
+                    val currentFeed = feedResultState.value?.getOrNull()
+                    if (repository.isHomeFeedDifferent(currentFeed, updatedFeed)) {
+                        feedResultState.value = Result.success(updatedFeed)
+                    }
                     isLoading.value = false
                 }
             }
@@ -159,7 +162,18 @@ class HomeViewModel(
 
     fun refresh(showSkeleton: Boolean = feedResultState.value == null) {
         viewModelScope.launch {
-            if (showSkeleton) {
+            if (feedResultState.value == null) {
+                val cached = repository.getCachedHomeFeedFast()
+                if (cached != null) {
+                    AniLabDiagnosticLogger.logHome(
+                        "HOME_ROOM_CACHE_HIT",
+                        "spotlight=${cached.spotlight.size} latest=${cached.latestEpisodes.size} trending=${cached.trending.size}"
+                    )
+                    feedResultState.value = Result.success(cached)
+                    isLoading.value = false
+                }
+            }
+            if (showSkeleton && feedResultState.value == null) {
                 isLoading.value = true
             }
             val startMs = System.nanoTime() / 1_000_000L
@@ -169,7 +183,9 @@ class HomeViewModel(
             if (currentGate == null || currentGate is RemoteGateResult.Blocked) {
                 val reEvaluated = repository.evaluateStartupGate(forceRefresh = true)
                 if (reEvaluated is RemoteGateResult.Blocked) {
-                    feedResultState.value = Result.failure(IllegalStateException(reEvaluated.reason))
+                    if (feedResultState.value?.isSuccess != true) {
+                        feedResultState.value = Result.failure(IllegalStateException(reEvaluated.reason))
+                    }
                     isLoading.value = false
                     return@launch
                 }
@@ -191,18 +207,25 @@ class HomeViewModel(
                 feed
             }
             val elapsedMs = (System.nanoTime() / 1_000_000L) - startMs
+            val currentFeed = feedResultState.value?.getOrNull()
             result.onSuccess { feed ->
+                val changed = repository.isHomeFeedDifferent(currentFeed, feed)
                 AniLabDiagnosticLogger.logHome(
                     "HOME_LOAD_OK",
-                    "elapsed=${elapsedMs}ms spotlight=${feed.spotlight.size} latest=${feed.latestEpisodes.size} trending=${feed.trending.size} airing=${feed.topAiring.size} movies=${feed.popularMovies.size}"
+                    "elapsed=${elapsedMs}ms changed=$changed spotlight=${feed.spotlight.size} latest=${feed.latestEpisodes.size} trending=${feed.trending.size} airing=${feed.topAiring.size} movies=${feed.popularMovies.size}"
                 )
+                if (changed || feedResultState.value?.isSuccess != true) {
+                    feedResultState.value = Result.success(feed)
+                }
             }.onFailure { err ->
                 AniLabDiagnosticLogger.logHome(
                     "HOME_LOAD_ERROR",
                     "elapsed=${elapsedMs}ms error=${err.message}"
                 )
+                if (currentFeed == null) {
+                    feedResultState.value = Result.failure(err)
+                }
             }
-            feedResultState.value = result
             isLoading.value = false
         }
     }

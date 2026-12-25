@@ -410,8 +410,11 @@ private fun MyListPosterTile(
         .testTag("watchlist_item_${entry.animeId}")
 
     Box(modifier = baseModifier) {
+        val effectivePoster = remember(entry.animeId, entry.posterKey) {
+            com.example.ui.components.PosterResolver.resolvePreferredImageUrl(entry.animeId, null, entry.posterKey, isBanner = false)
+        }
         AsyncPosterImage(
-            posterKeyOrUrl = entry.posterKey,
+            posterKeyOrUrl = effectivePoster,
             contentDescription = entry.title,
             modifier = Modifier.fillMaxSize(),
             targetWidthPx = 225,
@@ -550,8 +553,11 @@ private fun DownloadAnimeGroupCard(
                     }),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val effectivePoster = remember(first.animeId, first.posterKey) {
+                    com.example.ui.components.PosterResolver.resolvePreferredImageUrl(first.animeId, null, first.posterKey, isBanner = false)
+                }
                 AsyncPosterImage(
-                    posterKeyOrUrl = first.posterKey,
+                    posterKeyOrUrl = effectivePoster,
                     contentDescription = first.animeTitle,
                     modifier = Modifier
                         .width(64.dp)

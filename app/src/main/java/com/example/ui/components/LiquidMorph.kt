@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -219,25 +220,42 @@ fun LiquidMorphPosterImage(
         val nextBitmap = loadedDrawable?.toSafeBitmap() ?: return@LaunchedEffect
         val existing = currentFrame
 
-        if (existing != null &&
+        val useShaderMorph = existing != null &&
             morphStyle != MorphStyle.OFF &&
             posterMorphAllowed &&
             LiquidMorphMath.shouldMorphImageChange(existing.key, finalKey) &&
             !reduceAnimations
-        ) {
-            previousFrame = existing
-            currentFrame = LoadedPosterFrame(finalKey, nextBitmap)
-            morphActive = true
-            morphProgress.snapTo(0f)
-            morphProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = durationMs.coerceIn(MorphStyle.MIN_DURATION_MS, MorphStyle.MAX_DURATION_MS),
-                    easing = LinearEasing
+        val useSmoothTransform = existing != null &&
+            !useShaderMorph &&
+            LiquidMorphMath.shouldMorphImageChange(existing.key, finalKey) &&
+            !reduceAnimations
+
+        if (useShaderMorph || useSmoothTransform) {
+            try {
+                morphProgress.snapTo(0f)
+                previousFrame = existing
+                currentFrame = LoadedPosterFrame(finalKey, nextBitmap)
+                morphActive = true
+                // Wait 1 second holding the previous image before transforming
+                kotlinx.coroutines.delay(1000L)
+                morphProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = if (useShaderMorph) {
+                        tween(
+                            durationMillis = durationMs.coerceIn(MorphStyle.MIN_DURATION_MS, MorphStyle.MAX_DURATION_MS),
+                            easing = LinearEasing
+                        )
+                    } else {
+                        tween(
+                            durationMillis = 260,
+                            easing = KineMasterTransformEasing
+                        )
+                    }
                 )
-            )
-            morphActive = false
-            previousFrame = null
+            } finally {
+                morphActive = false
+                previousFrame = null
+            }
         } else {
             previousFrame = null
             currentFrame = LoadedPosterFrame(finalKey, nextBitmap)
@@ -248,13 +266,15 @@ fun LiquidMorphPosterImage(
 
     val activePrev = previousFrame
     val activeCurr = currentFrame
+    val showShaderMorph = morphActive && activePrev != null && morphStyle != MorphStyle.OFF && posterMorphAllowed && morphProgress.value < 0.999f
+    val showSmoothTransform = morphActive && activePrev != null && !(morphStyle != MorphStyle.OFF && posterMorphAllowed)
 
-    Box(modifier = modifier.background(AniLabCard)) {
+    Box(modifier = modifier.clipToBounds().background(AniLabCard)) {
         when {
             activeCurr == null -> {
                 Box(modifier = Modifier.fillMaxSize().background(AniLabCard))
             }
-            morphActive && activePrev != null && morphStyle != MorphStyle.OFF && morphProgress.value < 0.999f -> {
+            showShaderMorph && activePrev != null -> {
                 MorphImagePairCanvas(
                     prevBitmap = activePrev.bitmap,
                     nextBitmap = activeCurr.bitmap,
@@ -262,6 +282,16 @@ fun LiquidMorphPosterImage(
                     morphStyle = morphStyle,
                     intensity = intensity,
                     showEdgeGlow = showEdgeGlow,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            showSmoothTransform && activePrev != null -> {
+                SmoothTransformImagePair(
+                    prevBitmap = activePrev.bitmap,
+                    nextBitmap = activeCurr.bitmap,
+                    progressProvider = { morphProgress.value },
+                    contentDescription = contentDescription,
+                    contentScale = contentScale,
                     modifier = Modifier.fillMaxSize()
                 )
             }

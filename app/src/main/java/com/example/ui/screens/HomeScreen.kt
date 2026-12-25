@@ -204,28 +204,19 @@ fun HomeScreen(
                     personalizedSuggestions = rawFeed.personalizedSuggestions.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) }
                 )
             }
-            val shufflePool = remember(feed) {
-                val combined = buildList {
-                    addAll(feed.spotlight)
-                    addAll(feed.trending)
-                    addAll(feed.topTvSeries)
-                    addAll(feed.topAiring)
-                    addAll(feed.seasonalAnime)
-                    addAll(feed.latestEpisodes)
-                    addAll(feed.top100Mal)
-                    addAll(feed.popularMovies)
-                    addAll(feed.topUpcoming)
-                    addAll(feed.topOva)
-                    addAll(feed.topSpecials)
-                    addAll(feed.personalizedSuggestions)
+            val hasAnyShuffleSource = feed.spotlight.isNotEmpty() ||
+                feed.trending.isNotEmpty() ||
+                feed.topTvSeries.isNotEmpty() ||
+                feed.latestEpisodes.isNotEmpty() ||
+                feed.topAiring.isNotEmpty() ||
+                feed.seasonalAnime.isNotEmpty() ||
+                feed.popularMovies.isNotEmpty()
+            val shufflePool = remember(feed, shuffleSession.isOpen) {
+                if (!shuffleSession.isOpen) {
+                    emptyList()
+                } else {
+                    buildHomeShufflePool(feed)
                 }
-                combined
-                    .filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) }
-                    .distinctBy { item ->
-                        val malId = item.malId
-                        if (malId != null && malId > 0) "mal:$malId"
-                        else "id:${item.id}"
-                    }
             }
             val isFeedEmpty = feed.spotlight.isEmpty() &&
                 feed.trending.isEmpty() &&
@@ -507,9 +498,9 @@ fun HomeScreen(
                     }
                     }
 
-                    if (shufflePool.isNotEmpty() && !shuffleSession.isOpen) {
+                    if (hasAnyShuffleSource && !shuffleSession.isOpen) {
                         ShuffleFloatingButton(
-                            onClick = { viewModel.openShuffleOverlay(shufflePool) },
+                            onClick = { viewModel.openShuffleOverlay(buildHomeShufflePool(feed)) },
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 18.dp, bottom = bottomChromePadding + 14.dp)
@@ -936,6 +927,30 @@ private fun hasValidHomeImageValue(raw: String): Boolean {
 }
 
 private fun hasValidHomePoster(item: AnimeItem): Boolean = hasValidHomeImageValue(item.posterKey)
+
+private fun buildHomeShufflePool(feed: com.example.data.model.HomeFeedResponse): List<AnimeItem> {
+    val combined = buildList {
+        addAll(feed.spotlight)
+        addAll(feed.trending)
+        addAll(feed.topTvSeries)
+        addAll(feed.topAiring)
+        addAll(feed.seasonalAnime)
+        addAll(feed.latestEpisodes)
+        addAll(feed.top100Mal)
+        addAll(feed.popularMovies)
+        addAll(feed.topUpcoming)
+        addAll(feed.topOva)
+        addAll(feed.topSpecials)
+        addAll(feed.personalizedSuggestions)
+    }
+    return combined
+        .filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) }
+        .distinctBy { item ->
+            val malId = item.malId
+            if (malId != null && malId > 0) "mal:$malId"
+            else "id:${item.id}"
+        }
+}
 
 @Composable
 private fun HorizontalPosterRow(

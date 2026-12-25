@@ -768,6 +768,22 @@ class AniListGraphQlClient(
             },
             malId = detail.malId ?: malMeta?.malId ?: aniListMalId
         )
+        val zipPosterFast = aniZip.posterUrl?.takeIf { it.isNotBlank() }
+        val zipBannerFast = aniZip.fanartUrl?.takeIf { it.isNotBlank() }
+            ?: aniZip.bannerUrl?.takeIf { it.isNotBlank() }
+        val effectiveMalId = detail.malId ?: malMeta?.malId ?: aniListMalId
+        if (zipPosterFast != null) {
+            com.example.ui.components.PosterResolver.recordLastPoster(detail.id, effectiveMalId, zipPosterFast, isPriority = true)
+            com.example.ui.components.PosterResolver.recordLastPoster(animeId, effectiveMalId, zipPosterFast, isPriority = true)
+        } else {
+            com.example.ui.components.PosterResolver.recordLastPoster(detail.id, effectiveMalId, detail.posterKey, isPriority = false)
+        }
+        if (zipBannerFast != null) {
+            com.example.ui.components.PosterResolver.recordLastBanner(detail.id, effectiveMalId, zipBannerFast, isPriority = true)
+            com.example.ui.components.PosterResolver.recordLastBanner(animeId, effectiveMalId, zipBannerFast, isPriority = true)
+        } else {
+            com.example.ui.components.PosterResolver.recordLastBanner(detail.id, effectiveMalId, detail.bannerKey, isPriority = false)
+        }
         AniListMapper.updateSummary(detail.toSummary())
         val related = (rich.recommendations + rich.relations)
             .distinctBy { it.id }
@@ -954,6 +970,15 @@ class AniListGraphQlClient(
         val zipPoster = zip?.posterUrl?.takeIf { it.isNotBlank() }
         val zipBanner = zip?.fanartUrl?.takeIf { it.isNotBlank() }
             ?: zip?.bannerUrl?.takeIf { it.isNotBlank() }
+
+        if (zipPoster != null) {
+            com.example.ui.components.PosterResolver.recordLastPoster(animeId, malId, zipPoster, isPriority = true)
+            com.example.ui.components.PosterResolver.recordLastPoster(base.anime.id, malId, zipPoster, isPriority = true)
+        }
+        if (zipBanner != null) {
+            com.example.ui.components.PosterResolver.recordLastBanner(animeId, malId, zipBanner, isPriority = true)
+            com.example.ui.components.PosterResolver.recordLastBanner(base.anime.id, malId, zipBanner, isPriority = true)
+        }
 
         var nextDetail = base.anime.copy(
             episodes = updatedEpisodes,

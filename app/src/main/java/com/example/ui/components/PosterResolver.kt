@@ -1,19 +1,34 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -28,11 +43,22 @@ import coil.size.Scale
 import coil.size.Size
 import com.example.R
 import com.example.util.AniLabPerfConfig
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.delay
 
 object PosterResolver {
     @Volatile
     var dynamicAssetHost: String = ""
         private set
+
+    @Volatile
+    private var imageLoaderReady: Boolean = false
+
+    fun markImageLoaderReady() {
+        imageLoaderReady = true
+    }
+
+    fun isImageLoaderReady(): Boolean = imageLoaderReady
 
     private val loadedImageKeys = object : LinkedHashMap<String, Boolean>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 800
@@ -51,6 +77,134 @@ object PosterResolver {
             loadedImageKeys.containsKey(key)
         }
     }
+
+    private const val LAST_IMAGE_PREFS = "anilab_last_images"
+    private const val PREFIX_POSTER = "p:"
+    private const val PREFIX_BANNER = "b:"
+    private data class CachedImageEntry(val url: String, val isPriority: Boolean)
+
+    @Volatile
+    private var lastImagePrefs: SharedPreferences? = null
+    @Volatile
+    private var lastImageInitialized: Boolean = false
+    private val lastPosterCache = ConcurrentHashMap<String, CachedImageEntry>()
+    private val lastBannerCache = ConcurrentHashMap<String, CachedImageEntry>()
+
+    fun initLastImageCache(context: Context) {
+        if (lastImageInitialized) return
+        synchronized(this) {
+            if (lastImageInitialized) return
+            val prefs = context.applicationContext.getSharedPreferences(LAST_IMAGE_PREFS, Context.MODE_PRIVATE)
+            lastImagePrefs = prefs
+            runCatching {
+                prefs.all.forEach { (k, v) ->
+                    val raw = v as? String ?: return@forEach
+                    val sep = raw.indexOf('|')
+                    if (sep != 1) return@forEach
+                    val isPrio = raw[0] == '1'
+                    val url = raw.substring(2).trim()
+                    if (!isRemoteUrl(url)) return@forEach
+                    when {
+                        k.startsWith(PREFIX_POSTER) -> lastPosterCache[k.removePrefix(PREFIX_POSTER)] = CachedImageEntry(url, isPrio)
+                        k.startsWith(PREFIX_BANNER) -> lastBannerCache[k.removePrefix(PREFIX_BANNER)] = CachedImageEntry(url, isPrio)
+                    }
+                }
+            }
+            lastImageInitialized = true
+        }
+    }
+
+    fun isAniZipArtworkUrl(url: String?): Boolean {
+        val clean = url?.trim()?.lowercase().orEmpty()
+        if (clean.isEmpty()) return false
+        return clean.contains("thetvdb.com") ||
+            clean.contains("fanart.tv") ||
+            clean.contains("tmdb.org") ||
+            clean.contains("artworks") ||
+            clean.contains("ani.zip") ||
+            clean.contains("kitsu.app") ||
+            clean.contains("kitsu.io")
+    }
+
+    private fun recordImage(
+        map: ConcurrentHashMap<String, CachedImageEntry>,
+        prefPrefix: String,
+        animeId: String,
+        malId: Int?,
+        url: String?,
+        isPriority: Boolean
+    ) {
+        val cleanUrl = url?.trim().orEmpty()
+        if (!isRemoteUrl(cleanUrl)) return
+        val effectivePriority = isPriority || isAniZipArtworkUrl(cleanUrl)
+        val keys = buildList {
+            if (animeId.isNotBlank()) add("id:$animeId")
+            if (malId != null && malId > 0) add("mal:$malId")
+        }
+        if (keys.isEmpty()) return
+
+        var editor: SharedPreferences.Editor? = null
+        val encoded = "${if (effectivePriority) '1' else '0'}|$cleanUrl"
+        keys.forEach { key ->
+            val existing = map[key]
+            // Preserve priority (ani.zip) artwork; never let a lower-priority source downgrade it.
+            if (existing != null && existing.isPriority && !effectivePriority) return@forEach
+            if (existing?.url == cleanUrl && existing.isPriority == effectivePriority) return@forEach
+            map[key] = CachedImageEntry(cleanUrl, effectivePriority)
+            lastImagePrefs?.let { prefs ->
+                if (editor == null) editor = prefs.edit()
+                editor?.putString("$prefPrefix$key", encoded)
+            }
+        }
+        editor?.apply()
+    }
+
+    fun recordLastPoster(animeId: String, malId: Int?, url: String?, isPriority: Boolean = false) {
+        recordImage(lastPosterCache, PREFIX_POSTER, animeId, malId, url, isPriority)
+    }
+
+    fun recordLastBanner(animeId: String, malId: Int?, url: String?, isPriority: Boolean = false) {
+        recordImage(lastBannerCache, PREFIX_BANNER, animeId, malId, url, isPriority)
+    }
+
+    private fun peekImage(
+        map: ConcurrentHashMap<String, CachedImageEntry>,
+        animeId: String,
+        malId: Int?
+    ): CachedImageEntry? {
+        val byId = animeId.takeIf { it.isNotBlank() }?.let { map["id:$it"] }
+        val byMal = malId?.takeIf { it > 0 }?.let { map["mal:$it"] }
+        return when {
+            byId != null && byId.isPriority -> byId
+            byMal != null && byMal.isPriority -> byMal
+            else -> byId ?: byMal
+        }
+    }
+
+    fun peekLastPoster(animeId: String, malId: Int? = null): String? =
+        peekImage(lastPosterCache, animeId, malId)?.url
+
+    fun peekLastBanner(animeId: String, malId: Int? = null): String? =
+        peekImage(lastBannerCache, animeId, malId)?.url
+
+    fun resolvePreferredImageUrl(
+        animeId: String,
+        malId: Int?,
+        candidate: String,
+        isBanner: Boolean
+    ): String {
+        val clean = candidate.trim()
+        val cached = peekImage(if (isBanner) lastBannerCache else lastPosterCache, animeId, malId)
+        if (cached != null) {
+            // If cached image is priority (ani.zip) or candidate is empty, always prefer cached.
+            if (cached.isPriority && !isAniZipArtworkUrl(clean)) return cached.url
+            if (clean.isBlank()) return cached.url
+        }
+        return clean
+    }
+
+    fun isLastImagePriority(animeId: String, malId: Int?, isBanner: Boolean): Boolean =
+        peekImage(if (isBanner) lastBannerCache else lastPosterCache, animeId, malId)?.isPriority == true
 
     fun setDynamicAssetHost(hostOrUrl: String?) {
         val raw = hostOrUrl?.trim().orEmpty()
@@ -174,9 +328,70 @@ fun TrackImageScrollPacing(state: LazyGridState) = Unit
 @Composable
 fun TrackImageScrollPacing(state: ScrollState) = Unit
 
+internal val KineMasterTransformEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+
+/**
+ * Shared KineMaster-style fast smooth image transform:
+ * Keeps the previous image fully opaque while gently drifting outward (1.00 -> 1.03x)
+ * and dissolves the new image over top (alpha 0 -> 1, scale 1.045 -> 1.00x) using GPU layers
+ * only so there is zero dark dip, zero gray flash, and zero per-frame recomposition.
+ */
+@Composable
+fun SmoothTransformImagePair(
+    prevBitmap: Bitmap,
+    nextBitmap: Bitmap,
+    progressProvider: () -> Float,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    if (prevBitmap.isRecycled && nextBitmap.isRecycled) return
+    val prevImage = remember(prevBitmap) {
+        if (!prevBitmap.isRecycled) prevBitmap.asImageBitmap() else null
+    }
+    val nextImage = remember(nextBitmap) {
+        if (!nextBitmap.isRecycled) nextBitmap.asImageBitmap() else null
+    }
+    Box(modifier = modifier.clipToBounds()) {
+        if (prevImage != null) {
+            Image(
+                bitmap = prevImage,
+                contentDescription = null,
+                contentScale = contentScale,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = progressProvider().coerceIn(0f, 1f)
+                        val s = 1f + 0.03f * p
+                        scaleX = s
+                        scaleY = s
+                        alpha = 1f
+                    }
+            )
+        }
+        if (nextImage != null) {
+            Image(
+                bitmap = nextImage,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = progressProvider().coerceIn(0f, 1f)
+                        val s = 1.045f - 0.045f * p
+                        scaleX = s
+                        scaleY = s
+                        alpha = p
+                    }
+            )
+        }
+    }
+}
+
 /**
  * Decodes local raster drawables OR remote HTTP/HTTPS posters asynchronously using configured
- * bitmap mode, scaled resolution, hardware layers, and optional crossfade.
+ * bitmap mode, scaled resolution, hardware layers, and smooth KineMaster-style previous-to-new
+ * image transforms whenever a source URL changes.
  */
 @Composable
 fun AsyncPosterImage(
@@ -193,6 +408,7 @@ fun AsyncPosterImage(
 ) {
     val context = LocalContext.current
     val perfSignature = LocalPerfSignature.current
+    val reduceAnimations = LocalReduceAnimations.current
     val candidates = remember(posterKeyOrUrl, fallbackKeyOrUrl) {
         buildList {
             val primary = posterKeyOrUrl.trim()
@@ -210,6 +426,36 @@ fun AsyncPosterImage(
     var candidateIndex by remember(candidates) { mutableIntStateOf(0) }
     val activeKey = candidates.getOrNull(candidateIndex).orEmpty()
     val isRemote = PosterResolver.isRemoteUrl(activeKey)
+
+    // Keep last decoded frame alive across URL/source swaps so the previous image smoothly
+    // transforms into the new image instead of flashing gray or cutting harshly.
+    var displayedKey by remember { mutableStateOf<String?>(null) }
+    var displayedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var outgoingBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var transformActive by remember { mutableStateOf(false) }
+    var transformSeq by remember { mutableIntStateOf(0) }
+    val transformProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(transformSeq) {
+        if (transformSeq <= 0) return@LaunchedEffect
+        try {
+            transformProgress.snapTo(0f)
+            // Wait 1 second showing the previous image steadily before transforming
+            delay(1000L)
+            transformProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 240,
+                    easing = KineMasterTransformEasing
+                )
+            )
+        } finally {
+            transformActive = false
+            outgoingBitmap = null
+            transformProgress.snapTo(0f)
+        }
+    }
+
     val request = remember(activeKey, isRemote, targetWidthPx, targetHeightPx, scale, precision, crossfadeEnabled, perfSignature, context) {
         val imageData = PosterResolver.resolveImageData(activeKey)
         val useOriginal = AniLabPerfConfig.isOriginalPosterQuality()
@@ -234,19 +480,28 @@ fun AsyncPosterImage(
                 bitmapModeTag = AniLabPerfConfig.bitmapMode.tag
             )
         }
-        val inMemory = runCatching {
-            Coil.imageLoader(context).memoryCache?.get(MemoryCache.Key(memCacheKey)) != null
-        }.getOrDefault(false)
-        val alreadyLoadedOnce = inMemory || PosterResolver.hasLoadedImage(activeKey)
-        val crossfadeMs = if (!alreadyLoadedOnce && crossfadeEnabled && AniLabPerfConfig.imageCrossfadeEnabled && !AniLabPerfConfig.reduceAnimations) 100 else 0
+        val alreadyTracked = PosterResolver.hasLoadedImage(activeKey)
+        val inMemory = if (!alreadyTracked && PosterResolver.isImageLoaderReady()) {
+            runCatching {
+                Coil.imageLoader(context).memoryCache?.get(MemoryCache.Key(memCacheKey)) != null
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        val hasDisplayedPrev = displayedBitmap != null && displayedBitmap?.isRecycled == false
+        val alreadyLoadedOnce = alreadyTracked || inMemory
+        val crossfadeMs = if (!hasDisplayedPrev && !alreadyLoadedOnce && crossfadeEnabled && AniLabPerfConfig.imageCrossfadeEnabled && !AniLabPerfConfig.reduceAnimations) {
+            140
+        } else {
+            0
+        }
         ImageRequest.Builder(context)
             .data(imageData)
             .memoryCacheKey(memCacheKey)
             .apply {
-                if (inMemory) {
-                    placeholderMemoryCacheKey(memCacheKey)
-                } else if (!alreadyLoadedOnce) {
-                    placeholder(PosterPlaceholderDrawable)
+                when {
+                    inMemory -> placeholderMemoryCacheKey(memCacheKey)
+                    !hasDisplayedPrev && !alreadyLoadedOnce -> placeholder(PosterPlaceholderDrawable)
                 }
                 if (useOriginal) {
                     size(Size.ORIGINAL)
@@ -263,30 +518,83 @@ fun AsyncPosterImage(
             .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
             .apply {
-                if (isRemote) {
-                    error(PosterPlaceholderDrawable)
-                } else {
-                    error(R.drawable.img_anime_crimson)
+                if (!hasDisplayedPrev) {
+                    if (isRemote) {
+                        error(PosterPlaceholderDrawable)
+                    } else {
+                        error(R.drawable.img_anime_crimson)
+                    }
                 }
             }
             .crossfade(crossfadeMs)
             .build()
     }
 
-    AsyncImage(
-        model = request,
-        contentDescription = contentDescription,
-        modifier = modifier,
-        contentScale = contentScale,
-        onSuccess = {
-            PosterResolver.markImageLoaded(activeKey)
-        },
-        onError = {
-            if (candidateIndex + 1 < candidates.size) {
-                candidateIndex += 1
-            }
+    val activePrev = outgoingBitmap?.takeIf { !it.isRecycled }
+    val activeCurr = displayedBitmap?.takeIf { !it.isRecycled }
+    val isTransforming = transformActive && activePrev != null && activeCurr != null
+
+    Box(modifier = modifier.clipToBounds()) {
+        // Hold previous image steadily underneath while a replacement source loads
+        if (!isTransforming && activeCurr != null && displayedKey != activeKey) {
+            val holdImage = remember(activeCurr) { activeCurr.asImageBitmap() }
+            Image(
+                bitmap = holdImage,
+                contentDescription = null,
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize()
+            )
         }
-    )
+
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = if (isTransforming) 0f else 1f
+                },
+            contentScale = contentScale,
+            onSuccess = { state ->
+                PosterResolver.markImageLoaded(activeKey)
+                val nextBmp = (state.result.drawable as? BitmapDrawable)?.bitmap
+                    ?.takeIf { !it.isRecycled }
+                val prevBmp = displayedBitmap?.takeIf { !it.isRecycled }
+                val prevKey = displayedKey
+                if (nextBmp != null &&
+                    prevBmp != null &&
+                    prevKey != null &&
+                    prevKey != activeKey &&
+                    !reduceAnimations
+                ) {
+                    outgoingBitmap = prevBmp
+                    displayedBitmap = nextBmp
+                    displayedKey = activeKey
+                    transformActive = true
+                    transformSeq += 1
+                } else {
+                    displayedBitmap = nextBmp
+                    displayedKey = activeKey
+                }
+            },
+            onError = {
+                if (candidateIndex + 1 < candidates.size) {
+                    candidateIndex += 1
+                }
+            }
+        )
+
+        if (isTransforming && activePrev != null && activeCurr != null) {
+            SmoothTransformImagePair(
+                prevBitmap = activePrev,
+                nextBitmap = activeCurr,
+                progressProvider = { transformProgress.value },
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
 }
 
 /**

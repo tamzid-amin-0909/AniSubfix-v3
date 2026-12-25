@@ -228,10 +228,162 @@ class AniLabRepository(context: Context) {
     private var cachedNormalHomeFeed: HomeFeedResponse? = null
 
     @Volatile
+    private var lastGoodMixedMal: HomeFeedResponse? = null
+
+    @Volatile
+    private var lastGoodMixedAni: HomeFeedResponse? = null
+
+    private val lastCachedBySource = java.util.concurrent.ConcurrentHashMap<CatalogSource, HomeFeedResponse>()
+    private val homeFeedFetchMutex = Mutex()
+
+    @Volatile
     private var cachedContinueWatching: List<WatchProgressEntity> = emptyList()
 
     @Volatile
     private var cachedWatchlistIds: Set<String> = emptySet()
+
+    private fun homeCacheKey(source: CatalogSource): String =
+        "home_${source.name.lowercase(Locale.US)}"
+
+    private fun indexFeedSummaries(feed: HomeFeedResponse) {
+        feed.spotlight.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.trending.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.latestEpisodes.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.topAiring.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.popularMovies.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.top100Mal.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.topTvSeries.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.seasonalAnime.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.topUpcoming.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.topOva.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.topSpecials.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.personalizedSuggestions.forEach(AniListMapper::cacheSummaryIfAbsent)
+    }
+
+    private fun isSubstantialHomeFeed(feed: HomeFeedResponse?): Boolean {
+        if (feed == null) return false
+        return feed.spotlight.isNotEmpty() ||
+            feed.trending.isNotEmpty() ||
+            feed.latestEpisodes.isNotEmpty() ||
+            feed.topTvSeries.isNotEmpty() ||
+            feed.seasonalAnime.isNotEmpty() ||
+            feed.popularMovies.isNotEmpty()
+    }
+
+    private fun mergePreservingMissingSections(
+        previous: HomeFeedResponse?,
+        fresh: HomeFeedResponse
+    ): HomeFeedResponse {
+        if (previous == null) return fresh
+        return fresh.copy(
+            spotlight = fresh.spotlight.ifEmpty { previous.spotlight },
+            trending = fresh.trending.ifEmpty { previous.trending },
+            latestEpisodes = fresh.latestEpisodes.ifEmpty { previous.latestEpisodes },
+            topAiring = fresh.topAiring.ifEmpty { previous.topAiring },
+            popularMovies = fresh.popularMovies.ifEmpty { previous.popularMovies },
+            top100Mal = fresh.top100Mal.ifEmpty { previous.top100Mal },
+            topTvSeries = fresh.topTvSeries.ifEmpty { previous.topTvSeries },
+            seasonalAnime = fresh.seasonalAnime.ifEmpty { previous.seasonalAnime },
+            seasonalTitle = fresh.seasonalTitle.ifBlank { previous.seasonalTitle },
+            topUpcoming = fresh.topUpcoming.ifEmpty { previous.topUpcoming },
+            topOva = fresh.topOva.ifEmpty { previous.topOva },
+            topSpecials = fresh.topSpecials.ifEmpty { previous.topSpecials },
+            personalizedSuggestions = fresh.personalizedSuggestions.ifEmpty { previous.personalizedSuggestions },
+            genres = fresh.genres.ifEmpty { previous.genres },
+            serverTimestamp = fresh.serverTimestamp.ifBlank { previous.serverTimestamp }
+        )
+    }
+
+    private fun listSignature(items: List<AnimeItem>): List<String> =
+        items.map { "${it.id}|${it.posterKey}|${it.bannerKey}|${it.rating}|${it.subEpisodes}|${it.dubEpisodes}" }
+
+    fun isHomeFeedDifferent(old: HomeFeedResponse?, fresh: HomeFeedResponse): Boolean {
+        if (old == null) return true
+        return old.seasonalTitle != fresh.seasonalTitle ||
+            old.genres != fresh.genres ||
+            listSignature(old.spotlight) != listSignature(fresh.spotlight) ||
+            listSignature(old.trending) != listSignature(fresh.trending) ||
+            listSignature(old.latestEpisodes) != listSignature(fresh.latestEpisodes) ||
+            listSignature(old.topAiring) != listSignature(fresh.topAiring) ||
+            listSignature(old.popularMovies) != listSignature(fresh.popularMovies) ||
+            listSignature(old.top100Mal) != listSignature(fresh.top100Mal) ||
+            listSignature(old.topTvSeries) != listSignature(fresh.topTvSeries) ||
+            listSignature(old.seasonalAnime) != listSignature(fresh.seasonalAnime) ||
+            listSignature(old.topUpcoming) != listSignature(fresh.topUpcoming) ||
+            listSignature(old.topOva) != listSignature(fresh.topOva) ||
+            listSignature(old.topSpecials) != listSignature(fresh.topSpecials) ||
+            listSignature(old.personalizedSuggestions) != listSignature(fresh.personalizedSuggestions)
+    }
+
+    private suspend fun hydrateMixedSourceSnapshotsFromRoom() {
+        if (lastGoodMixedMal == null) {
+            runCatching {
+                dao.getCachedHomeFeed(MIXED_MAL_CACHE_KEY)?.let { entity ->
+                    homeFeedAdapter.fromJson(entity.responseJson)?.takeIf(::isSubstantialHomeFeed)?.let {
+                        lastGoodMixedMal = it
+                    }
+                }
+            }
+        }
+        if (lastGoodMixedAni == null) {
+            runCatching {
+                dao.getCachedHomeFeed(MIXED_ANI_CACHE_KEY)?.let { entity ->
+                    homeFeedAdapter.fromJson(entity.responseJson)?.takeIf(::isSubstantialHomeFeed)?.let {
+                        lastGoodMixedAni = it
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun loadCachedHomeFeedFromRoom(source: CatalogSource): HomeFeedResponse? {
+        if (source == CatalogSource.MIXED) {
+            hydrateMixedSourceSnapshotsFromRoom()
+        }
+        lastCachedBySource[source]?.let { existing ->
+            if (isSubstantialHomeFeed(existing)) return existing
+        }
+        val key = homeCacheKey(source)
+        val persisted = runCatching { dao.getCachedHomeFeed(key) }.getOrNull()
+            ?: if (source == CatalogSource.MIXED) {
+                runCatching { dao.getCachedHomeFeed(HOME_CACHE_KEY) }.getOrNull()
+            } else {
+                null
+            }
+        val parsed = persisted?.let {
+            runCatching { homeFeedAdapter.fromJson(it.responseJson) }.getOrNull()
+        }?.takeIf(::isSubstantialHomeFeed)
+            ?.let(::filterHomeFeedImages)
+
+        if (parsed != null) {
+            indexFeedSummaries(parsed)
+            lastCachedBySource[source] = parsed
+            if (cachedNormalHomeFeed == null && isLiveNormalMode()) {
+                cachedNormalHomeFeed = parsed
+            }
+        } else if (source == CatalogSource.MIXED && (lastGoodMixedMal != null || lastGoodMixedAni != null)) {
+            val rebuilt = mergeMixedHomeFeeds(lastGoodMixedMal, lastGoodMixedAni)
+                ?.takeIf(::isSubstantialHomeFeed)
+            if (rebuilt != null) {
+                indexFeedSummaries(rebuilt)
+                lastCachedBySource[source] = rebuilt
+                if (cachedNormalHomeFeed == null && isLiveNormalMode()) {
+                    cachedNormalHomeFeed = rebuilt
+                }
+                return rebuilt
+            }
+        }
+        return parsed
+    }
+
+    suspend fun getCachedHomeFeedFast(): HomeFeedResponse? = withContext(Dispatchers.IO) {
+        if (!isLiveNormalMode()) {
+            return@withContext peekCachedHomeFeed()
+        }
+        val prefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrNull() ?: return@withContext peekCachedHomeFeed()
+        if (prefs.serverMode != ServerMode.NORMAL || prefs.useTestApi) return@withContext null
+        loadCachedHomeFeedFromRoom(prefs.catalogSource) ?: cachedNormalHomeFeed
+    }
 
     fun peekCachedHomeFeed(): HomeFeedResponse? =
         if (networkModule.localTestServerInterceptor.getServerMode() == ServerMode.NORMAL) {
@@ -249,7 +401,176 @@ class AniLabRepository(context: Context) {
     fun isDeviceOnline(): Boolean = NetworkUtils.isOnline(appContext)
 
     fun peekCachedAnimeDetail(animeId: String): AnimeDetailResponse? =
-        aniListClient.peekCachedDetail(animeId)
+        aniListClient.peekCachedDetail(animeId)?.let(::applyCachedImagesToDetail)
+
+    private fun applyCachedImagesToDetail(resp: AnimeDetailResponse): AnimeDetailResponse {
+        val d = resp.anime
+        val preferredPoster = com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
+            animeId = d.id,
+            malId = d.malId,
+            candidate = d.posterKey,
+            isBanner = false
+        )
+        val preferredBanner = com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
+            animeId = d.id,
+            malId = d.malId,
+            candidate = d.bannerKey,
+            isBanner = true
+        )
+        if (preferredPoster == d.posterKey && preferredBanner == d.bannerKey) {
+            return resp
+        }
+        val fixed = d.copy(posterKey = preferredPoster, bannerKey = preferredBanner)
+        AniListMapper.updateSummary(fixed.toSummary())
+        return resp.copy(anime = fixed)
+    }
+
+    private fun recordDetailImages(animeId: String, detail: AnimeDetail) {
+        if (detail.posterKey.isNotBlank()) {
+            val isPrio = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(detail.posterKey)
+            com.example.ui.components.PosterResolver.recordLastPoster(animeId, detail.malId, detail.posterKey, isPrio)
+            if (detail.id != animeId) {
+                com.example.ui.components.PosterResolver.recordLastPoster(detail.id, detail.malId, detail.posterKey, isPrio)
+            }
+        }
+        if (detail.bannerKey.isNotBlank()) {
+            val isPrio = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(detail.bannerKey)
+            com.example.ui.components.PosterResolver.recordLastBanner(animeId, detail.malId, detail.bannerKey, isPrio)
+            if (detail.id != animeId) {
+                com.example.ui.components.PosterResolver.recordLastBanner(detail.id, detail.malId, detail.bannerKey, isPrio)
+            }
+        }
+    }
+
+    fun isAnimeDetailDifferent(old: AnimeDetailResponse?, fresh: AnimeDetailResponse): Boolean {
+        if (old == null) return true
+        val a = old.anime
+        val b = fresh.anime
+        if (a.title != b.title ||
+            a.posterKey != b.posterKey ||
+            a.bannerKey != b.bannerKey ||
+            a.rating != b.rating ||
+            a.ageRating != b.ageRating ||
+            a.status != b.status ||
+            a.synopsis != b.synopsis ||
+            a.subEpisodes != b.subEpisodes ||
+            a.dubEpisodes != b.dubEpisodes ||
+            a.totalEpisodes != b.totalEpisodes ||
+            a.genres != b.genres ||
+            a.studios != b.studios ||
+            a.studio != b.studio ||
+            a.releaseDay != b.releaseDay ||
+            a.releaseTime != b.releaseTime ||
+            a.episodes.size != b.episodes.size ||
+            old.related.map { it.id } != fresh.related.map { it.id }
+        ) {
+            return true
+        }
+        for (i in a.episodes.indices) {
+            val e1 = a.episodes[i]
+            val e2 = b.episodes[i]
+            if (e1.number != e2.number ||
+                e1.title != e2.title ||
+                e1.durationSeconds != e2.durationSeconds ||
+                e1.isFiller != e2.isFiller ||
+                e1.releasedAt != e2.releasedAt
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun mergeDetailPreservingCached(
+        previous: AnimeDetailResponse?,
+        fresh: AnimeDetailResponse
+    ): AnimeDetailResponse {
+        val f = fresh.anime
+        if (previous == null) {
+            return applyCachedImagesToDetail(fresh)
+        }
+        val p = previous.anime
+
+        // Preserve priority ani.zip poster/banner over bare AniList/MAL URLs
+        val freshPosterIsZip = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(f.posterKey)
+        val prevPosterIsZip = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(p.posterKey)
+        val mergedPoster = com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
+            animeId = f.id,
+            malId = f.malId ?: p.malId,
+            candidate = when {
+                freshPosterIsZip -> f.posterKey
+                prevPosterIsZip -> p.posterKey
+                f.posterKey.isNotBlank() -> f.posterKey
+                else -> p.posterKey
+            },
+            isBanner = false
+        )
+
+        val freshBannerIsZip = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(f.bannerKey)
+        val prevBannerIsZip = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(p.bannerKey)
+        val mergedBanner = com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
+            animeId = f.id,
+            malId = f.malId ?: p.malId,
+            candidate = when {
+                freshBannerIsZip -> f.bannerKey
+                prevBannerIsZip -> p.bannerKey
+                f.bannerKey.isNotBlank() -> f.bannerKey
+                else -> p.bannerKey
+            },
+            isBanner = true
+        )
+
+        // Merge episodes keeping richer metadata (titles, air dates, durations, filler flags)
+        val prevByNum = p.episodes.associateBy { it.number }
+        val mergedEpisodes = when {
+            f.episodes.isEmpty() -> p.episodes
+            p.episodes.size > f.episodes.size -> {
+                val freshByNum = f.episodes.associateBy { it.number }
+                p.episodes.map { oldEp ->
+                    val newEp = freshByNum[oldEp.number] ?: return@map oldEp
+                    oldEp.copy(
+                        title = if (oldEp.title.startsWith("Episode ") && !newEp.title.startsWith("Episode ")) newEp.title else oldEp.title,
+                        durationSeconds = if (oldEp.durationSeconds <= 0) newEp.durationSeconds else oldEp.durationSeconds,
+                        releasedAt = oldEp.releasedAt.ifBlank { newEp.releasedAt },
+                        isFiller = oldEp.isFiller || newEp.isFiller
+                    )
+                }
+            }
+            else -> f.episodes.map { newEp ->
+                val oldEp = prevByNum[newEp.number] ?: return@map newEp
+                newEp.copy(
+                    title = if (newEp.title.startsWith("Episode ") && !oldEp.title.startsWith("Episode ")) oldEp.title else newEp.title,
+                    durationSeconds = if (newEp.durationSeconds <= 0 && oldEp.durationSeconds > 0) oldEp.durationSeconds else newEp.durationSeconds,
+                    releasedAt = newEp.releasedAt.ifBlank { oldEp.releasedAt },
+                    isFiller = newEp.isFiller || oldEp.isFiller
+                )
+            }
+        }
+
+        val mergedDetail = f.copy(
+            posterKey = mergedPoster,
+            bannerKey = mergedBanner,
+            synopsis = if (f.synopsis.isBlank() || f.synopsis.startsWith("No synopsis")) p.synopsis.ifBlank { f.synopsis } else f.synopsis,
+            genres = f.genres.ifEmpty { p.genres },
+            studios = f.studios.ifEmpty { p.studios },
+            studio = f.studio.ifBlank { p.studio },
+            rating = if (f.rating > 0.0) f.rating else p.rating,
+            ageRating = AniListMapper.resolvePreferredAgeRating(
+                candidate = f.ageRating,
+                previous = p.ageRating,
+                isAdult = f.isAdult || p.isAdult,
+                genres = f.genres.ifEmpty { p.genres }
+            ),
+            isAdult = f.isAdult || p.isAdult,
+            malId = f.malId ?: p.malId,
+            subEpisodes = maxOf(f.subEpisodes, p.subEpisodes, mergedEpisodes.size),
+            dubEpisodes = maxOf(f.dubEpisodes, p.dubEpisodes),
+            totalEpisodes = maxOf(f.totalEpisodes, p.totalEpisodes, mergedEpisodes.size),
+            episodes = mergedEpisodes
+        )
+        val mergedRelated = fresh.related.ifEmpty { previous.related }
+        return AnimeDetailResponse(anime = mergedDetail, related = mergedRelated)
+    }
 
     private fun normalizeCachedDetailEntity(animeId: String, entity: CachedAnimeDetailEntity): AnimeDetailResponse? =
         runCatching {
@@ -268,14 +589,15 @@ class AniLabRepository(context: Context) {
                     isAdult = shouldBeRx || detail.ageRating == "Rx",
                     rating = entity.jikanRating.takeIf { it > 0.0 } ?: detail.rating
                 )
-                val normalized = resp.copy(anime = fixedDetail)
+                recordDetailImages(animeId, fixedDetail)
+                val normalized = applyCachedImagesToDetail(resp.copy(anime = fixedDetail))
                 aniListClient.cacheDetail(animeId, normalized)
                 normalized
             }
         }.getOrNull()
 
     suspend fun getCachedAnimeDetailFast(animeId: String): AnimeDetailResponse? {
-        aniListClient.peekCachedDetail(animeId)?.let { return it }
+        aniListClient.peekCachedDetail(animeId)?.let { return applyCachedImagesToDetail(it) }
         return withContext(Dispatchers.IO) {
             val entity = dao.getCachedAnimeDetail(animeId) ?: return@withContext null
             normalizeCachedDetailEntity(animeId, entity)
@@ -384,6 +706,7 @@ class AniLabRepository(context: Context) {
 
     suspend fun warmStartupCaches() = withContext(Dispatchers.IO) {
         runCatching {
+            com.example.ui.components.PosterResolver.initLastImageCache(appContext)
             com.example.data.player.PlayerMediaCache.getCache(appContext)
             prefsRepo.ensureMigratedToMixedV119()
             val prefs = prefsRepo.preferencesFlow.first()
@@ -401,27 +724,14 @@ class AniLabRepository(context: Context) {
                 }
             }
 
-            if (prefs.serverMode == ServerMode.NORMAL) {
+            if (prefs.serverMode == ServerMode.NORMAL && !prefs.useTestApi) {
                 runCatching {
-                    val persisted = dao.getCachedHomeFeed(HOME_CACHE_KEY)
-                    if (persisted != null) {
-                        homeFeedAdapter.fromJson(persisted.responseJson)?.let { parsedFeed ->
-                            parsedFeed.spotlight.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.trending.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.latestEpisodes.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.topAiring.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.popularMovies.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.top100Mal.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.topTvSeries.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.seasonalAnime.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.topUpcoming.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.topOva.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.topSpecials.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            parsedFeed.personalizedSuggestions.forEach(AniListMapper::cacheSummaryIfAbsent)
-                            if (cachedNormalHomeFeed == null) {
-                                cachedNormalHomeFeed = parsedFeed
-                            }
-                            _liveHomeFeedUpdates.tryEmit(parsedFeed)
+                    val cached = loadCachedHomeFeedFromRoom(prefs.catalogSource)
+                    if (cached != null) {
+                        val wasNull = cachedNormalHomeFeed == null
+                        if (wasNull) {
+                            cachedNormalHomeFeed = cached
+                            _liveHomeFeedUpdates.tryEmit(cached)
                         }
                     }
                 }
@@ -432,25 +742,43 @@ class AniLabRepository(context: Context) {
                 if (isUseTestApiEnabled()) {
                     testApiDataSource.warmHomeDiskCache()
                 }
-                val feed = when {
+                val liveNormal = isLiveNormalMode()
+                val previous = if (liveNormal) {
+                    lastCachedBySource[prefs.catalogSource] ?: cachedNormalHomeFeed
+                } else {
+                    cachedNormalHomeFeed
+                }
+                val rawFeed = when {
                     isUseTestApiEnabled() -> testApiDataSource.getHomeFeed()
-                    isLiveNormalMode() -> fetchCombinedHomeFeed(
-                        hideAdult = false,
-                        catalogSource = prefs.catalogSource,
-                        malAccessToken = prefs.malAccessToken
-                    )
+                    liveNormal -> homeFeedFetchMutex.withLock {
+                        fetchCombinedHomeFeed(
+                            hideAdult = false,
+                            catalogSource = prefs.catalogSource,
+                            malAccessToken = prefs.malAccessToken,
+                            existingCachedFeed = previous
+                        )
+                    }
                     else -> api.getHomeFeed()
                 }
-                cachedNormalHomeFeed = feed
-                if (isLiveNormalMode()) {
-                    _liveHomeFeedUpdates.tryEmit(feed)
-                    persistHomeFeedSafely(feed)
-                    // Pre-warm schedule in background so first Schedule tab open is instant
+                val feed = filterHomeFeedImages(rawFeed)
+                val changed = isHomeFeedDifferent(previous, feed)
+                if (liveNormal) {
+                    if (isSubstantialHomeFeed(feed) && (previous == null || changed)) {
+                        cachedNormalHomeFeed = feed
+                        lastCachedBySource[prefs.catalogSource] = feed
+                        indexFeedSummaries(feed)
+                        _liveHomeFeedUpdates.tryEmit(feed)
+                        persistHomeFeedSafely(feed, prefs.catalogSource)
+                    }
+                    // Pre-warm schedule after initial Home launch settles so startup stays smooth
                     downloadScope.launch {
+                        kotlinx.coroutines.delay(1500L)
                         runCatching {
                             aniListClient.fetchSchedule(targetDateIso = null, hideAdult = false)
                         }
                     }
+                } else {
+                    cachedNormalHomeFeed = feed
                 }
             }
         }
@@ -459,64 +787,106 @@ class AniLabRepository(context: Context) {
     private suspend fun fetchCombinedHomeFeed(
         hideAdult: Boolean,
         catalogSource: CatalogSource = CatalogSource.MIXED,
-        malAccessToken: String = ""
+        malAccessToken: String = "",
+        existingCachedFeed: HomeFeedResponse? = null
     ): HomeFeedResponse {
         if (catalogSource == CatalogSource.MIXED) {
-            return kotlinx.coroutines.coroutineScope {
-                var latestMal: HomeFeedResponse? = null
-                var latestAni: HomeFeedResponse? = null
+            hydrateMixedSourceSnapshotsFromRoom()
+            val cachedMixed = existingCachedFeed
+                ?: lastCachedBySource[CatalogSource.MIXED]
+                ?: cachedNormalHomeFeed
 
+            return kotlinx.coroutines.coroutineScope {
                 val malDeferred = async {
                     runCatching {
                         malApiClient.fetchHomeFeed(
                             hideAdult = hideAdult,
                             malAccessToken = malAccessToken
                         )
-                    }.getOrNull()
+                    }.getOrNull()?.takeIf(::isSubstantialHomeFeed)
                 }
                 val aniDeferred = async {
                     runCatching {
                         aniListClient.fetchHomeFeed(hideAdult = hideAdult)
-                    }.getOrNull()
+                    }.getOrNull()?.takeIf(::isSubstantialHomeFeed)
                 }
 
-                latestAni = aniDeferred.await()
-                if (latestAni != null && isLiveNormalMode()) {
-                    cachedNormalHomeFeed = latestAni
-                    _liveHomeFeedUpdates.tryEmit(latestAni)
+                val latestAni = aniDeferred.await()?.let { mergePreservingMissingSections(lastGoodMixedAni, it) }
+                if (latestAni != null) {
+                    val aniChanged = isHomeFeedDifferent(lastGoodMixedAni, latestAni)
+                    lastGoodMixedAni = latestAni
+                    if (aniChanged) {
+                        persistFeedByKeySafely(MIXED_ANI_CACHE_KEY, latestAni)
+                    }
+                    // Only show AniList early on a completely cold install with no cached Mixed feed yet.
+                    // Never emit a single-source feed over an already-cached dual-catalog Mixed feed.
+                    if (cachedMixed == null && cachedNormalHomeFeed == null &&
+                        lastGoodMixedMal == null && isLiveNormalMode()
+                    ) {
+                        val preview = filterHomeFeedImages(latestAni)
+                        cachedNormalHomeFeed = preview
+                        _liveHomeFeedUpdates.tryEmit(preview)
+                    }
                 }
-                latestMal = malDeferred.await()
 
-                val merged = mergeMixedHomeFeeds(latestMal, latestAni)
-                if (merged != null) {
+                val latestMal = malDeferred.await()?.let { mergePreservingMissingSections(lastGoodMixedMal, it) }
+                if (latestMal != null) {
+                    val malChanged = isHomeFeedDifferent(lastGoodMixedMal, latestMal)
+                    lastGoodMixedMal = latestMal
+                    if (malChanged) {
+                        persistFeedByKeySafely(MIXED_MAL_CACHE_KEY, latestMal)
+                    }
+                }
+
+                val malToMerge = latestMal ?: lastGoodMixedMal
+                val aniToMerge = latestAni ?: lastGoodMixedAni
+
+                // If both sources are temporarily unavailable, preserve whatever Mixed feed we already have.
+                if (malToMerge == null && aniToMerge == null) {
+                    if (cachedMixed != null) return@coroutineScope cachedMixed
+                    return@coroutineScope aniListClient.fetchHomeFeed(hideAdult = hideAdult)
+                }
+
+                // If one source has no snapshot at all yet, don't clobber an existing richer Mixed cache.
+                if ((malToMerge == null || aniToMerge == null) && cachedMixed != null) {
+                    val singleFallback = mergeMixedHomeFeeds(malToMerge, aniToMerge)
+                    if (singleFallback == null || cachedMixed.spotlight.size > singleFallback.spotlight.size ||
+                        cachedMixed.trending.size > singleFallback.trending.size
+                    ) {
+                        return@coroutineScope cachedMixed
+                    }
+                }
+
+                val merged = mergeMixedHomeFeeds(malToMerge, aniToMerge)
+                if (merged != null && isSubstantialHomeFeed(merged)) {
                     return@coroutineScope merged
                 }
-                latestMal ?: latestAni ?: aniListClient.fetchHomeFeed(hideAdult = hideAdult)
+                cachedMixed ?: latestMal ?: latestAni ?: aniListClient.fetchHomeFeed(hideAdult = hideAdult)
             }
         }
 
         if (catalogSource == CatalogSource.MAL) {
+            val existingMal = existingCachedFeed ?: lastCachedBySource[CatalogSource.MAL]
             val malFeed = runCatching {
                 malApiClient.fetchHomeFeed(
                     hideAdult = hideAdult,
                     malAccessToken = malAccessToken
                 ) { partial ->
-                    if (isLiveNormalMode()) {
-                        cachedNormalHomeFeed = partial
-                        _liveHomeFeedUpdates.tryEmit(partial)
+                    if (existingMal == null && isLiveNormalMode()) {
+                        val filtered = filterHomeFeedImages(partial)
+                        cachedNormalHomeFeed = filtered
+                        _liveHomeFeedUpdates.tryEmit(filtered)
                     }
                 }
             }.getOrNull()
-            if (malFeed != null &&
-                (malFeed.spotlight.isNotEmpty() || malFeed.topTvSeries.isNotEmpty() ||
-                    malFeed.trending.isNotEmpty() || malFeed.latestEpisodes.isNotEmpty())
-            ) {
-                return malFeed
+            if (isSubstantialHomeFeed(malFeed)) {
+                return malFeed!!
             }
+            if (existingMal != null) return existingMal
         }
 
         val baseFeed = aniListClient.fetchHomeFeed(hideAdult = hideAdult)
-        val cachedTop100 = cachedNormalHomeFeed?.top100Mal.orEmpty()
+        val cachedTop100 = (existingCachedFeed ?: lastCachedBySource[catalogSource] ?: cachedNormalHomeFeed)?.top100Mal.orEmpty()
         val initialFeed = if (baseFeed.top100Mal.isEmpty() && cachedTop100.isNotEmpty()) {
             baseFeed.copy(top100Mal = cachedTop100)
         } else {
@@ -534,11 +904,13 @@ class AniLabRepository(context: Context) {
                     )
                     if (res.succeeded) res.items else emptyList()
                 }.getOrDefault(emptyList())
-                if (top100.isNotEmpty() && isLiveNormalMode()) {
-                    val enriched = initialFeed.copy(top100Mal = top100)
+                val currentPrefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrNull()
+                if (top100.isNotEmpty() && isLiveNormalMode() && currentPrefs?.catalogSource == catalogSource) {
+                    val enriched = filterHomeFeedImages(initialFeed.copy(top100Mal = top100))
                     cachedNormalHomeFeed = enriched
+                    lastCachedBySource[catalogSource] = enriched
                     _liveHomeFeedUpdates.tryEmit(enriched)
-                    persistHomeFeedSafely(enriched)
+                    persistHomeFeedSafely(enriched, catalogSource)
                 }
             }
         }
@@ -660,17 +1032,24 @@ class AniLabRepository(context: Context) {
         )
     }
 
-    private suspend fun persistHomeFeedSafely(feed: HomeFeedResponse) {
+    private suspend fun persistFeedByKeySafely(feedKey: String, feed: HomeFeedResponse) {
         runCatching {
             val json = homeFeedAdapter.toJson(feed)
             dao.upsertCachedHomeFeed(
                 CachedHomeFeedEntity(
-                    feedKey = HOME_CACHE_KEY,
+                    feedKey = feedKey,
                     responseJson = json,
                     updatedAtMillis = System.currentTimeMillis()
                 )
             )
         }
+    }
+
+    private suspend fun persistHomeFeedSafely(
+        feed: HomeFeedResponse,
+        source: CatalogSource = CatalogSource.MIXED
+    ) {
+        persistFeedByKeySafely(homeCacheKey(source), feed)
     }
 
     private suspend fun ensureGateAllowed() {
@@ -683,21 +1062,42 @@ class AniLabRepository(context: Context) {
     suspend fun getHomeFeed(): Result<HomeFeedResponse> = safeApiCall {
         ensureGateAllowed()
         val prefs = prefsRepo.preferencesFlow.first()
+        val liveNormal = isLiveNormalMode()
+        val previous = if (liveNormal) {
+            loadCachedHomeFeedFromRoom(prefs.catalogSource) ?: cachedNormalHomeFeed
+        } else {
+            null
+        }
         val rawFeed = when {
             isUseTestApiEnabled() -> testApiDataSource.getHomeFeed()
-            isLiveNormalMode() -> fetchCombinedHomeFeed(
-                hideAdult = false,
-                catalogSource = prefs.catalogSource,
-                malAccessToken = prefs.malAccessToken
-            )
+            liveNormal -> homeFeedFetchMutex.withLock {
+                fetchCombinedHomeFeed(
+                    hideAdult = false,
+                    catalogSource = prefs.catalogSource,
+                    malAccessToken = prefs.malAccessToken,
+                    existingCachedFeed = previous
+                )
+            }
             else -> api.getHomeFeed()
         }
         val feed = filterHomeFeedImages(rawFeed)
         if (networkModule.localTestServerInterceptor.getServerMode() == ServerMode.NORMAL) {
-            cachedNormalHomeFeed = feed
-            if (isLiveNormalMode()) {
-                persistHomeFeedSafely(feed)
+            if (liveNormal) {
+                val effectiveFeed = if (previous != null && !isSubstantialHomeFeed(feed)) {
+                    previous
+                } else {
+                    feed
+                }
+                val changed = isHomeFeedDifferent(previous, effectiveFeed)
+                cachedNormalHomeFeed = effectiveFeed
+                lastCachedBySource[prefs.catalogSource] = effectiveFeed
+                if (changed) {
+                    indexFeedSummaries(effectiveFeed)
+                    persistHomeFeedSafely(effectiveFeed, prefs.catalogSource)
+                }
+                return@safeApiCall effectiveFeed
             }
+            cachedNormalHomeFeed = feed
         } else {
             cachedNormalHomeFeed = null
         }
@@ -1071,23 +1471,51 @@ class AniLabRepository(context: Context) {
             val response = when {
                 isUseTestApiEnabled() -> testApiDataSource.getAnimeDetail(animeId)
                 isLiveNormalMode() -> {
-                    val fresh = aniListClient.fetchAnimeDetail(
+                    val cached = getCachedAnimeDetailFast(animeId)
+                    if (!forceRefresh && cached != null) {
+                        downloadScope.launch {
+                            val enriched = runCatching {
+                                aniListClient.enrichDetailInBackground(animeId, cached)
+                            }.getOrNull()
+                            if (enriched != null) {
+                                val mergedEnriched = mergeDetailPreservingCached(cached, enriched)
+                                if (isAnimeDetailDifferent(cached, mergedEnriched)) {
+                                    persistDetailSafely(animeId, mergedEnriched)
+                                    _liveDetailUpdates.tryEmit(animeId to mergedEnriched)
+                                }
+                            }
+                        }
+                        return@safeApiCall cached
+                    }
+
+                    val freshRaw = aniListClient.fetchAnimeDetail(
                         animeId = animeId,
                         forceRefresh = forceRefresh,
                         preferMalPrimary = prefs.catalogSource == CatalogSource.MAL,
                         skipSlowEnrichment = true
                     )
-                    persistDetailSafely(animeId, fresh)
+                    val merged = mergeDetailPreservingCached(cached, freshRaw)
+                    recordDetailImages(animeId, merged.anime)
+                    val changed = cached == null || isAnimeDetailDifferent(cached, merged)
+                    if (changed) {
+                        persistDetailSafely(animeId, merged)
+                    } else {
+                        aniListClient.cacheDetail(animeId, merged)
+                    }
                     downloadScope.launch {
-                        val enriched = runCatching {
-                            aniListClient.enrichDetailInBackground(animeId, fresh)
+                        val enrichedRaw = runCatching {
+                            aniListClient.enrichDetailInBackground(animeId, merged)
                         }.getOrNull()
-                        if (enriched != null) {
-                            persistDetailSafely(animeId, enriched)
-                            _liveDetailUpdates.tryEmit(animeId to enriched)
+                        if (enrichedRaw != null) {
+                            val mergedEnriched = mergeDetailPreservingCached(merged, enrichedRaw)
+                            recordDetailImages(animeId, mergedEnriched.anime)
+                            if (isAnimeDetailDifferent(merged, mergedEnriched)) {
+                                persistDetailSafely(animeId, mergedEnriched)
+                                _liveDetailUpdates.tryEmit(animeId to mergedEnriched)
+                            }
                         }
                     }
-                    fresh
+                    merged
                 }
                 else -> api.getAnimeDetail(animeId)
             }
@@ -1173,7 +1601,7 @@ class AniLabRepository(context: Context) {
         if (!NetworkUtils.isOnline(appContext) || !isLiveNormalMode()) return@withContext null
         val previous = getCachedAnimeDetailFast(animeId)
         val prefs = prefsRepo.preferencesFlow.first()
-        val fresh = runCatching {
+        val freshRaw = runCatching {
             aniListClient.fetchAnimeDetail(
                 animeId = animeId,
                 forceRefresh = true,
@@ -1181,46 +1609,48 @@ class AniLabRepository(context: Context) {
                 skipSlowEnrichment = false
             )
         }.getOrNull() ?: return@withContext null
-        val prevCount = maxOf(previous?.anime?.episodes?.size ?: 0, previous?.anime?.totalEpisodes ?: 0)
-        val freshCount = maxOf(fresh.anime.episodes.size, fresh.anime.totalEpisodes)
-        if (previous == null || fresh.anime.episodes != previous.anime.episodes || freshCount != prevCount) {
-            persistDetailSafely(animeId, fresh)
-            _liveDetailUpdates.tryEmit(animeId to fresh)
+        val merged = mergeDetailPreservingCached(previous, freshRaw)
+        if (previous == null || isAnimeDetailDifferent(previous, merged)) {
+            persistDetailSafely(animeId, merged)
+            _liveDetailUpdates.tryEmit(animeId to merged)
         }
-        fresh
+        merged
     }
 
     private suspend fun persistDetailSafely(animeId: String, detailResp: AnimeDetailResponse) {
         runCatching {
-            aniListClient.cacheDetail(animeId, detailResp)
+            recordDetailImages(animeId, detailResp.anime)
+            val finalResp = applyCachedImagesToDetail(detailResp)
+            AniListMapper.updateSummary(finalResp.anime.toSummary())
+            aniListClient.cacheDetail(animeId, finalResp)
             streamAggregator.invalidateAnime(animeId)
             downloadProbeSessions.keys.removeIf { it.startsWith("$animeId:") }
-            val json = detailResponseAdapter.toJson(detailResp)
+            val json = detailResponseAdapter.toJson(finalResp)
             val now = System.currentTimeMillis()
             val detailEntity = CachedAnimeDetailEntity(
                 animeId = animeId,
-                malId = detailResp.anime.malId,
-                jikanRating = detailResp.anime.rating,
-                jikanAgeRating = detailResp.anime.ageRating,
+                malId = finalResp.anime.malId,
+                jikanRating = finalResp.anime.rating,
+                jikanAgeRating = finalResp.anime.ageRating,
                 responseJson = json,
                 updatedAtMillis = now
             )
             dao.upsertCachedAnimeDetail(detailEntity)
             dao.updateWatchlistEpisodeCounts(
                 animeId = animeId,
-                subEpisodes = detailResp.anime.subEpisodes,
-                dubEpisodes = detailResp.anime.dubEpisodes,
-                totalEpisodes = detailResp.anime.totalEpisodes
+                subEpisodes = finalResp.anime.subEpisodes,
+                dubEpisodes = finalResp.anime.dubEpisodes,
+                totalEpisodes = finalResp.anime.totalEpisodes
             )
-            if (detailResp.anime.id != animeId) {
-                dao.upsertCachedAnimeDetail(detailEntity.copy(animeId = detailResp.anime.id))
-                streamAggregator.invalidateAnime(detailResp.anime.id)
-                downloadProbeSessions.keys.removeIf { it.startsWith("${detailResp.anime.id}:") }
+            if (finalResp.anime.id != animeId) {
+                dao.upsertCachedAnimeDetail(detailEntity.copy(animeId = finalResp.anime.id))
+                streamAggregator.invalidateAnime(finalResp.anime.id)
+                downloadProbeSessions.keys.removeIf { it.startsWith("${finalResp.anime.id}:") }
                 dao.updateWatchlistEpisodeCounts(
-                    animeId = detailResp.anime.id,
-                    subEpisodes = detailResp.anime.subEpisodes,
-                    dubEpisodes = detailResp.anime.dubEpisodes,
-                    totalEpisodes = detailResp.anime.totalEpisodes
+                    animeId = finalResp.anime.id,
+                    subEpisodes = finalResp.anime.subEpisodes,
+                    dubEpisodes = finalResp.anime.dubEpisodes,
+                    totalEpisodes = finalResp.anime.totalEpisodes
                 )
             }
         }
@@ -2707,6 +3137,9 @@ class AniLabRepository(context: Context) {
 
     suspend fun setCatalogSource(source: CatalogSource) {
         cachedNormalHomeFeed = null
+        lastGoodMixedMal = null
+        lastGoodMixedAni = null
+        lastCachedBySource.clear()
         aniListClient.clearHomeCache()
         runCatching { dao.clearCachedHomeFeed() }
         prefsRepo.setCatalogSource(source)
@@ -2926,5 +3359,7 @@ class AniLabRepository(context: Context) {
 
     companion object {
         private const val HOME_CACHE_KEY = "home_default"
+        private const val MIXED_MAL_CACHE_KEY = "home_mixed_mal"
+        private const val MIXED_ANI_CACHE_KEY = "home_mixed_ani"
     }
 }

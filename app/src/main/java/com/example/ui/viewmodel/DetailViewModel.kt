@@ -186,10 +186,13 @@ class DetailViewModel(
         viewModelScope.launch {
             repository.liveDetailUpdates.collect { (updatedId, enriched) ->
                 if (updatedId == animeId || enriched.anime.id == animeId) {
-                    detailFetchState.value = DetailFetchState(
-                        result = Result.success(enriched),
-                        isEpisodesLoading = false
-                    )
+                    val currentPayload = detailFetchState.value.result?.getOrNull()
+                    if (currentPayload == null || repository.isAnimeDetailDifferent(currentPayload, enriched)) {
+                        detailFetchState.value = DetailFetchState(
+                            result = Result.success(enriched),
+                            isEpisodesLoading = false
+                        )
+                    }
                     isLoading.value = false
                 }
             }
@@ -224,7 +227,20 @@ class DetailViewModel(
                 animeId = animeId,
                 forceRefresh = repository.isDeviceOnline()
             )
-            if (detail.isSuccess || !shownCachedSnapshot) {
+            val currentPayload = detailFetchState.value.result?.getOrNull()
+            if (detail.isSuccess) {
+                val freshPayload = detail.getOrThrow()
+                if (!shownCachedSnapshot || currentPayload == null ||
+                    repository.isAnimeDetailDifferent(currentPayload, freshPayload)
+                ) {
+                    detailFetchState.value = DetailFetchState(
+                        result = detail,
+                        isEpisodesLoading = false
+                    )
+                } else {
+                    detailFetchState.update { it.copy(isEpisodesLoading = false) }
+                }
+            } else if (!shownCachedSnapshot) {
                 detailFetchState.value = DetailFetchState(
                     result = detail,
                     isEpisodesLoading = false
