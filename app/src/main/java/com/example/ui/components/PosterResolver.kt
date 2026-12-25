@@ -18,7 +18,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import coil.Coil
 import coil.compose.AsyncImage
+import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -31,6 +33,24 @@ object PosterResolver {
     @Volatile
     var dynamicAssetHost: String = ""
         private set
+
+    private val loadedImageKeys = object : LinkedHashMap<String, Boolean>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 800
+    }
+
+    fun markImageLoaded(key: String) {
+        if (key.isBlank()) return
+        synchronized(loadedImageKeys) {
+            loadedImageKeys[key] = true
+        }
+    }
+
+    fun hasLoadedImage(key: String): Boolean {
+        if (key.isBlank()) return false
+        return synchronized(loadedImageKeys) {
+            loadedImageKeys.containsKey(key)
+        }
+    }
 
     fun setDynamicAssetHost(hostOrUrl: String?) {
         val raw = hostOrUrl?.trim().orEmpty()
@@ -197,7 +217,6 @@ fun AsyncPosterImage(
         val scaledHeight = AniLabPerfConfig.scaledPx(targetHeightPx)
         val useHardwareBitmaps = AniLabPerfConfig.shouldUseHardwareBitmaps()
         val useRgb565 = AniLabPerfConfig.shouldUseRgb565()
-        val crossfadeMs = if (crossfadeEnabled && AniLabPerfConfig.imageCrossfadeEnabled && !AniLabPerfConfig.reduceAnimations) 100 else 0
         val memCacheKey = if (useOriginal) {
             PosterResolver.memoryCacheKey(
                 imageData = imageData,
@@ -215,10 +234,20 @@ fun AsyncPosterImage(
                 bitmapModeTag = AniLabPerfConfig.bitmapMode.tag
             )
         }
+        val inMemory = runCatching {
+            Coil.imageLoader(context).memoryCache?.get(MemoryCache.Key(memCacheKey)) != null
+        }.getOrDefault(false)
+        val alreadyLoadedOnce = inMemory || PosterResolver.hasLoadedImage(activeKey)
+        val crossfadeMs = if (!alreadyLoadedOnce && crossfadeEnabled && AniLabPerfConfig.imageCrossfadeEnabled && !AniLabPerfConfig.reduceAnimations) 100 else 0
         ImageRequest.Builder(context)
             .data(imageData)
             .memoryCacheKey(memCacheKey)
             .apply {
+                if (inMemory) {
+                    placeholderMemoryCacheKey(memCacheKey)
+                } else if (!alreadyLoadedOnce) {
+                    placeholder(PosterPlaceholderDrawable)
+                }
                 if (useOriginal) {
                     size(Size.ORIGINAL)
                     precision(Precision.EXACT)
@@ -230,7 +259,6 @@ fun AsyncPosterImage(
             .scale(scale)
             .allowHardware(useHardwareBitmaps)
             .allowRgb565(useRgb565)
-            .placeholder(PosterPlaceholderDrawable)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
@@ -250,6 +278,9 @@ fun AsyncPosterImage(
         contentDescription = contentDescription,
         modifier = modifier,
         contentScale = contentScale,
+        onSuccess = {
+            PosterResolver.markImageLoaded(activeKey)
+        },
         onError = {
             if (candidateIndex + 1 < candidates.size) {
                 candidateIndex += 1

@@ -27,7 +27,7 @@ object AniLabPerfConfig {
     @Volatile var heroAutoSlideEnabled: Boolean = true
     @Volatile var paceImagesDuringScroll: Boolean = true
     @Volatile var imageCrossfadeEnabled: Boolean = true
-    @Volatile var imageDecodeConcurrency: Int = 1
+    @Volatile var imageDecodeConcurrency: Int = 2
     @Volatile var reduceAnimations: Boolean = false
 
     fun update(prefs: UserPreferences) {

@@ -100,6 +100,7 @@ fun ShuffleEnergyBackdrop(
             )
         }
     }
+    val diamondPath = remember { Path() }
 
     Canvas(modifier = modifier) {
         val cx = size.width / 2f
@@ -227,16 +228,15 @@ fun ShuffleEnergyBackdrop(
             val py = cy + radius * sin(angle)
             val twinkle = 0.5f + 0.5f * sin(timeSec * (1.8f + p.radialFreq) + p.phaseOffset)
             val s = p.sizeDp.dp.toPx() * (0.72f + 0.38f * twinkle)
-            val diamond = Path().apply {
-                moveTo(px, py - s)
-                lineTo(px + s * 0.65f, py)
-                lineTo(px, py + s)
-                lineTo(px - s * 0.65f, py)
-                close()
-            }
+            diamondPath.reset()
+            diamondPath.moveTo(px, py - s)
+            diamondPath.lineTo(px + s * 0.65f, py)
+            diamondPath.lineTo(px, py + s)
+            diamondPath.lineTo(px - s * 0.65f, py)
+            diamondPath.close()
             val pAlpha = (0.28f + 0.72f * twinkle) * alphaBoost
             drawPath(
-                path = diamond,
+                path = diamondPath,
                 color = (if (idx % 3 == 0) Color.White else rarity.primaryColor).copy(alpha = pAlpha)
             )
         }

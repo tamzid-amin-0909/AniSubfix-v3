@@ -14,8 +14,8 @@ android {
     applicationId = "com.anilab.pro.ciyzcs"
     minSdk = 24
     targetSdk = 37
-    versionCode = 14
-    versionName = "1.1.7"
+    versionCode = 15
+    versionName = "1.1.9"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

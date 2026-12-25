@@ -181,7 +181,6 @@ fun ShuffleDeckOverlay(
     val history = session.history
 
     var isFetchingGenre by remember { mutableStateOf(false) }
-    var summonLabel by remember { mutableStateOf("Opening your anime...") }
     var isOpening by remember { mutableStateOf(session.shouldPlayOpening && !reduceAnimations) }
 
     val flipRotation = remember { Animatable(0f) }
@@ -193,6 +192,7 @@ fun ShuffleDeckOverlay(
     val topRarity = remember(topAnime?.id, topAnime?.rating) {
         ShuffleRarity.fromRating(topAnime?.rating ?: 0.0)
     }
+    val topBorderBrush = remember(topRarity) { topRarity.cardBorderBrush() }
     val isInWatchlist = topAnime != null && topAnime.id in watchlistIds
 
     val density = LocalDensity.current
@@ -207,20 +207,18 @@ fun ShuffleDeckOverlay(
     // Continuous monotonic clock — never jumps, pauses, or resets like a looping GIF
     val timeSec = rememberContinuousTimeSec(paused = reduceAnimations)
 
-    suspend fun triggerRandomGenreFetch(labelOverride: String? = null) {
+    suspend fun triggerRandomGenreFetch() {
         isFetchingGenre = true
-        summonLabel = labelOverride ?: "Picking a random genre..."
         val fetched = runCatching { onFetchRandomGenre(availableGenres) }.getOrNull()
         if (fetched != null && fetched.second.isNotEmpty()) {
             val (genre, items) = fetched
             val clean = items.filter(::isSafeNonRxAnime)
             if (clean.isNotEmpty()) {
-                val merged = (clean + safeFallbackPool.shuffled()).distinctBy { item ->
+                val merged = (clean + safeFallbackPool).distinctBy { item ->
                     val malId = item.malId
                     if (malId != null && malId > 0) "mal:$malId" else "id:${item.id}"
                 }
                 onUpdateDeck(genre, merged)
-                summonLabel = "Found $genre!"
             }
         }
         isFetchingGenre = false
@@ -239,18 +237,18 @@ fun ShuffleDeckOverlay(
         if (reduceAnimations) {
             isOpening = false
             flipRotation.snapTo(0f)
-            val label = if (session.summonTrigger <= 1) null else "Opening again..."
-            triggerRandomGenreFetch(label)
+            triggerRandomGenreFetch()
             onOpeningCompleted()
             return@LaunchedEffect
         }
         isOpening = true
         flipRotation.snapTo(0f)
-        summonLabel = if (session.summonTrigger <= 1) "Opening your anime..." else "Opening again..."
-        val fetchJob = launch { triggerRandomGenreFetch(summonLabel) }
-        delay(680L)
+        // Let the first frame of the opening animation render smoothly before launching network I/O
+        delay(160L)
+        val fetchJob = launch { triggerRandomGenreFetch() }
+        delay(560L)
         if (fetchJob.isActive) {
-            delay(420L)
+            delay(380L)
         }
         // 3D flip reveal into actual poster
         flipRotation.animateTo(
@@ -330,30 +328,35 @@ fun ShuffleDeckOverlay(
         onAnimeClick(anime, rarity)
     }
 
-    // Reserve exact bottomChromePadding so Home / Schedule / My List / Profile menu stays visible!
+    // Solid opaque background fills the full screen (including behind/around the bottom menu)
+    // so there is zero transparent gap between Shuffle UI and the navigation bar.
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(bottom = bottomChromePadding)
-            .background(AniLabSurface.copy(alpha = 0.96f))
+            .background(AniLabSurface)
             .clickable(enabled = false) {}
             .testTag("shuffle_deck_overlay")
     ) {
-        // Ambient starburst rays, orbital rings & sparkles colored by rarity
-        ShuffleEnergyBackdrop(
-            rarity = topRarity,
-            timeSec = timeSec,
-            intensity = if (isOpening) 1.0f else 0.88f,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(bottom = bottomChromePadding)
         ) {
+            // Ambient starburst rays, orbital rings & sparkles colored by rarity
+            ShuffleEnergyBackdrop(
+                rarity = topRarity,
+                timeSec = timeSec,
+                intensity = if (isOpening) 1.0f else 0.88f,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             // Top bar: Genre pill / Counter / Close
             Row(
                 modifier = Modifier
@@ -434,11 +437,7 @@ fun ShuffleDeckOverlay(
             // Floating status / rarity header pill matching the reference screenshots
             if (isOpening) {
                 OpeningStatusPill(
-                    label = if (isFetchingGenre && currentGenre != null) {
-                        "Opening $currentGenre..."
-                    } else {
-                        summonLabel
-                    },
+                    label = "Opening",
                     accentColor = topRarity.primaryColor
                 )
             } else {
@@ -578,7 +577,7 @@ fun ShuffleDeckOverlay(
                                     .background(AniLabCardElevated)
                                     .border(
                                         width = 2.8.dp,
-                                        brush = topRarity.cardBorderBrush(),
+                                        brush = topBorderBrush,
                                         shape = DeckCardShape
                                     )
                                     .pointerInput(topAnime.id, safeIndex, cardWidthPx) {
@@ -898,6 +897,7 @@ fun ShuffleDeckOverlay(
                 }
             }
         }
+    }
     }
 }
 

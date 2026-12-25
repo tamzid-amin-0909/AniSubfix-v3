@@ -195,7 +195,7 @@ data class UserPreferences(
     val heroAutoSlideEnabled: Boolean = true,
     val paceImagesDuringScroll: Boolean = true,
     val imageCrossfadeEnabled: Boolean = true,
-    val imageDecodeConcurrency: Int = 1,
+    val imageDecodeConcurrency: Int = 2,
     val anilistAccessToken: String = "",
     val anilistUserId: Int = 0,
     val anilistUsername: String = "",
@@ -282,6 +282,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SHOW_RATING_BADGE = booleanPreferencesKey("show_rating_badge")
         val SHOW_HD_BADGE = booleanPreferencesKey("show_hd_badge")
         val SUMMON_RARITY_TITLES = stringPreferencesKey("summon_rarity_titles")
+        val MIGRATED_MIXED_V119 = booleanPreferencesKey("migrated_mixed_v119")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -363,7 +364,7 @@ class UserPreferencesRepository(private val context: Context) {
             heroAutoSlideEnabled = prefs[Keys.HERO_AUTO_SLIDE_ENABLED] ?: true,
             paceImagesDuringScroll = prefs[Keys.PACE_IMAGES_DURING_SCROLL] ?: true,
             imageCrossfadeEnabled = prefs[Keys.IMAGE_CROSSFADE_ENABLED] ?: true,
-            imageDecodeConcurrency = (prefs[Keys.IMAGE_DECODE_CONCURRENCY] ?: 1).coerceIn(1, 3),
+            imageDecodeConcurrency = (prefs[Keys.IMAGE_DECODE_CONCURRENCY] ?: 2).coerceIn(1, 3),
             anilistAccessToken = prefs[Keys.ANILIST_ACCESS_TOKEN].orEmpty(),
             anilistUserId = prefs[Keys.ANILIST_USER_ID] ?: 0,
             anilistUsername = prefs[Keys.ANILIST_USERNAME].orEmpty(),
@@ -372,12 +373,16 @@ class UserPreferencesRepository(private val context: Context) {
             showAdultServers = true,
             onlyEnglishAndJapaneseSubs = prefs[Keys.ONLY_EN_JA_SUBS] ?: true,
             showOnlyReadyOrEmbedServers = prefs[Keys.SHOW_ONLY_READY_OR_EMBED_SERVERS] ?: true,
-            catalogSource = prefs[Keys.CATALOG_SOURCE]?.let { raw ->
-                when (raw.uppercase()) {
-                    "JIKAN", "MAL" -> CatalogSource.MAL
-                    else -> runCatching { CatalogSource.valueOf(raw) }.getOrNull()
-                }
-            } ?: CatalogSource.MIXED,
+            catalogSource = if (prefs[Keys.MIGRATED_MIXED_V119] != true) {
+                CatalogSource.MIXED
+            } else {
+                prefs[Keys.CATALOG_SOURCE]?.let { raw ->
+                    when (raw.uppercase()) {
+                        "JIKAN", "MAL" -> CatalogSource.MAL
+                        else -> runCatching { CatalogSource.valueOf(raw) }.getOrNull()
+                    }
+                } ?: CatalogSource.MIXED
+            },
             preferredDubLanguage = prefs[Keys.PREFERRED_DUB_LANGUAGE]?.trim()?.takeIf { it.isNotEmpty() } ?: "English",
             relatedLayoutMode = prefs[Keys.RELATED_LAYOUT_MODE]?.let {
                 runCatching { RelatedLayoutMode.valueOf(it) }.getOrNull()
@@ -612,7 +617,7 @@ class UserPreferencesRepository(private val context: Context) {
                     prefs[Keys.HERO_AUTO_SLIDE_ENABLED] = true
                     prefs[Keys.PACE_IMAGES_DURING_SCROLL] = true
                     prefs[Keys.IMAGE_CROSSFADE_ENABLED] = true
-                    prefs[Keys.IMAGE_DECODE_CONCURRENCY] = 1
+                    prefs[Keys.IMAGE_DECODE_CONCURRENCY] = 2
                 }
                 PerformancePreset.ULTRA_LITE -> {
                     prefs[Keys.REDUCE_ANIMATIONS] = true
@@ -690,7 +695,10 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setCatalogSource(source: CatalogSource) {
-        context.dataStore.edit { it[Keys.CATALOG_SOURCE] = source.name }
+        context.dataStore.edit {
+            it[Keys.CATALOG_SOURCE] = source.name
+            it[Keys.MIGRATED_MIXED_V119] = true
+        }
     }
 
     suspend fun setPreferredDubLanguage(language: String) {
@@ -754,6 +762,19 @@ class UserPreferencesRepository(private val context: Context) {
             if (!isUserSet) {
                 prefs[Keys.RELATED_LAYOUT_MODE] = mode.name
                 prefs[Keys.RELATED_LAYOUT_USER_SET] = false
+            }
+        }
+    }
+
+    /**
+     * One-time migration for v1.1.9: switches existing users on MAL or AniList to MIXED once.
+     * After this flag is persisted, any future manual switch by the user is preserved.
+     */
+    suspend fun ensureMigratedToMixedV119() {
+        context.dataStore.edit { prefs ->
+            if (prefs[Keys.MIGRATED_MIXED_V119] != true) {
+                prefs[Keys.CATALOG_SOURCE] = CatalogSource.MIXED.name
+                prefs[Keys.MIGRATED_MIXED_V119] = true
             }
         }
     }

@@ -962,7 +962,8 @@ private fun HorizontalPosterRow(
                 anime = anime,
                 onClick = onCardClick,
                 modifier = cardWidthModifier,
-                aspectRatio = 150f / 200f
+                aspectRatio = 150f / 200f,
+                scaleBadgesWithCard = true
             )
         }
     }

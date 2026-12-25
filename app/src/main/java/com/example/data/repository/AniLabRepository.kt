@@ -385,6 +385,7 @@ class AniLabRepository(context: Context) {
     suspend fun warmStartupCaches() = withContext(Dispatchers.IO) {
         runCatching {
             com.example.data.player.PlayerMediaCache.getCache(appContext)
+            prefsRepo.ensureMigratedToMixedV119()
             val prefs = prefsRepo.preferencesFlow.first()
             syncInterceptorMode(prefs.serverMode)
             com.example.util.AniLabPerfConfig.update(prefs)

@@ -244,7 +244,8 @@ fun AnimePosterCard(
     anime: AnimeItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    aspectRatio: Float = 0.75f
+    aspectRatio: Float = 0.75f,
+    scaleBadgesWithCard: Boolean = false
 ) {
     val composedOnce = remember { booleanArrayOf(false) }
     SideEffect {
@@ -256,6 +257,8 @@ fun AnimePosterCard(
             composedOnce[0] = true
         }
     }
+    val cardScale = LocalHomeCardScale.current
+    val badgeScale = if (scaleBadgesWithCard) cardScale.coerceIn(0.65f, 1.35f) else 1.0f
     val useHwLayer = (LocalPerfSignature.current.isNotEmpty() || true) &&
         AniLabPerfConfig.cardLayerMode == CardLayerMode.HARDWARE_LAYER
     Box(
@@ -279,32 +282,39 @@ fun AnimePosterCard(
         AsyncPosterImage(
             posterKeyOrUrl = anime.posterKey,
             contentDescription = anime.title,
-            targetWidthPx = (225 * LocalHomeCardScale.current).toInt().coerceIn(180, 420),
-            targetHeightPx = (300 * LocalHomeCardScale.current).toInt().coerceIn(240, 560),
+            targetWidthPx = (225 * cardScale).toInt().coerceIn(180, 420),
+            targetHeightPx = (300 * cardScale).toInt().coerceIn(240, 560),
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop
         )
 
         val showRating = LocalShowRatingBadge.current
         val showHd = LocalShowHdBadge.current
+        val cornerPad = (10f * badgeScale).dp
 
-        // Top-left white pill: ageRating / ratingType (max width locked to HD pill width, text shrinks to fit)
+        // Top-left white pill: ageRating / ratingType (scales proportionally with Home card scale)
         if (showRating && anime.ageRating.isNotBlank()) {
             PosterRatingBadge(
                 text = anime.ageRating,
+                referenceHorizontalPadding = (8f * badgeScale).dp,
+                badgeVerticalPadding = (5f * badgeScale).dp,
+                baseFontSizeSp = 11f * badgeScale,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(10.dp)
+                    .padding(cornerPad)
             )
         }
 
-        // Top-right red pill: quality (background_rating)
+        // Top-right red pill: quality (background_rating, scales proportionally with Home card scale)
         if (showHd && anime.quality.isNotBlank()) {
             PosterQualityBadge(
                 text = anime.quality,
+                horizontalPadding = (10f * badgeScale).dp,
+                verticalPadding = (5f * badgeScale).dp,
+                fontSizeSp = 11f * badgeScale,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(10.dp)
+                    .padding(cornerPad)
             )
         }
     }
