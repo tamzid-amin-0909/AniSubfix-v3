@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,8 +64,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -274,45 +279,101 @@ fun AnimePosterCard(
         AsyncPosterImage(
             posterKeyOrUrl = anime.posterKey,
             contentDescription = anime.title,
-            targetWidthPx = 225,
-            targetHeightPx = 300,
+            targetWidthPx = (225 * LocalHomeCardScale.current).toInt().coerceIn(180, 420),
+            targetHeightPx = (300 * LocalHomeCardScale.current).toInt().coerceIn(240, 560),
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop
         )
 
-        // Top-left white pill: ageRating / ratingType (background_age_range)
-        if (anime.ageRating.isNotBlank()) {
-            Box(
+        val showRating = LocalShowRatingBadge.current
+        val showHd = LocalShowHdBadge.current
+
+        // Top-left white pill: ageRating / ratingType (max width locked to HD pill width, text shrinks to fit)
+        if (showRating && anime.ageRating.isNotBlank()) {
+            PosterRatingBadge(
+                text = anime.ageRating,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(10.dp)
-                    .background(Color.White, PosterBadgeShape)
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = anime.ageRating,
-                    style = PosterAgeTextStyle,
-                    maxLines = 1
-                )
-            }
+            )
         }
 
         // Top-right red pill: quality (background_rating)
-        if (anime.quality.isNotBlank()) {
-            Box(
+        if (showHd && anime.quality.isNotBlank()) {
+            PosterQualityBadge(
+                text = anime.quality,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(10.dp)
-                    .background(AniLabRed, PosterBadgeShape)
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = anime.quality,
-                    style = PosterQualityTextStyle,
-                    maxLines = 1
-                )
-            }
+            )
         }
+    }
+}
+
+@Composable
+internal fun rememberHdBadgeWidthDp(
+    horizontalPadding: Dp = 10.dp,
+    fontSizeSp: Float = 11f
+): Dp {
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(textMeasurer, density, horizontalPadding, fontSizeSp) {
+        val style = PosterQualityTextStyle.copy(fontSize = fontSizeSp.sp)
+        val hdWidthPx = textMeasurer.measure(text = "HD", style = style, maxLines = 1).size.width
+        with(density) { hdWidthPx.toDp() } + horizontalPadding * 2
+    }
+}
+
+@Composable
+fun PosterRatingBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+    referenceHorizontalPadding: Dp = 8.dp,
+    badgeVerticalPadding: Dp = 5.dp,
+    baseFontSizeSp: Float = 11f
+) {
+    Box(
+        modifier = modifier
+            .background(Color.White, PosterBadgeShape)
+            .padding(horizontal = referenceHorizontalPadding, vertical = badgeVerticalPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = PosterAgeTextStyle.copy(
+                fontSize = baseFontSizeSp.sp,
+                lineHeight = (baseFontSizeSp + 2f).sp
+            ),
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+fun PosterQualityBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 10.dp,
+    verticalPadding: Dp = 5.dp,
+    fontSizeSp: Float = 11f
+) {
+    Box(
+        modifier = modifier
+            .background(AniLabRed, PosterBadgeShape)
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = PosterQualityTextStyle.copy(
+                fontSize = fontSizeSp.sp,
+                lineHeight = (fontSizeSp + 2f).sp
+            ),
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -343,10 +404,11 @@ fun ContinueWatchingCard(
     val fraction = (progress.positionSeconds.toFloat() / progress.durationSeconds.coerceAtLeast(1).toFloat())
         .coerceIn(0.04f, 1f)
 
+    val cardScale = LocalHomeCardScale.current
     Box(
         modifier = modifier
-            .width(150.dp)
-            .height(200.dp)
+            .width((150f * cardScale).dp)
+            .height((200f * cardScale).dp)
             .then(
                 if (useHwLayer) {
                     Modifier.graphicsLayer {
@@ -966,6 +1028,9 @@ val LocalMorphIntensity = staticCompositionLocalOf { com.example.data.local.Morp
 val LocalMorphDurationMs = staticCompositionLocalOf { com.example.data.local.MorphStyle.DEFAULT_DURATION_MS }
 val LocalMorphEdgeGlowEnabled = staticCompositionLocalOf { false }
 val LocalMorphDisabledPages = staticCompositionLocalOf<Set<String>> { emptySet() }
+val LocalHomeCardScale = staticCompositionLocalOf { 1.0f }
+val LocalShowRatingBadge = staticCompositionLocalOf { true }
+val LocalShowHdBadge = staticCompositionLocalOf { true }
 val LocalBottomChromePadding = staticCompositionLocalOf { 0.dp }
 
 @Composable

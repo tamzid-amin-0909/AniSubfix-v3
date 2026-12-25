@@ -444,6 +444,12 @@ class AniLabRepository(context: Context) {
                 if (isLiveNormalMode()) {
                     _liveHomeFeedUpdates.tryEmit(feed)
                     persistHomeFeedSafely(feed)
+                    // Pre-warm schedule in background so first Schedule tab open is instant
+                    downloadScope.launch {
+                        runCatching {
+                            aniListClient.fetchSchedule(targetDateIso = null, hideAdult = false)
+                        }
+                    }
                 }
             }
         }
@@ -451,9 +457,43 @@ class AniLabRepository(context: Context) {
 
     private suspend fun fetchCombinedHomeFeed(
         hideAdult: Boolean,
-        catalogSource: CatalogSource = CatalogSource.MAL,
+        catalogSource: CatalogSource = CatalogSource.MIXED,
         malAccessToken: String = ""
     ): HomeFeedResponse {
+        if (catalogSource == CatalogSource.MIXED) {
+            return kotlinx.coroutines.coroutineScope {
+                var latestMal: HomeFeedResponse? = null
+                var latestAni: HomeFeedResponse? = null
+
+                val malDeferred = async {
+                    runCatching {
+                        malApiClient.fetchHomeFeed(
+                            hideAdult = hideAdult,
+                            malAccessToken = malAccessToken
+                        )
+                    }.getOrNull()
+                }
+                val aniDeferred = async {
+                    runCatching {
+                        aniListClient.fetchHomeFeed(hideAdult = hideAdult)
+                    }.getOrNull()
+                }
+
+                latestAni = aniDeferred.await()
+                if (latestAni != null && isLiveNormalMode()) {
+                    cachedNormalHomeFeed = latestAni
+                    _liveHomeFeedUpdates.tryEmit(latestAni)
+                }
+                latestMal = malDeferred.await()
+
+                val merged = mergeMixedHomeFeeds(latestMal, latestAni)
+                if (merged != null) {
+                    return@coroutineScope merged
+                }
+                latestMal ?: latestAni ?: aniListClient.fetchHomeFeed(hideAdult = hideAdult)
+            }
+        }
+
         if (catalogSource == CatalogSource.MAL) {
             val malFeed = runCatching {
                 malApiClient.fetchHomeFeed(
@@ -504,6 +544,121 @@ class AniLabRepository(context: Context) {
         return initialFeed
     }
 
+    private fun isSafeNonRxHomeItem(item: AnimeItem): Boolean {
+        if (item.isAdult) return false
+        if (item.ageRating.equals("Rx", ignoreCase = true)) return false
+        if (item.genres.any { it.equals("Hentai", ignoreCase = true) }) return false
+        return true
+    }
+
+    private fun hasValidHomeImage(item: AnimeItem): Boolean {
+        if (!isSafeNonRxHomeItem(item)) return false
+        val poster = item.posterKey.trim()
+        return poster.isNotBlank() &&
+            !poster.equals("null", ignoreCase = true) &&
+            (poster.startsWith("http", ignoreCase = true) || poster.startsWith("/") || poster.startsWith("img_"))
+    }
+
+    private fun mergeAnimeLists(first: List<AnimeItem>, second: List<AnimeItem>): List<AnimeItem> {
+        val cleanFirst = first.filter(::hasValidHomeImage)
+        val cleanSecond = second.filter(::hasValidHomeImage)
+        if (cleanFirst.isEmpty()) return cleanSecond
+        if (cleanSecond.isEmpty()) return cleanFirst
+        val out = ArrayList<AnimeItem>(cleanFirst.size + cleanSecond.size)
+        val seenKeys = HashSet<String>(cleanFirst.size + cleanSecond.size)
+        fun uniqueKey(item: AnimeItem): String {
+            val malId = item.malId
+            if (malId != null && malId > 0) return "mal:$malId"
+            return "t:${item.title.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")}"
+        }
+        val maxLen = maxOf(cleanFirst.size, cleanSecond.size)
+        for (i in 0 until maxLen) {
+            if (i < cleanFirst.size) {
+                val item = cleanFirst[i]
+                if (seenKeys.add(uniqueKey(item))) out.add(item)
+            }
+            if (i < cleanSecond.size) {
+                val item = cleanSecond[i]
+                if (seenKeys.add(uniqueKey(item))) out.add(item)
+            }
+        }
+        return out
+    }
+
+    private fun filterHomeFeedImages(feed: HomeFeedResponse): HomeFeedResponse = feed.copy(
+        spotlight = feed.spotlight.filter { hasValidHomeImage(it) || it.bannerKey.startsWith("http", ignoreCase = true) },
+        trending = feed.trending.filter(::hasValidHomeImage),
+        latestEpisodes = feed.latestEpisodes.filter(::hasValidHomeImage),
+        topAiring = feed.topAiring.filter(::hasValidHomeImage),
+        popularMovies = feed.popularMovies.filter(::hasValidHomeImage),
+        top100Mal = feed.top100Mal.filter(::hasValidHomeImage),
+        topTvSeries = feed.topTvSeries.filter(::hasValidHomeImage),
+        seasonalAnime = feed.seasonalAnime.filter(::hasValidHomeImage),
+        topUpcoming = feed.topUpcoming.filter(::hasValidHomeImage),
+        topOva = feed.topOva.filter(::hasValidHomeImage),
+        topSpecials = feed.topSpecials.filter(::hasValidHomeImage),
+        personalizedSuggestions = feed.personalizedSuggestions.filter(::hasValidHomeImage)
+    )
+
+    private fun hasRemoteHomeImage(item: AnimeItem): Boolean {
+        if (!isSafeNonRxHomeItem(item)) return false
+        val poster = item.posterKey.trim()
+        return poster.startsWith("http://", ignoreCase = true) ||
+            poster.startsWith("https://", ignoreCase = true)
+    }
+
+    private fun mergeMixedHomeFeeds(mal: HomeFeedResponse?, ani: HomeFeedResponse?): HomeFeedResponse? {
+        if (mal == null && ani == null) return null
+        if (mal == null) return filterHomeFeedImages(ani!!)
+        if (ani == null) return filterHomeFeedImages(mal)
+        val cleanMal = mal.copy(
+            spotlight = mal.spotlight.filter { hasRemoteHomeImage(it) || it.bannerKey.startsWith("http", ignoreCase = true) },
+            trending = mal.trending.filter(::hasRemoteHomeImage),
+            latestEpisodes = mal.latestEpisodes.filter(::hasRemoteHomeImage),
+            topAiring = mal.topAiring.filter(::hasRemoteHomeImage),
+            popularMovies = mal.popularMovies.filter(::hasRemoteHomeImage),
+            top100Mal = mal.top100Mal.filter(::hasRemoteHomeImage),
+            topTvSeries = mal.topTvSeries.filter(::hasRemoteHomeImage),
+            seasonalAnime = mal.seasonalAnime.filter(::hasRemoteHomeImage),
+            topUpcoming = mal.topUpcoming.filter(::hasRemoteHomeImage),
+            topOva = mal.topOva.filter(::hasRemoteHomeImage),
+            topSpecials = mal.topSpecials.filter(::hasRemoteHomeImage),
+            personalizedSuggestions = mal.personalizedSuggestions.filter(::hasRemoteHomeImage)
+        )
+        val cleanAni = ani.copy(
+            spotlight = ani.spotlight.filter { hasRemoteHomeImage(it) || it.bannerKey.startsWith("http", ignoreCase = true) },
+            trending = ani.trending.filter(::hasRemoteHomeImage),
+            latestEpisodes = ani.latestEpisodes.filter(::hasRemoteHomeImage),
+            topAiring = ani.topAiring.filter(::hasRemoteHomeImage),
+            popularMovies = ani.popularMovies.filter(::hasRemoteHomeImage),
+            top100Mal = ani.top100Mal.filter(::hasRemoteHomeImage),
+            topTvSeries = ani.topTvSeries.filter(::hasRemoteHomeImage),
+            seasonalAnime = ani.seasonalAnime.filter(::hasRemoteHomeImage),
+            topUpcoming = ani.topUpcoming.filter(::hasRemoteHomeImage),
+            topOva = ani.topOva.filter(::hasRemoteHomeImage),
+            topSpecials = ani.topSpecials.filter(::hasRemoteHomeImage),
+            personalizedSuggestions = ani.personalizedSuggestions.filter(::hasRemoteHomeImage)
+        )
+        val genres = com.example.data.remote.anilist.AniListMapper.dedupeGenres(cleanMal.genres + cleanAni.genres)
+        return HomeFeedResponse(
+            spotlight = mergeAnimeLists(cleanAni.spotlight, cleanMal.spotlight).take(12),
+            trending = mergeAnimeLists(cleanAni.trending, cleanMal.trending),
+            latestEpisodes = mergeAnimeLists(cleanAni.latestEpisodes, cleanMal.latestEpisodes),
+            topAiring = mergeAnimeLists(cleanAni.topAiring, cleanMal.topAiring),
+            popularMovies = mergeAnimeLists(cleanMal.popularMovies, cleanAni.popularMovies),
+            top100Mal = mergeAnimeLists(cleanMal.top100Mal, cleanAni.top100Mal),
+            topTvSeries = mergeAnimeLists(cleanAni.topTvSeries, cleanMal.topTvSeries),
+            seasonalAnime = mergeAnimeLists(cleanAni.seasonalAnime, cleanMal.seasonalAnime),
+            seasonalTitle = cleanAni.seasonalTitle.ifBlank { cleanMal.seasonalTitle },
+            topUpcoming = mergeAnimeLists(cleanAni.topUpcoming, cleanMal.topUpcoming),
+            topOva = mergeAnimeLists(cleanMal.topOva, cleanAni.topOva),
+            topSpecials = mergeAnimeLists(cleanMal.topSpecials, cleanAni.topSpecials),
+            personalizedSuggestions = mergeAnimeLists(cleanMal.personalizedSuggestions, cleanAni.personalizedSuggestions),
+            genres = genres,
+            serverTimestamp = cleanAni.serverTimestamp.ifBlank { cleanMal.serverTimestamp }
+        )
+    }
+
     private suspend fun persistHomeFeedSafely(feed: HomeFeedResponse) {
         runCatching {
             val json = homeFeedAdapter.toJson(feed)
@@ -527,7 +682,7 @@ class AniLabRepository(context: Context) {
     suspend fun getHomeFeed(): Result<HomeFeedResponse> = safeApiCall {
         ensureGateAllowed()
         val prefs = prefsRepo.preferencesFlow.first()
-        val feed = when {
+        val rawFeed = when {
             isUseTestApiEnabled() -> testApiDataSource.getHomeFeed()
             isLiveNormalMode() -> fetchCombinedHomeFeed(
                 hideAdult = false,
@@ -536,6 +691,7 @@ class AniLabRepository(context: Context) {
             )
             else -> api.getHomeFeed()
         }
+        val feed = filterHomeFeedImages(rawFeed)
         if (networkModule.localTestServerInterceptor.getServerMode() == ServerMode.NORMAL) {
             cachedNormalHomeFeed = feed
             if (isLiveNormalMode()) {
@@ -615,7 +771,7 @@ class AniLabRepository(context: Context) {
         page: Int,
         sectionKey: String?,
         defaultShowAdult: Boolean,
-        catalogSource: CatalogSource = CatalogSource.MAL,
+        catalogSource: CatalogSource = CatalogSource.MIXED,
         malAccessToken: String = ""
     ): CatalogResponse {
         val cleanQuery = query?.trim()?.takeIf { it.isNotEmpty() }
@@ -650,6 +806,76 @@ class AniLabRepository(context: Context) {
             !genre.equals("All", true) &&
             !isMalSpecialSection &&
             ageRating.equals("All", true)
+        val useMixedCatalog = catalogSource == CatalogSource.MIXED &&
+            !needsAniListAdultBrowse &&
+            !needsAniListCountryOnly &&
+            !isMalSpecialSection &&
+            ageRating.equals("All", true)
+
+        if (useMixedCatalog) {
+            return kotlinx.coroutines.coroutineScope {
+                val aniScoreThreshold = minRating?.let { ((it * 10.0).toInt() - 1).coerceIn(1, 99) }
+                val malDeferred = async {
+                    runCatching {
+                        malApiClient.searchAnime(
+                            query = cleanQuery,
+                            categoryKey = sectionKey,
+                            genre = genre,
+                            type = type,
+                            status = status,
+                            season = season,
+                            yearFilter = year,
+                            minScore = minRating,
+                            ageRating = null,
+                            includeNsfw = includeNsfw,
+                            nsfwOnly = nsfwOnly,
+                            sort = sort,
+                            malAccessToken = malAccessToken,
+                            page = page,
+                            limit = 20
+                        )
+                    }.getOrNull()
+                }
+                val aniDeferred = async {
+                    runCatching {
+                        aniListClient.discoverCatalog(
+                            query = cleanQuery,
+                            genre = genre,
+                            type = type,
+                            status = status,
+                            season = season,
+                            yearFilter = year,
+                            country = country,
+                            minScoreGreater = aniScoreThreshold,
+                            sort = sort,
+                            page = page,
+                            perPage = 25,
+                            adultFilter = adultFilterForAniList
+                        )
+                    }.getOrNull()
+                }
+                val malRes = malDeferred.await()
+                val aniRes = aniDeferred.await()
+                val mergedItems = mergeAnimeLists(
+                    aniRes?.items.orEmpty(),
+                    malRes?.items.orEmpty()
+                )
+                val genres = com.example.data.remote.anilist.AniListMapper.dedupeGenres(
+                    aniRes?.availableGenres.orEmpty() + aniListClient.getCachedGenresOrDefault()
+                )
+                CatalogResponse(
+                    items = mergedItems,
+                    totalCount = maxOf(
+                        mergedItems.size,
+                        (aniRes?.totalCount ?: 0) + (malRes?.totalItems ?: 0)
+                    ),
+                    availableGenres = genres,
+                    currentPage = page,
+                    hasNextPage = (aniRes?.hasNextPage == true) || (malRes?.hasNextPage == true)
+                )
+            }
+        }
+
         val useMalPrimary = !needsAniListAdultBrowse && !isPureGenreBrowse && (
             isMalSpecialSection ||
                 (!ageRating.equals("All", true) && !isRxAgeRating) ||
@@ -795,6 +1021,11 @@ class AniLabRepository(context: Context) {
             currentPage = page,
             hasNextPage = false
         )
+    }
+
+    fun peekCachedSchedule(): ScheduleResponse? {
+        if (!isLiveNormalMode() || (useTestApiCached && testApiDataSource.isConfigured())) return null
+        return aniListClient.peekCachedSchedule(hideAdult = false)
     }
 
     suspend fun getSchedule(dateIso: String? = null): Result<ScheduleResponse> = safeApiCall {
@@ -2281,6 +2512,11 @@ class AniLabRepository(context: Context) {
 
     suspend fun removeFromWatchlist(animeId: String) {
         dao.removeWatchlist(animeId)
+        prefsRepo.removeSummonRarityTitle(animeId)
+    }
+
+    suspend fun setSummonRarityTitle(animeId: String, title: String) {
+        prefsRepo.setSummonRarityTitle(animeId, title)
     }
 
     suspend fun saveWatchProgress(
@@ -2455,6 +2691,18 @@ class AniLabRepository(context: Context) {
 
     suspend fun setShowOnlyReadyOrEmbedServers(enabled: Boolean) =
         prefsRepo.setShowOnlyReadyOrEmbedServers(enabled)
+
+    suspend fun setUsePureBlackBackground(enabled: Boolean) =
+        prefsRepo.setUsePureBlackBackground(enabled)
+
+    suspend fun setHomeCardScale(scale: Float) =
+        prefsRepo.setHomeCardScale(scale)
+
+    suspend fun setShowRatingBadge(enabled: Boolean) =
+        prefsRepo.setShowRatingBadge(enabled)
+
+    suspend fun setShowHdBadge(enabled: Boolean) =
+        prefsRepo.setShowHdBadge(enabled)
 
     suspend fun setCatalogSource(source: CatalogSource) {
         cachedNormalHomeFeed = null

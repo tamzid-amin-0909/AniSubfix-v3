@@ -147,7 +147,11 @@ fun ProfileScreen(
                 onRelatedLayoutModeChange = viewModel::setRelatedLayoutMode,
                 onOnlyEnglishAndJapaneseSubsChange = viewModel::setOnlyEnglishAndJapaneseSubs,
                 onShowOnlyReadyOrEmbedServersChange = viewModel::setShowOnlyReadyOrEmbedServers,
-                onOpenMorphSettings = { destination = ProfileDestination.MORPH_SETTINGS }
+                onOpenMorphSettings = { destination = ProfileDestination.MORPH_SETTINGS },
+                onUsePureBlackBackgroundChange = viewModel::setUsePureBlackBackground,
+                onHomeCardScaleChange = viewModel::setHomeCardScale,
+                onShowRatingBadgeChange = viewModel::setShowRatingBadge,
+                onShowHdBadgeChange = viewModel::setShowHdBadge
             )
             return@LiquidScreenMorphContainer
         }

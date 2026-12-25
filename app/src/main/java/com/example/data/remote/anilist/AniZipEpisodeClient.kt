@@ -18,12 +18,14 @@ data class AniZipEpisodeMeta(
 data class AniZipMappingsResult(
     val malId: Int? = null,
     val episodes: Map<Int, AniZipEpisodeMeta> = emptyMap(),
-    val fanartUrl: String? = null
+    val fanartUrl: String? = null,
+    val posterUrl: String? = null,
+    val bannerUrl: String? = null
 )
 
 /**
  * Queries https://api.ani.zip/mappings?anilist_id={id} for episode titles, air dates,
- * MAL ID mapping, and high-res fanart banners.
+ * MAL ID mapping, and high-res posters/banners/fanart.
  */
 class AniZipEpisodeClient(
     private val client: OkHttpClient
@@ -59,7 +61,12 @@ class AniZipEpisodeClient(
                 }
         }.getOrDefault(AniZipMappingsResult())
 
-        if (parsed.episodes.isNotEmpty() || parsed.malId != null) {
+        if (parsed.episodes.isNotEmpty() ||
+            parsed.malId != null ||
+            !parsed.posterUrl.isNullOrBlank() ||
+            !parsed.fanartUrl.isNullOrBlank() ||
+            !parsed.bannerUrl.isNullOrBlank()
+        ) {
             cache[anilistId] = CachedResult(parsed, now)
         }
         parsed
@@ -69,12 +76,22 @@ class AniZipEpisodeClient(
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return AniZipMappingsResult()
         val mappingsObj = root.optJSONObject("mappings")
         val malId = mappingsObj?.optInt("mal_id", 0)?.takeIf { it > 0 }
-        val fanart = root.optJSONArray("images")?.let { arr ->
-            (0 until arr.length()).asSequence()
-                .mapNotNull { arr.optJSONObject(it) }
-                .firstOrNull { it.optString("coverType").equals("Fanart", ignoreCase = true) }
-                ?.optString("url")
-                ?.takeIf { it.startsWith("http", ignoreCase = true) }
+        var fanart: String? = null
+        var poster: String? = null
+        var banner: String? = null
+        root.optJSONArray("images")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val imgObj = arr.optJSONObject(i) ?: continue
+                val coverType = imgObj.optString("coverType")
+                val url = imgObj.optString("url")
+                    .takeIf { it.startsWith("http", ignoreCase = true) }
+                    ?: continue
+                when {
+                    coverType.equals("Poster", ignoreCase = true) && poster == null -> poster = url
+                    coverType.equals("Fanart", ignoreCase = true) && fanart == null -> fanart = url
+                    coverType.equals("Banner", ignoreCase = true) && banner == null -> banner = url
+                }
+            }
         }
         val episodesObj = root.optJSONObject("episodes")
         val episodeMap = linkedMapOf<Int, AniZipEpisodeMeta>()
@@ -103,7 +120,9 @@ class AniZipEpisodeClient(
         return AniZipMappingsResult(
             malId = malId,
             episodes = episodeMap,
-            fanartUrl = fanart
+            fanartUrl = fanart,
+            posterUrl = poster,
+            bannerUrl = banner
         )
     }
 

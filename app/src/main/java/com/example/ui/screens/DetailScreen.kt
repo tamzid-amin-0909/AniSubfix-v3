@@ -87,7 +87,10 @@ import com.example.ui.components.AnimePosterCard
 import com.example.ui.components.LiquidMorphPosterImage
 import com.example.ui.components.LocalNavigateToDownloads
 import com.example.ui.components.LocalReduceAnimations
+import com.example.ui.components.DetailRarityAmbientOverlay
 import com.example.ui.components.PosterResolver
+import com.example.ui.components.RarityBadgePill
+import com.example.ui.components.ShuffleRarity
 import com.example.ui.components.VerticalPriorityHorizontalScroll
 import com.example.ui.theme.AniLabAvatarBg
 import com.example.ui.theme.AniLabButtonGray
@@ -106,9 +109,6 @@ private val DetailFillerBadgeShape = RoundedCornerShape(6.dp)
 private val DetailPillShape = RoundedCornerShape(100.dp)
 private val DetailBackdropTopBrush = Brush.verticalGradient(
     colors = listOf(Color(0xBB181A20), Color.Transparent)
-)
-private val DetailBackdropBottomBrush = Brush.verticalGradient(
-    colors = listOf(Color.Transparent, AniLabSurface)
 )
 private val DetailEpisodeScrimBrush = Brush.verticalGradient(
     colors = listOf(Color(0x22121318), Color.Transparent, Color(0xCC121318))
@@ -155,6 +155,9 @@ fun DetailScreen(
             is DetailUiState.Success -> {
             val anime = current.anime
             val inWatchlist = current.watchlistEntry != null
+            val summonRarity = remember(current.summonRarityTitle) {
+                ShuffleRarity.fromTitle(current.summonRarityTitle)
+            }
             var episodeQuery by remember { mutableStateOf("") }
             var showFullSynopsisSheet by remember { mutableStateOf(false) }
             var showDownloadSheet by remember { mutableStateOf(false) }
@@ -199,11 +202,12 @@ fun DetailScreen(
                         LiquidMorphPosterImage(
                             posterKeyOrUrl = backdropUrl,
                             contentDescription = anime.title,
-                            targetWidthPx = 720,
-                            targetHeightPx = 420,
+                            targetWidthPx = 1080,
+                            targetHeightPx = 640,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
-                            scale = Scale.FIT
+                            scale = Scale.FIT,
+                            fallbackKeyOrUrl = anime.posterKey
                         )
 
                         Box(
@@ -213,13 +217,48 @@ fun DetailScreen(
                                 .background(DetailBackdropTopBrush)
                         )
 
+                        val detailSurface = AniLabSurface
+                        val detailBottomBrush = remember(detailSurface) {
+                            Brush.verticalGradient(colors = listOf(Color.Transparent, detailSurface))
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(200.dp)
                                 .align(Alignment.BottomCenter)
-                                .background(DetailBackdropBottomBrush)
+                                .background(detailBottomBrush)
                         )
+
+                        if (summonRarity != null) {
+                            DetailRarityAmbientOverlay(
+                                rarity = summonRarity,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.5.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                summonRarity.primaryColor.copy(alpha = 0.85f),
+                                                summonRarity.secondaryColor.copy(alpha = 0.70f),
+                                                Color.Transparent
+                                            )
+                                        )
+                                    )
+                            )
+                            RarityBadgePill(
+                                rarity = summonRarity,
+                                compact = false,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(start = 24.dp, bottom = 12.dp)
+                                    .testTag("detail_rarity_badge")
+                            )
+                        }
 
                         // Top Bar: Back (start) + Cast (end) matching fragment_movie_detail.xml
                         Row(
@@ -292,7 +331,11 @@ fun DetailScreen(
                                         statusMessage = "Removed from My List"
                                     } else {
                                         viewModel.setWatchlistStatus(anime, WatchlistStatus.PLAN_TO_WATCH)
-                                        statusMessage = "Added to My List"
+                                        statusMessage = if (summonRarity != null) {
+                                            "Added to My List as ★ ${summonRarity.title}"
+                                        } else {
+                                            "Added to My List"
+                                        }
                                     }
                                 },
                                 modifier = Modifier
@@ -627,6 +670,7 @@ fun DetailScreen(
                                         }
                                         AniLabEpisodeCard(
                                             bannerKey = anime.bannerKey,
+                                            fallbackPosterKey = anime.posterKey,
                                             episode = episode,
                                             isDownloaded = isDownloaded,
                                             onPlay = onPlayEp,
@@ -912,6 +956,7 @@ private fun DetailUnderlineTab(
 @Composable
 private fun AniLabEpisodeCard(
     bannerKey: String,
+    fallbackPosterKey: String,
     episode: EpisodeItem,
     isDownloaded: Boolean,
     onPlay: () -> Unit,
@@ -933,7 +978,8 @@ private fun AniLabEpisodeCard(
             targetHeightPx = 180,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            scale = Scale.FIT
+            scale = Scale.FIT,
+            fallbackKeyOrUrl = fallbackPosterKey
         )
         Box(
             modifier = Modifier

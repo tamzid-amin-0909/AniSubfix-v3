@@ -194,6 +194,18 @@ class AniListGraphQlClient(
               popularMovies: Page(page: 1, perPage: 20) {
                 media(type: ANIME, format: MOVIE, sort: [POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
               }
+              topUpcoming: Page(page: 1, perPage: 18) {
+                media(type: ANIME, status: NOT_YET_RELEASED, sort: [POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
+              }
+              topOva: Page(page: 1, perPage: 18) {
+                media(type: ANIME, format: OVA, sort: [POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
+              }
+              topSpecials: Page(page: 1, perPage: 18) {
+                media(type: ANIME, format: SPECIAL, sort: [POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
+              }
+              topAllTime: Page(page: 1, perPage: 25) {
+                media(type: ANIME, sort: [SCORE_DESC, POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
+              }
               GenreCollection
             }
         """.trimIndent()
@@ -201,9 +213,12 @@ class AniListGraphQlClient(
         val root = postGraphQl(query)
         val data = root.optJSONObject("data") ?: error("Empty AniList home response")
 
+        fun hasValidImg(item: AnimeItem): Boolean =
+            item.posterKey.isNotBlank() && !item.posterKey.equals("null", ignoreCase = true)
+
         val trending = AniListMapper.parseJsonArrayOfMedia(
             data.optJSONObject("trending")?.optJSONArray("media")
-        )
+        ).filter(::hasValidImg)
         val latestSchedules = data.optJSONObject("latestSchedules")?.optJSONArray("airingSchedules")
         val latestList = buildList {
             val seen = HashSet<String>()
@@ -213,6 +228,7 @@ class AniListGraphQlClient(
                     val mediaObj = sched.optJSONObject("media") ?: continue
                     if (hideAdult && mediaObj.optBoolean("isAdult", false)) continue
                     val parsed = AniListMapper.parseMediaSummary(mediaObj, trendingRank = i + 1)
+                    if (!hasValidImg(parsed)) continue
                     if (!seen.add(parsed.id)) continue
                     val epNum = sched.optInt("episode", 0)
                     add(
@@ -225,13 +241,25 @@ class AniListGraphQlClient(
         }
         val topTvSeries = AniListMapper.parseJsonArrayOfMedia(
             data.optJSONObject("topTvSeries")?.optJSONArray("media")
-        )
+        ).filter(::hasValidImg)
         val topAiring = AniListMapper.parseJsonArrayOfMedia(
             data.optJSONObject("topAiring")?.optJSONArray("media")
-        )
+        ).filter(::hasValidImg)
         val popularMovies = AniListMapper.parseJsonArrayOfMedia(
             data.optJSONObject("popularMovies")?.optJSONArray("media")
-        )
+        ).filter(::hasValidImg)
+        val topUpcoming = AniListMapper.parseJsonArrayOfMedia(
+            data.optJSONObject("topUpcoming")?.optJSONArray("media")
+        ).filter(::hasValidImg)
+        val topOva = AniListMapper.parseJsonArrayOfMedia(
+            data.optJSONObject("topOva")?.optJSONArray("media")
+        ).filter(::hasValidImg)
+        val topSpecials = AniListMapper.parseJsonArrayOfMedia(
+            data.optJSONObject("topSpecials")?.optJSONArray("media")
+        ).filter(::hasValidImg)
+        val topAllTime = AniListMapper.parseJsonArrayOfMedia(
+            data.optJSONObject("topAllTime")?.optJSONArray("media")
+        ).filter(::hasValidImg)
         val genresArr = data.optJSONArray("GenreCollection")
         val rawServerGenres = buildList {
             if (genresArr != null) {
@@ -264,7 +292,11 @@ class AniListGraphQlClient(
             latestEpisodes = newReleases,
             topAiring = topAiring,
             popularMovies = popularMovies,
+            top100Mal = topAllTime,
             topTvSeries = topTvSeries,
+            topUpcoming = topUpcoming,
+            topOva = topOva,
+            topSpecials = topSpecials,
             genres = genres,
             serverTimestamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
                 .format(Date(now))
@@ -817,12 +849,15 @@ class AniListGraphQlClient(
 
         val effectiveIsAdult = malDetail.isAdult || (aniDetail?.isAdult == true) ||
             malDetail.genres.any { it.equals("Hentai", ignoreCase = true) }
-        val resolvedBanner = malDetail.bannerKey.takeIf { it.isNotBlank() }
+        // Priority: ani.zip (applied inside aniDetail) -> AniList -> MAL
+        val resolvedBanner = aniDetail?.bannerKey?.takeIf { it.isNotBlank() }
+            ?: malDetail.bannerKey.takeIf { it.isNotBlank() }
             ?: summary?.bannerKey?.takeIf { it.isNotBlank() }
-            ?: aniDetail?.bannerKey.orEmpty()
-        val resolvedPoster = malDetail.posterKey.takeIf { it.isNotBlank() }
+            ?: ""
+        val resolvedPoster = aniDetail?.posterKey?.takeIf { it.isNotBlank() }
+            ?: malDetail.posterKey.takeIf { it.isNotBlank() }
             ?: summary?.posterKey?.takeIf { it.isNotBlank() }
-            ?: aniDetail?.posterKey.orEmpty()
+            ?: ""
 
         val normalizedDetail = malDetail.copy(
             id = animeId,
@@ -916,7 +951,15 @@ class AniListGraphQlClient(
             }
         }
 
-        var nextDetail = base.anime.copy(episodes = updatedEpisodes)
+        val zipPoster = zip?.posterUrl?.takeIf { it.isNotBlank() }
+        val zipBanner = zip?.fanartUrl?.takeIf { it.isNotBlank() }
+            ?: zip?.bannerUrl?.takeIf { it.isNotBlank() }
+
+        var nextDetail = base.anime.copy(
+            episodes = updatedEpisodes,
+            posterKey = zipPoster ?: base.anime.posterKey,
+            bannerKey = zipBanner ?: base.anime.bannerKey
+        )
         if (malMeta != null) {
             val effectiveIsAdult = nextDetail.isAdult || malMeta.ageRating == "Rx"
             val resolvedAge = AniListMapper.resolvePreferredAgeRating(
@@ -936,17 +979,17 @@ class AniListGraphQlClient(
         if (mediaObj != null) {
             val rich = AniListMapper.parseFullDetail(mediaObj, zip ?: AniZipMappingsResult(), fillers)
             val aniDetail = AniListMapper.toAnimeDetail(rich)
-            val preserveMalVisuals = animeId.startsWith("mal_")
             val shouldUseAniEpisodes = aniDetail.episodes.isNotEmpty() &&
                 (nextDetail.episodes.size <= 1 || nextDetail.episodes.size < aniDetail.episodes.size)
             val mergedEps = if (shouldUseAniEpisodes) aniDetail.episodes else nextDetail.episodes
+            // Priority: ani.zip -> AniList -> MAL
             nextDetail = nextDetail.copy(
-                bannerKey = if (preserveMalVisuals && nextDetail.bannerKey.isNotBlank()) {
-                    nextDetail.bannerKey
-                } else {
-                    aniDetail.bannerKey.takeIf { it.isNotBlank() && it != nextDetail.posterKey }
-                        ?: nextDetail.bannerKey
-                },
+                posterKey = zipPoster
+                    ?: aniDetail.posterKey.takeIf { it.isNotBlank() }
+                    ?: nextDetail.posterKey,
+                bannerKey = zipBanner
+                    ?: aniDetail.bannerKey.takeIf { it.isNotBlank() }
+                    ?: nextDetail.bannerKey,
                 dubEpisodes = maxOf(nextDetail.dubEpisodes, aniDetail.dubEpisodes),
                 subEpisodes = if (shouldUseAniEpisodes) maxOf(aniDetail.subEpisodes, mergedEps.size) else nextDetail.subEpisodes,
                 totalEpisodes = if (shouldUseAniEpisodes) maxOf(aniDetail.totalEpisodes, mergedEps.size) else nextDetail.totalEpisodes,
@@ -1058,6 +1101,14 @@ class AniListGraphQlClient(
         )
     }
 
+    fun peekCachedSchedule(hideAdult: Boolean = false): ScheduleResponse? {
+        val cached = cachedScheduleWindow ?: return null
+        if (cached.hideAdult != hideAdult) return null
+        if (cached.days.isEmpty()) return null
+        if (System.currentTimeMillis() - cached.timestampMs >= SCHEDULE_CACHE_TTL_MS) return null
+        return ScheduleResponse(days = cached.days)
+    }
+
     suspend fun fetchSchedule(
         targetDateIso: String? = null,
         hideAdult: Boolean = false
@@ -1127,30 +1178,44 @@ class AniListGraphQlClient(
         """.trimIndent()
 
         val allSchedules = mutableListOf<Triple<Long, Int, AnimeItem>>()
-        var page = 1
-        var hasNext = true
-        while (hasNext && page <= maxPages) {
-            val vars = JSONObject().apply {
-                put("start", queryStart - 1L)
-                put("end", queryEnd)
-                put("page", page)
+        fun appendPageSchedules(pageObj: JSONObject?) {
+            val arr = pageObj?.optJSONArray("airingSchedules") ?: return
+            for (i in 0 until arr.length()) {
+                val sched = arr.optJSONObject(i) ?: continue
+                val airingAt = sched.optLong("airingAt", 0L)
+                val ep = sched.optInt("episode", 1)
+                val mediaObj = sched.optJSONObject("media") ?: continue
+                if (hideAdult && mediaObj.optBoolean("isAdult", false)) continue
+                val item = AniListMapper.parseMediaSummary(mediaObj)
+                allSchedules += Triple(airingAt, ep, item)
             }
-            val root = postGraphQl(gql, vars)
-            val pageObj = root.optJSONObject("data")?.optJSONObject("Page") ?: break
-            val arr = pageObj.optJSONArray("airingSchedules")
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val sched = arr.optJSONObject(i) ?: continue
-                    val airingAt = sched.optLong("airingAt", 0L)
-                    val ep = sched.optInt("episode", 1)
-                    val mediaObj = sched.optJSONObject("media") ?: continue
-                    if (hideAdult && mediaObj.optBoolean("isAdult", false)) continue
-                    val item = AniListMapper.parseMediaSummary(mediaObj)
-                    allSchedules += Triple(airingAt, ep, item)
-                }
+        }
+
+        val firstVars = JSONObject().apply {
+            put("start", queryStart - 1L)
+            put("end", queryEnd)
+            put("page", 1)
+        }
+        val firstRoot = postGraphQl(gql, firstVars)
+        val firstPageObj = firstRoot.optJSONObject("data")?.optJSONObject("Page")
+        appendPageSchedules(firstPageObj)
+        val hasMoreAfterFirst = firstPageObj?.optJSONObject("pageInfo")?.optBoolean("hasNextPage", false) == true
+        if (hasMoreAfterFirst && maxPages > 1) {
+            val extraPages = kotlinx.coroutines.coroutineScope {
+                (2..maxPages).map { p ->
+                    async {
+                        runCatching {
+                            val vars = JSONObject().apply {
+                                put("start", queryStart - 1L)
+                                put("end", queryEnd)
+                                put("page", p)
+                            }
+                            postGraphQl(gql, vars).optJSONObject("data")?.optJSONObject("Page")
+                        }.getOrNull()
+                    }
+                }.mapNotNull { it.await() }
             }
-            hasNext = pageObj.optJSONObject("pageInfo")?.optBoolean("hasNextPage", false) == true
-            page++
+            extraPages.forEach(::appendPageSchedules)
         }
 
         val nowSec = nowMs / 1000L

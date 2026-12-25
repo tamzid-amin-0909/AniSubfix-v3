@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.graphics.drawable.ColorDrawable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -8,35 +9,39 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
-private val AniLabDarkColorScheme = darkColorScheme(
+private fun buildAniLabColorScheme(usePureBlack: Boolean) = darkColorScheme(
     primary = AniLabRed,
     onPrimary = Color.White,
     primaryContainer = AniLabRedDark,
     onPrimaryContainer = Color.White,
-    secondary = AniLabButtonGray,
+    secondary = if (usePureBlack) Color(0xFF1C1C1F) else Color(0xFF2B2D37),
     onSecondary = Color.White,
-    secondaryContainer = AniLabCardElevated,
+    secondaryContainer = if (usePureBlack) Color(0xFF18181B) else Color(0xFF272A33),
     onSecondaryContainer = Color.White,
     tertiary = AniLabFiller,
     onTertiary = Color.White,
-    background = AniLabSurface,
+    background = if (usePureBlack) Color.Black else Color(0xFF181A20),
     onBackground = AniLabTextPrimary,
-    surface = AniLabSurface,
+    surface = if (usePureBlack) Color.Black else Color(0xFF181A20),
     onSurface = AniLabTextPrimary,
-    surfaceVariant = AniLabCard,
+    surfaceVariant = if (usePureBlack) Color(0xFF101012) else Color(0xFF1F222A),
     onSurfaceVariant = AniLabTextSecondary,
-    surfaceContainerLow = AniLabObsidian,
-    surfaceContainer = AniLabCard,
-    surfaceContainerHigh = AniLabCardElevated,
-    outline = AniLabBorder,
-    outlineVariant = AniLabBorderSubtle,
+    surfaceContainerLow = if (usePureBlack) Color.Black else Color(0xFF121318),
+    surfaceContainer = if (usePureBlack) Color(0xFF101012) else Color(0xFF1F222A),
+    surfaceContainerHigh = if (usePureBlack) Color(0xFF18181B) else Color(0xFF272A33),
+    outline = if (usePureBlack) Color(0xFF222226) else Color(0xFF292B34),
+    outlineVariant = if (usePureBlack) Color(0xFF1A1A1E) else Color(0xFF272732),
     error = AniLabRedDark,
     onError = Color.White
 )
+
+private val AniLabDarkColorScheme = buildAniLabColorScheme(usePureBlack = false)
+private val AniLabPureBlackColorScheme = buildAniLabColorScheme(usePureBlack = true)
 
 val AniLabShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
@@ -48,12 +53,18 @@ val AniLabShapes = Shapes(
 
 @Composable
 fun AniLabTheme(
+    usePureBlack: Boolean = aniLabPureBlackState.value,
     content: @Composable () -> Unit
 ) {
+    if (aniLabPureBlackState.value != usePureBlack) {
+        aniLabPureBlackState.value = usePureBlack
+    }
     val view = LocalView.current
+    val surfaceColor = if (usePureBlack) Color.Black else Color(0xFF181A20)
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
+            window.setBackgroundDrawable(ColorDrawable(surfaceColor.toArgb()))
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = false
                 isAppearanceLightNavigationBars = false
@@ -62,7 +73,7 @@ fun AniLabTheme(
     }
 
     MaterialTheme(
-        colorScheme = AniLabDarkColorScheme,
+        colorScheme = if (usePureBlack) AniLabPureBlackColorScheme else AniLabDarkColorScheme,
         typography = AniLabTypography,
         shapes = AniLabShapes,
         content = content

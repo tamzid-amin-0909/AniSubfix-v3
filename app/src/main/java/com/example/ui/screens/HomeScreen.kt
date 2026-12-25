@@ -74,11 +74,17 @@ import com.example.ui.components.AnimePosterCard
 import com.example.ui.components.AsyncPosterImage
 import com.example.ui.components.ContinueWatchingCard
 import com.example.ui.components.LocalBottomChromePadding
+import com.example.ui.components.LocalHomeCardScale
 import com.example.ui.components.LocalPerfSignature
 import com.example.ui.components.LocalReduceAnimations
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ServerModePill
+import com.example.ui.components.ShuffleDeckOverlay
+import com.example.ui.components.ShuffleFloatingButton
+import com.example.ui.components.ShufflePreviewRegistry
 import com.example.ui.components.VerticalPriorityHorizontalScroll
+import com.example.ui.components.isSafeNonRxAnime
+import com.example.ui.components.isSafeShuffleGenre
 import com.example.ui.theme.AniLabRed
 import com.example.ui.theme.AniLabSurface
 import com.example.ui.viewmodel.HomeUiState
@@ -93,19 +99,10 @@ import com.example.util.TrackPagerScrollPerformance
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
-private val HeroBottomFadeBrush = Brush.verticalGradient(
-    colors = listOf(
-        Color.Transparent,
-        AniLabSurface.copy(alpha = 0.60f),
-        AniLabSurface
-    )
-)
-
 private val HomePillShape = RoundedCornerShape(100.dp)
 private val HomeOvershootEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 private val HeroButtonPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
 private val RowContentPadding = PaddingValues(horizontal = 24.dp)
-private val PosterCardWidthModifier = Modifier.width(150.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -132,6 +129,14 @@ fun HomeScreen(
         }
     }
 
+    val shuffleSession by viewModel.shuffleSession.collectAsStateWithLifecycle()
+    val onDirectAnimeClick = remember(onAnimeClick) {
+        { animeId: String ->
+            ShufflePreviewRegistry.clearForAnime(animeId)
+            onAnimeClick(animeId)
+        }
+    }
+
     val homeListState = rememberLazyListState()
     val continueRowState = rememberLazyListState()
     val topTvRowState = rememberLazyListState()
@@ -147,7 +152,7 @@ fun HomeScreen(
     val suggestionsRowState = rememberLazyListState()
 
     val onHeroPlayClick = remember(onWatchClick) { { anime: AnimeItem -> onWatchClick(anime.id, 1) } }
-    val onHeroBannerClick = remember(onAnimeClick) { { anime: AnimeItem -> onAnimeClick(anime.id) } }
+    val onHeroBannerClick = remember(onDirectAnimeClick) { { anime: AnimeItem -> onDirectAnimeClick(anime.id) } }
     val onSeeAllTopTv = remember(onSeeAllClick) { { onSeeAllClick("Top TV Series", "top_tv") } }
     val onSeeAllLatest = remember(onSeeAllClick) { { onSeeAllClick("New Releases", "latest") } }
     val onSeeAllTrending = remember(onSeeAllClick) { { onSeeAllClick("Most Favorite", "most_favorite") } }
@@ -177,7 +182,51 @@ fun HomeScreen(
             )
         }
         is HomeUiState.Success -> {
-            val feed = current.feed
+            val rawFeed = current.feed
+            val safeGenres = remember(rawFeed.genres) {
+                rawFeed.genres.filter(::isSafeShuffleGenre)
+            }
+            val feed = remember(rawFeed) {
+                rawFeed.copy(
+                    spotlight = rawFeed.spotlight.filter {
+                        isSafeNonRxAnime(it) && (hasValidHomePoster(it) || hasValidHomeImageValue(it.bannerKey))
+                    },
+                    trending = rawFeed.trending.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    latestEpisodes = rawFeed.latestEpisodes.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    topAiring = rawFeed.topAiring.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    popularMovies = rawFeed.popularMovies.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    top100Mal = rawFeed.top100Mal.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    topTvSeries = rawFeed.topTvSeries.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    seasonalAnime = rawFeed.seasonalAnime.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    topUpcoming = rawFeed.topUpcoming.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    topOva = rawFeed.topOva.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    topSpecials = rawFeed.topSpecials.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    personalizedSuggestions = rawFeed.personalizedSuggestions.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) }
+                )
+            }
+            val shufflePool = remember(feed) {
+                val combined = buildList {
+                    addAll(feed.spotlight)
+                    addAll(feed.trending)
+                    addAll(feed.topTvSeries)
+                    addAll(feed.topAiring)
+                    addAll(feed.seasonalAnime)
+                    addAll(feed.latestEpisodes)
+                    addAll(feed.top100Mal)
+                    addAll(feed.popularMovies)
+                    addAll(feed.topUpcoming)
+                    addAll(feed.topOva)
+                    addAll(feed.topSpecials)
+                    addAll(feed.personalizedSuggestions)
+                }
+                combined
+                    .filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) }
+                    .distinctBy { item ->
+                        val malId = item.malId
+                        if (malId != null && malId > 0) "mal:$malId"
+                        else "id:${item.id}"
+                    }
+            }
             val isFeedEmpty = feed.spotlight.isEmpty() &&
                 feed.trending.isEmpty() &&
                 feed.latestEpisodes.isEmpty() &&
@@ -254,15 +303,16 @@ fun HomeScreen(
                     screenTag = "HOME_MOVIES_ROW",
                     screenFile = DiagnosticScreen.HOME.fileName
                 )
-                VerticalPriorityHorizontalScroll {
-                    LazyColumn(
-                        state = homeListState,
-                        contentPadding = PaddingValues(bottom = 24.dp + bottomChromePadding),
-                        modifier = modifier
-                            .fillMaxSize()
-                            .background(AniLabSurface)
-                            .testTag("home_list")
-                    ) {
+                Box(modifier = modifier.fillMaxSize()) {
+                    VerticalPriorityHorizontalScroll {
+                        LazyColumn(
+                            state = homeListState,
+                            contentPadding = PaddingValues(bottom = 84.dp + bottomChromePadding),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(AniLabSurface)
+                                .testTag("home_list")
+                        ) {
                         if (feed.spotlight.isNotEmpty()) {
                             item(key = "hero_spotlight", contentType = "hero_spotlight") {
                                 HomeHeroSlider(
@@ -303,8 +353,8 @@ fun HomeScreen(
                                             val onResume = remember(onWatchClick, progress.animeId, progress.episodeNumber) {
                                                 { onWatchClick(progress.animeId, progress.episodeNumber) }
                                             }
-                                            val onDetail = remember(onAnimeClick, progress.animeId) {
-                                                { onAnimeClick(progress.animeId) }
+                                            val onDetail = remember(onDirectAnimeClick, progress.animeId) {
+                                                { onDirectAnimeClick(progress.animeId) }
                                             }
                                             val onRemove = remember(viewModel, progress.animeId) {
                                                 { viewModel.removeContinueWatching(progress.animeId) }
@@ -329,7 +379,7 @@ fun HomeScreen(
                                     items = topTvItems,
                                     listState = topTvRowState,
                                     onSeeAllClick = onSeeAllTopTv,
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
@@ -341,7 +391,7 @@ fun HomeScreen(
                                     items = feed.latestEpisodes,
                                     listState = latestRowState,
                                     onSeeAllClick = onSeeAllLatest,
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
@@ -353,7 +403,7 @@ fun HomeScreen(
                                     items = feed.trending,
                                     listState = trendingRowState,
                                     onSeeAllClick = onSeeAllTrending,
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
@@ -365,7 +415,7 @@ fun HomeScreen(
                                     items = feed.topAiring,
                                     listState = topHitsRowState,
                                     onSeeAllClick = onSeeAllTopHits,
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
@@ -378,7 +428,7 @@ fun HomeScreen(
                                     items = feed.seasonalAnime,
                                     listState = seasonalRowState,
                                     onSeeAllClick = { onSeeAllSeasonal(seasonTitle) },
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
@@ -390,7 +440,7 @@ fun HomeScreen(
                                     items = feed.top100Mal,
                                     listState = topAllTimeRowState,
                                     onSeeAllClick = onSeeAllTopAllTime,
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
@@ -402,7 +452,7 @@ fun HomeScreen(
                                     items = feed.topUpcoming,
                                     listState = upcomingRowState,
                                     onSeeAllClick = onSeeAllUpcoming,
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
@@ -414,7 +464,7 @@ fun HomeScreen(
                                     items = feed.popularMovies,
                                     listState = moviesRowState,
                                     onSeeAllClick = onSeeAllMovies,
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
@@ -426,7 +476,7 @@ fun HomeScreen(
                                     items = feed.topOva,
                                     listState = ovaRowState,
                                     onSeeAllClick = onSeeAllOva,
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
@@ -438,7 +488,7 @@ fun HomeScreen(
                                     items = feed.topSpecials,
                                     listState = specialsRowState,
                                     onSeeAllClick = onSeeAllSpecials,
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
@@ -450,10 +500,44 @@ fun HomeScreen(
                                     items = feed.personalizedSuggestions,
                                     listState = suggestionsRowState,
                                     onSeeAllClick = onSeeAllSuggestions,
-                                    onAnimeClick = onAnimeClick
+                                    onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
+                    }
+                    }
+
+                    if (shufflePool.isNotEmpty() && !shuffleSession.isOpen) {
+                        ShuffleFloatingButton(
+                            onClick = { viewModel.openShuffleOverlay(shufflePool) },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 18.dp, bottom = bottomChromePadding + 14.dp)
+                        )
+                    }
+
+                    if (shuffleSession.isOpen && (shuffleSession.deck.isNotEmpty() || shufflePool.isNotEmpty() || safeGenres.isNotEmpty())) {
+                        ShuffleDeckOverlay(
+                            session = shuffleSession,
+                            fallbackPool = shufflePool,
+                            availableGenres = safeGenres,
+                            watchlistIds = current.watchlistIds,
+                            onFetchRandomGenre = viewModel::fetchRandomGenreShuffleBatch,
+                            onUpdateDeck = viewModel::updateShuffleDeck,
+                            onOpeningCompleted = viewModel::markShuffleOpeningCompleted,
+                            onAdvance = viewModel::advanceShuffleCard,
+                            onUndo = viewModel::undoShuffleCard,
+                            onReshuffle = viewModel::triggerShuffleReshuffle,
+                            onAnimeClick = { anime, rarity ->
+                                // Keep Shuffle session open so Back resumes on the exact same card!
+                                ShufflePreviewRegistry.markOpenedFromShuffle(anime.id, rarity.title)
+                                onAnimeClick(anime.id)
+                            },
+                            onSaveWithRarity = viewModel::saveShuffleWatchlistWithRarity,
+                            onRemoveWatchlist = { anime -> viewModel.toggleWatchlist(anime, true) },
+                            onClose = viewModel::closeShuffleOverlay,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
             }
@@ -614,10 +698,10 @@ private fun HomeHeroSlider(
             val anime = items[page]
             val onClick = remember(onBannerClick, anime) { { onBannerClick(anime) } }
             AsyncPosterImage(
-                posterKeyOrUrl = anime.bannerKey,
+                posterKeyOrUrl = anime.bannerKey.ifBlank { anime.posterKey },
                 contentDescription = anime.title,
-                targetWidthPx = 720,
-                targetHeightPx = 420,
+                targetWidthPx = 1080,
+                targetHeightPx = 640,
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable(onClick = onClick),
@@ -627,13 +711,23 @@ private fun HomeHeroSlider(
             )
         }
 
-        // Seamless bottom blend into AniLabSurface without any top/mid translucent dark boxes
+        // Seamless bottom blend into AniLabSurface (reactive for pure black vs gray theme)
+        val surfaceColor = AniLabSurface
+        val heroBottomFadeBrush = remember(surfaceColor) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    surfaceColor.copy(alpha = 0.60f),
+                    surfaceColor
+                )
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(176.dp)
                 .align(Alignment.BottomCenter)
-                .background(HeroBottomFadeBrush)
+                .background(heroBottomFadeBrush)
         )
 
         // Floating top bar (ic_app + ic_search + ic_notification)
@@ -834,12 +928,25 @@ private fun HomeHeroPagerDots(
     }
 }
 
+private fun hasValidHomeImageValue(raw: String): Boolean {
+    val value = raw.trim()
+    return value.isNotBlank() &&
+        !value.equals("null", ignoreCase = true) &&
+        (value.startsWith("http", ignoreCase = true) || value.startsWith("/") || value.startsWith("img_"))
+}
+
+private fun hasValidHomePoster(item: AnimeItem): Boolean = hasValidHomeImageValue(item.posterKey)
+
 @Composable
 private fun HorizontalPosterRow(
     items: List<AnimeItem>,
     listState: LazyListState,
     onAnimeClick: (String) -> Unit
 ) {
+    val cardScale = LocalHomeCardScale.current
+    val cardWidthModifier = remember(cardScale) {
+        Modifier.width((150f * cardScale).dp)
+    }
     LazyRow(
         state = listState,
         contentPadding = RowContentPadding,
@@ -854,7 +961,7 @@ private fun HorizontalPosterRow(
             AnimePosterCard(
                 anime = anime,
                 onClick = onCardClick,
-                modifier = PosterCardWidthModifier,
+                modifier = cardWidthModifier,
                 aspectRatio = 150f / 200f
             )
         }

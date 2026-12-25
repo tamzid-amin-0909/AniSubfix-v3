@@ -8,7 +8,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -64,6 +67,33 @@ object PosterResolver {
             }
             else -> resolveDrawable(clean)
         }
+    }
+
+    fun isRemoteUrl(keyOrUrl: String): Boolean {
+        val clean = keyOrUrl.trim()
+        return clean.startsWith("http://", ignoreCase = true) ||
+            clean.startsWith("https://", ignoreCase = true)
+    }
+
+    /**
+     * Generates a safe alternate URL when a high-res CDN URL fails (e.g. AniList /cover/large/
+     * missing -> /cover/medium/, or MAL large 'l.jpg' -> '.jpg').
+     */
+    fun fallbackUrlFor(url: String): String? {
+        val clean = url.trim()
+        if (!isRemoteUrl(clean)) return null
+        if (clean.contains("anilist", ignoreCase = true) && clean.contains("/cover/large/")) {
+            return clean.replace("/cover/large/", "/cover/medium/")
+        }
+        if (clean.contains("myanimelist", ignoreCase = true)) {
+            val lMatch = Regex("""l\.(jpg|jpeg|webp)(\?.*)?$""", RegexOption.IGNORE_CASE).find(clean)
+            if (lMatch != null) {
+                val ext = lMatch.groupValues[1]
+                val query = lMatch.groupValues[2]
+                return clean.substring(0, lMatch.range.first) + ".$ext$query"
+            }
+        }
+        return null
     }
 
     fun memoryCacheKey(
@@ -138,12 +168,30 @@ fun AsyncPosterImage(
     contentScale: ContentScale = ContentScale.Crop,
     scale: Scale = Scale.FILL,
     precision: Precision = Precision.INEXACT,
-    crossfadeEnabled: Boolean = true
+    crossfadeEnabled: Boolean = true,
+    fallbackKeyOrUrl: String? = null
 ) {
     val context = LocalContext.current
     val perfSignature = LocalPerfSignature.current
-    val request = remember(posterKeyOrUrl, targetWidthPx, targetHeightPx, scale, precision, crossfadeEnabled, perfSignature, context) {
-        val imageData = PosterResolver.resolveImageData(posterKeyOrUrl)
+    val candidates = remember(posterKeyOrUrl, fallbackKeyOrUrl) {
+        buildList {
+            val primary = posterKeyOrUrl.trim()
+            if (primary.isNotEmpty()) {
+                add(primary)
+                PosterResolver.fallbackUrlFor(primary)?.let(::add)
+            }
+            val fb = fallbackKeyOrUrl?.trim().orEmpty()
+            if (fb.isNotEmpty()) {
+                add(fb)
+                PosterResolver.fallbackUrlFor(fb)?.let(::add)
+            }
+        }.distinct()
+    }
+    var candidateIndex by remember(candidates) { mutableIntStateOf(0) }
+    val activeKey = candidates.getOrNull(candidateIndex).orEmpty()
+    val isRemote = PosterResolver.isRemoteUrl(activeKey)
+    val request = remember(activeKey, isRemote, targetWidthPx, targetHeightPx, scale, precision, crossfadeEnabled, perfSignature, context) {
+        val imageData = PosterResolver.resolveImageData(activeKey)
         val useOriginal = AniLabPerfConfig.isOriginalPosterQuality()
         val scaledWidth = AniLabPerfConfig.scaledPx(targetWidthPx)
         val scaledHeight = AniLabPerfConfig.scaledPx(targetHeightPx)
@@ -186,7 +234,13 @@ fun AsyncPosterImage(
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
-            .error(R.drawable.img_anime_crimson)
+            .apply {
+                if (isRemote) {
+                    error(PosterPlaceholderDrawable)
+                } else {
+                    error(R.drawable.img_anime_crimson)
+                }
+            }
             .crossfade(crossfadeMs)
             .build()
     }
@@ -195,7 +249,12 @@ fun AsyncPosterImage(
         model = request,
         contentDescription = contentDescription,
         modifier = modifier,
-        contentScale = contentScale
+        contentScale = contentScale,
+        onError = {
+            if (candidateIndex + 1 < candidates.size) {
+                candidateIndex += 1
+            }
+        }
     )
 }
 

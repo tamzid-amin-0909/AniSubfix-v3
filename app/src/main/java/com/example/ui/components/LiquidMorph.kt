@@ -122,7 +122,8 @@ fun LiquidMorphPosterImage(
     durationMs: Int = LocalMorphDurationMs.current,
     intensity: Float = LocalMorphIntensity.current,
     morphStyle: MorphStyle = LocalMorphStyle.current,
-    showEdgeGlow: Boolean = LocalMorphEdgeGlowEnabled.current
+    showEdgeGlow: Boolean = LocalMorphEdgeGlowEnabled.current,
+    fallbackKeyOrUrl: String? = null
 ) {
     val context = LocalContext.current
     val perfSignature = LocalPerfSignature.current
@@ -136,73 +137,96 @@ fun LiquidMorphPosterImage(
     var morphActive by remember { mutableStateOf(false) }
     val morphProgress = remember { Animatable(1f) }
 
-    val imageRequest = remember(resolvedKey, targetWidthPx, targetHeightPx, scale, precision, perfSignature, context) {
-        val imageData = PosterResolver.resolveImageData(resolvedKey)
+    val candidates = remember(resolvedKey, fallbackKeyOrUrl) {
+        buildList {
+            if (resolvedKey.isNotEmpty()) {
+                add(resolvedKey)
+                PosterResolver.fallbackUrlFor(resolvedKey)?.let(::add)
+            }
+            val fb = fallbackKeyOrUrl?.trim().orEmpty()
+            if (fb.isNotEmpty()) {
+                add(fb)
+                PosterResolver.fallbackUrlFor(fb)?.let(::add)
+            }
+        }.distinct()
+    }
+
+    LaunchedEffect(candidates, targetWidthPx, targetHeightPx, scale, precision, perfSignature, reduceAnimations, morphStyle, durationMs) {
+        if (candidates.isEmpty()) return@LaunchedEffect
+        val primaryKey = candidates.first()
+        if (currentFrame?.key == primaryKey) return@LaunchedEffect
+
         val useOriginal = AniLabPerfConfig.isOriginalPosterQuality()
         val scaledWidth = AniLabPerfConfig.scaledPx(targetWidthPx)
         val scaledHeight = AniLabPerfConfig.scaledPx(targetHeightPx)
         val useRgb565 = AniLabPerfConfig.shouldUseRgb565()
         val allowHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             AniLabPerfConfig.shouldUseHardwareBitmaps()
-        val memCacheKey = if (useOriginal) {
-            PosterResolver.memoryCacheKey(
-                imageData = imageData,
-                widthPx = 0,
-                heightPx = 0,
-                scale = scale,
-                bitmapModeTag = "${AniLabPerfConfig.bitmapMode.tag}_lm_orig"
-            )
-        } else {
-            PosterResolver.memoryCacheKey(
-                imageData = imageData,
-                widthPx = scaledWidth,
-                heightPx = scaledHeight,
-                scale = scale,
-                bitmapModeTag = "${AniLabPerfConfig.bitmapMode.tag}_lm"
-            )
-        }
-        ImageRequest.Builder(context)
-            .data(imageData)
-            .memoryCacheKey(memCacheKey)
-            .apply {
-                if (useOriginal) {
-                    size(Size.ORIGINAL)
-                    precision(Precision.EXACT)
-                } else {
-                    size(scaledWidth, scaledHeight)
-                    precision(precision)
-                }
+
+        var loadedKey: String? = null
+        var loadedDrawable: Drawable? = null
+        for (candidate in candidates) {
+            if (currentFrame?.key == candidate) return@LaunchedEffect
+            val imageData = PosterResolver.resolveImageData(candidate)
+            val memCacheKey = if (useOriginal) {
+                PosterResolver.memoryCacheKey(
+                    imageData = imageData,
+                    widthPx = 0,
+                    heightPx = 0,
+                    scale = scale,
+                    bitmapModeTag = "${AniLabPerfConfig.bitmapMode.tag}_lm_orig"
+                )
+            } else {
+                PosterResolver.memoryCacheKey(
+                    imageData = imageData,
+                    widthPx = scaledWidth,
+                    heightPx = scaledHeight,
+                    scale = scale,
+                    bitmapModeTag = "${AniLabPerfConfig.bitmapMode.tag}_lm"
+                )
             }
-            .scale(scale)
-            .allowHardware(allowHardware)
-            .allowRgb565(useRgb565)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .networkCachePolicy(CachePolicy.ENABLED)
-            .error(R.drawable.img_anime_crimson)
-            .build()
-    }
-
-    LaunchedEffect(imageRequest, resolvedKey, reduceAnimations, morphStyle, durationMs) {
-        if (resolvedKey.isEmpty()) return@LaunchedEffect
-        if (currentFrame?.key == resolvedKey) return@LaunchedEffect
-
-        val result = context.imageLoader.execute(imageRequest)
-        val drawable: Drawable? = when (result) {
-            is SuccessResult -> result.drawable
-            else -> result.drawable
+            val req = ImageRequest.Builder(context)
+                .data(imageData)
+                .memoryCacheKey(memCacheKey)
+                .apply {
+                    if (useOriginal) {
+                        size(Size.ORIGINAL)
+                        precision(Precision.EXACT)
+                    } else {
+                        size(scaledWidth, scaledHeight)
+                        precision(precision)
+                    }
+                }
+                .scale(scale)
+                .allowHardware(allowHardware)
+                .allowRgb565(useRgb565)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .networkCachePolicy(CachePolicy.ENABLED)
+                .build()
+            val result = context.imageLoader.execute(req)
+            if (result is SuccessResult) {
+                loadedKey = candidate
+                loadedDrawable = result.drawable
+                break
+            } else if (!PosterResolver.isRemoteUrl(candidate) && result.drawable != null) {
+                loadedKey = candidate
+                loadedDrawable = result.drawable
+                break
+            }
         }
-        val nextBitmap = drawable?.toSafeBitmap() ?: return@LaunchedEffect
+        val finalKey = loadedKey ?: return@LaunchedEffect
+        val nextBitmap = loadedDrawable?.toSafeBitmap() ?: return@LaunchedEffect
         val existing = currentFrame
 
         if (existing != null &&
             morphStyle != MorphStyle.OFF &&
             posterMorphAllowed &&
-            LiquidMorphMath.shouldMorphImageChange(existing.key, resolvedKey) &&
+            LiquidMorphMath.shouldMorphImageChange(existing.key, finalKey) &&
             !reduceAnimations
         ) {
             previousFrame = existing
-            currentFrame = LoadedPosterFrame(resolvedKey, nextBitmap)
+            currentFrame = LoadedPosterFrame(finalKey, nextBitmap)
             morphActive = true
             morphProgress.snapTo(0f)
             morphProgress.animateTo(
@@ -216,7 +240,7 @@ fun LiquidMorphPosterImage(
             previousFrame = null
         } else {
             previousFrame = null
-            currentFrame = LoadedPosterFrame(resolvedKey, nextBitmap)
+            currentFrame = LoadedPosterFrame(finalKey, nextBitmap)
             morphActive = false
             morphProgress.snapTo(1f)
         }

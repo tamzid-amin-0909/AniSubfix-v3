@@ -9,9 +9,13 @@ import com.example.data.local.WatchlistEntity
 import com.example.data.model.AnimeItem
 import com.example.data.model.HomeFeedResponse
 import com.example.data.model.ServerMode
+import com.example.data.model.SortOption
 import com.example.data.model.WatchlistStatus
 import com.example.data.remote.RemoteGateResult
+import com.example.data.remote.anilist.AniListMapper
 import com.example.data.repository.AniLabRepository
+import com.example.ui.components.isSafeNonRxAnime
+import com.example.ui.components.isSafeShuffleGenre
 import com.example.util.AniLabDiagnosticLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +45,18 @@ sealed interface HomeUiState {
     ) : HomeUiState
 }
 
+@Immutable
+data class ShuffleSessionState(
+    val isOpen: Boolean = false,
+    val hasInitialized: Boolean = false,
+    val deck: List<AnimeItem> = emptyList(),
+    val currentIndex: Int = 0,
+    val currentGenre: String? = null,
+    val history: List<Int> = emptyList(),
+    val summonTrigger: Int = 0,
+    val shouldPlayOpening: Boolean = true
+)
+
 class HomeViewModel(
     private val repository: AniLabRepository
 ) : ViewModel() {
@@ -52,6 +68,8 @@ class HomeViewModel(
         initialWarmFeed?.let { Result.success(it) }
     )
     private val isLoading = MutableStateFlow(initialWarmFeed == null)
+    private val _shuffleSession = MutableStateFlow(ShuffleSessionState())
+    val shuffleSession: StateFlow<ShuffleSessionState> = _shuffleSession
 
     private data class HomeRefreshPrefs(
         val serverMode: ServerMode,
@@ -199,6 +217,122 @@ class HomeViewModel(
         }
     }
 
+    fun saveShuffleWatchlistWithRarity(anime: AnimeItem, rarityTitle: String) {
+        viewModelScope.launch {
+            repository.setWatchlistStatus(anime, WatchlistStatus.PLAN_TO_WATCH)
+            repository.setSummonRarityTitle(anime.id, rarityTitle)
+        }
+    }
+
+    suspend fun fetchRandomGenreShuffleBatch(
+        availableGenres: List<String>
+    ): Pair<String, List<AnimeItem>>? {
+        val candidateGenres = (availableGenres + AniListMapper.OFFICIAL_ANILIST_GENRES)
+            .map { it.trim() }
+            .filter(::isSafeShuffleGenre)
+            .distinct()
+        if (candidateGenres.isEmpty()) return null
+        val pickedGenre = candidateGenres.random()
+        val randomSort = listOf(SortOption.POPULARITY, SortOption.RATING, SortOption.TRENDING).random()
+        val randomPage = (1..3).random()
+        fun filterSafe(items: List<AnimeItem>): List<AnimeItem> = items.filter { item ->
+            isSafeNonRxAnime(item) &&
+                item.posterKey.trim().let {
+                    it.startsWith("http://", ignoreCase = true) ||
+                        it.startsWith("https://", ignoreCase = true)
+                }
+        }
+        val firstTry = repository.getCatalog(
+            genre = pickedGenre,
+            nsfwMode = "Exclude",
+            sort = randomSort,
+            page = randomPage
+        ).getOrNull()?.items?.let(::filterSafe).orEmpty()
+        val items = if (firstTry.isNotEmpty() || randomPage == 1) {
+            firstTry
+        } else {
+            repository.getCatalog(
+                genre = pickedGenre,
+                nsfwMode = "Exclude",
+                sort = randomSort,
+                page = 1
+            ).getOrNull()?.items?.let(::filterSafe).orEmpty()
+        }
+        return if (items.isNotEmpty()) pickedGenre to items.shuffled() else null
+    }
+
+    fun openShuffleOverlay(initialPool: List<AnimeItem>) {
+        val current = _shuffleSession.value
+        if (!current.hasInitialized) {
+            _shuffleSession.value = ShuffleSessionState(
+                isOpen = true,
+                hasInitialized = true,
+                deck = initialPool.filter(::isSafeNonRxAnime).shuffled(),
+                currentIndex = 0,
+                currentGenre = null,
+                history = emptyList(),
+                summonTrigger = 1,
+                shouldPlayOpening = true
+            )
+        } else {
+            _shuffleSession.value = current.copy(
+                isOpen = true,
+                deck = current.deck.ifEmpty { initialPool.filter(::isSafeNonRxAnime).shuffled() },
+                shouldPlayOpening = false
+            )
+        }
+    }
+
+    fun closeShuffleOverlay() {
+        _shuffleSession.value = _shuffleSession.value.copy(
+            isOpen = false,
+            shouldPlayOpening = false
+        )
+    }
+
+    fun updateShuffleDeck(genre: String, mergedDeck: List<AnimeItem>) {
+        _shuffleSession.value = _shuffleSession.value.copy(
+            deck = mergedDeck,
+            currentIndex = 0,
+            currentGenre = genre,
+            history = emptyList()
+        )
+    }
+
+    fun markShuffleOpeningCompleted() {
+        _shuffleSession.value = _shuffleSession.value.copy(shouldPlayOpening = false)
+    }
+
+    fun advanceShuffleCard() {
+        val current = _shuffleSession.value
+        if (current.deck.isEmpty()) return
+        val safeIdx = current.currentIndex.mod(current.deck.size)
+        val nextHistory = (current.history + safeIdx).takeLast(20)
+        _shuffleSession.value = current.copy(
+            currentIndex = (safeIdx + 1).mod(current.deck.size),
+            history = nextHistory
+        )
+    }
+
+    fun undoShuffleCard(): Boolean {
+        val current = _shuffleSession.value
+        if (current.history.isEmpty()) return false
+        val prev = current.history.last()
+        _shuffleSession.value = current.copy(
+            currentIndex = prev,
+            history = current.history.dropLast(1)
+        )
+        return true
+    }
+
+    fun triggerShuffleReshuffle() {
+        val current = _shuffleSession.value
+        _shuffleSession.value = current.copy(
+            summonTrigger = current.summonTrigger + 1,
+            shouldPlayOpening = true
+        )
+    }
+
     fun removeContinueWatching(animeId: String) {
         viewModelScope.launch {
             repository.removeWatchProgress(animeId)
@@ -212,12 +346,41 @@ class HomeViewModel(
         }
     }
 
+    private var lastRandomAnimeId: String? = null
+
     fun toggleCatalogSource(onSwitched: (CatalogSource) -> Unit = {}) {
         viewModelScope.launch {
             val current = repository.preferencesFlow.first().catalogSource
-            val next = if (current == CatalogSource.MAL) CatalogSource.ANILIST else CatalogSource.MAL
+            val next = when (current) {
+                CatalogSource.MAL -> CatalogSource.ANILIST
+                CatalogSource.ANILIST -> CatalogSource.MIXED
+                CatalogSource.MIXED -> CatalogSource.MAL
+            }
             repository.setCatalogSource(next)
             onSwitched(next)
         }
+    }
+
+    fun pickRandomAnime(onSelected: (String) -> Unit) {
+        val currentFeed = (uiState.value as? HomeUiState.Success)?.feed ?: return
+        val pool = buildList {
+            addAll(currentFeed.spotlight)
+            addAll(currentFeed.trending)
+            addAll(currentFeed.topTvSeries)
+            addAll(currentFeed.latestEpisodes)
+            addAll(currentFeed.topAiring)
+            addAll(currentFeed.top100Mal)
+            addAll(currentFeed.popularMovies)
+            addAll(currentFeed.seasonalAnime)
+            addAll(currentFeed.topUpcoming)
+            addAll(currentFeed.topOva)
+            addAll(currentFeed.topSpecials)
+            addAll(currentFeed.personalizedSuggestions)
+        }.distinctBy { it.id }
+        if (pool.isEmpty()) return
+        val filtered = if (pool.size > 1) pool.filter { it.id != lastRandomAnimeId } else pool
+        val picked = filtered.random()
+        lastRandomAnimeId = picked.id
+        onSelected(picked.id)
     }
 }

@@ -1931,7 +1931,11 @@ fun PlayerSettingsSubScreen(
     onRelatedLayoutModeChange: (RelatedLayoutMode) -> Unit = {},
     onOnlyEnglishAndJapaneseSubsChange: (Boolean) -> Unit = {},
     onShowOnlyReadyOrEmbedServersChange: (Boolean) -> Unit = {},
-    onOpenMorphSettings: () -> Unit = {}
+    onOpenMorphSettings: () -> Unit = {},
+    onUsePureBlackBackgroundChange: (Boolean) -> Unit = {},
+    onHomeCardScaleChange: (Float) -> Unit = {},
+    onShowRatingBadgeChange: (Boolean) -> Unit = {},
+    onShowHdBadgeChange: (Boolean) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -2035,10 +2039,15 @@ fun PlayerSettingsSubScreen(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CatalogSource.entries.forEach { source ->
                             val selected = prefs.catalogSource == source
+                            val shortLabel = when (source) {
+                                CatalogSource.MAL -> "MAL"
+                                CatalogSource.ANILIST -> "AniList"
+                                CatalogSource.MIXED -> "Mixed"
+                            }
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -2046,12 +2055,12 @@ fun PlayerSettingsSubScreen(
                                     .clip(RoundedCornerShape(100.dp))
                                     .background(if (selected) AniLabRed else AniLabChipInactive)
                                     .clickable { onCatalogSourceChange(source) }
-                                    .padding(horizontal = 12.dp)
+                                    .padding(horizontal = 8.dp)
                                     .testTag("settings_catalog_source_${source.name}"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = source.label,
+                                    text = shortLabel,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
@@ -2060,6 +2069,136 @@ fun PlayerSettingsSubScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // Appearance & Home Cards settings card
+            Surface(
+                color = AniLabCard,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Appearance & Cards",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    // Background: Gray (current) vs Pure Black (OLED)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            false to "Gray Background",
+                            true to "Black Background"
+                        ).forEach { (isPureBlack, label) ->
+                            val selected = prefs.usePureBlackBackground == isPureBlack
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .background(if (selected) AniLabRed else AniLabChipInactive)
+                                    .clickable { onUsePureBlackBackgroundChange(isPureBlack) }
+                                    .padding(horizontal = 8.dp)
+                                    .testTag(if (isPureBlack) "settings_bg_black" else "settings_bg_gray"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Home Card Scale slider
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val scalePct = kotlin.math.round(prefs.homeCardScale * 100f).toInt()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Home Card Scale",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "$scalePct%",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AniLabRed
+                            )
+                        }
+                        AniLabSubtitleSlider(
+                            value = prefs.homeCardScale,
+                            range = UserPreferences.MIN_HOME_CARD_SCALE..UserPreferences.MAX_HOME_CARD_SCALE,
+                            steps = 11,
+                            onValueChange = { onHomeCardScaleChange(it) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
+                                .testTag("settings_home_card_scale_slider")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Show Rating Badge",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                        Switch(
+                            checked = prefs.showRatingBadge,
+                            onCheckedChange = onShowRatingBadgeChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = AniLabRed
+                            ),
+                            modifier = Modifier.testTag("settings_show_rating_badge_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Show HD Badge",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                        Switch(
+                            checked = prefs.showHdBadge,
+                            onCheckedChange = onShowHdBadgeChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = AniLabRed
+                            ),
+                            modifier = Modifier.testTag("settings_show_hd_badge_switch")
+                        )
                     }
                 }
             }

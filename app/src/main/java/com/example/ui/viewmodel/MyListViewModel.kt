@@ -12,6 +12,8 @@ import com.example.data.repository.AniLabRepository
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -22,25 +24,32 @@ data class MyListUiState(
     val planToWatch: List<WatchlistEntity> = emptyList(),
     val completed: List<WatchlistEntity> = emptyList(),
     val continueWatching: List<WatchProgressEntity> = emptyList(),
-    val downloads: List<DownloadEntity> = emptyList()
+    val downloads: List<DownloadEntity> = emptyList(),
+    val summonRarities: Map<String, String> = emptyMap()
 )
 
 class MyListViewModel(
     private val repository: AniLabRepository
 ) : ViewModel() {
 
+    private val summonRaritiesFlow = repository.preferencesFlow
+        .map { it.summonRarityTitles }
+        .distinctUntilChanged()
+
     val uiState: StateFlow<MyListUiState> = combine(
         repository.watchlistFlow,
         repository.watchProgressFlow,
-        repository.downloadsFlow
-    ) { watchlist, progress, downloads ->
+        repository.downloadsFlow,
+        summonRaritiesFlow
+    ) { watchlist, progress, downloads, rarities ->
         MyListUiState(
             allItems = watchlist,
             watching = watchlist.filter { it.status == WatchlistStatus.WATCHING.name },
             planToWatch = watchlist.filter { it.status == WatchlistStatus.PLAN_TO_WATCH.name },
             completed = watchlist.filter { it.status == WatchlistStatus.COMPLETED.name },
             continueWatching = progress,
-            downloads = downloads
+            downloads = downloads,
+            summonRarities = rarities
         )
     }.stateIn(
         scope = viewModelScope,

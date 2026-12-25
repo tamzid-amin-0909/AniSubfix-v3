@@ -32,10 +32,31 @@ class ScheduleViewModel(
     private val repository: AniLabRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ScheduleUiState())
+    private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<ScheduleUiState> = _uiState.asStateFlow()
 
     private var switchDayJob: Job? = null
+
+    private fun buildInitialState(): ScheduleUiState {
+        val cached = repository.peekCachedSchedule() ?: return ScheduleUiState()
+        val todayIndex = resolveTodayIndex(cached.days)
+        return ScheduleUiState(
+            days = cached.days,
+            selectedDayIndex = todayIndex,
+            isLoading = false,
+            errorMessage = null
+        )
+    }
+
+    private fun resolveTodayIndex(days: List<ScheduleDay>): Int {
+        if (days.isEmpty()) return 0
+        val tz = NetworkTimeZoneResolver.currentTimeZone()
+        val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = tz
+        }.format(Calendar.getInstance(tz).time)
+        return days.indexOfFirst { it.dateIso == todayIso }
+            .takeIf { it >= 0 } ?: (days.size / 2).coerceAtLeast(0)
+    }
 
     init {
         viewModelScope.launch {
@@ -49,7 +70,9 @@ class ScheduleViewModel(
                 lastUseTestApi = prefs.useTestApi
             }
         }
-        loadSchedule()
+        if (_uiState.value.days.isEmpty()) {
+            loadSchedule()
+        }
     }
 
     fun selectDay(index: Int) {
@@ -61,8 +84,9 @@ class ScheduleViewModel(
             return
         }
 
+        val alreadyHasSlots = targetDay.slots.isNotEmpty()
         switchDayJob?.cancel()
-        _uiState.update { it.copy(selectedDayIndex = index, isSwitchingDay = true) }
+        _uiState.update { it.copy(selectedDayIndex = index, isSwitchingDay = !alreadyHasSlots) }
 
         switchDayJob = viewModelScope.launch {
             repository.getSchedule(dateIso)
@@ -93,10 +117,11 @@ class ScheduleViewModel(
 
     fun loadSchedule() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            val hasExisting = _uiState.value.days.isNotEmpty()
+            _uiState.update { it.copy(isLoading = !hasExisting, errorMessage = null) }
             val currentGate = repository.remoteGateState.value
             if (currentGate == null || currentGate is RemoteGateResult.Blocked) {
-                val reEvaluated = repository.evaluateStartupGate(forceRefresh = true)
+                val reEvaluated = repository.evaluateStartupGate(forceRefresh = currentGate is RemoteGateResult.Blocked)
                 if (reEvaluated is RemoteGateResult.Blocked) {
                     _uiState.update {
                         it.copy(
@@ -109,12 +134,7 @@ class ScheduleViewModel(
             }
             repository.getSchedule(null)
                 .onSuccess { response ->
-                    val tz = NetworkTimeZoneResolver.currentTimeZone()
-                    val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-                        timeZone = tz
-                    }.format(Calendar.getInstance(tz).time)
-                    val todayIndex = response.days.indexOfFirst { it.dateIso == todayIso }
-                        .takeIf { it >= 0 } ?: (response.days.size / 2).coerceAtLeast(0)
+                    val todayIndex = resolveTodayIndex(response.days)
                     _uiState.update {
                         it.copy(
                             days = response.days,
@@ -128,7 +148,7 @@ class ScheduleViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = err.message ?: "Failed to load schedule."
+                            errorMessage = if (it.days.isEmpty()) err.message ?: "Failed to load schedule." else null
                         )
                     }
                 }

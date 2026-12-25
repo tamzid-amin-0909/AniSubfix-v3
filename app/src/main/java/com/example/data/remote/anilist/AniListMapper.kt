@@ -246,8 +246,9 @@ object AniListMapper {
             ?: coverObj?.optString("large")?.takeIf { it.isNotBlank() && it != "null" }
             ?: ""
         val bannerUrl = obj.optString("bannerImage").takeIf { it.isNotBlank() && it != "null" }
+            ?: posterUrl.ifBlank { null }
             ?: obj.optJSONObject("trailer")?.optString("thumbnail")?.takeIf { it.isNotBlank() && it != "null" }
-            ?: posterUrl
+            ?: ""
         val accentHex = coverObj?.optString("color")
             ?.takeIf { it.startsWith("#") && (it.length == 7 || it.length == 9) }
             ?: "#D9232E"
@@ -356,7 +357,10 @@ object AniListMapper {
         val effectiveMalId = summary.malId ?: aniZip.malId
         val updatedSummary = summary.copy(
             malId = effectiveMalId,
-            bannerKey = aniZip.fanartUrl ?: summary.bannerKey
+            posterKey = aniZip.posterUrl?.takeIf { it.isNotBlank() } ?: summary.posterKey,
+            bannerKey = aniZip.fanartUrl?.takeIf { it.isNotBlank() }
+                ?: aniZip.bannerUrl?.takeIf { it.isNotBlank() }
+                ?: summary.bannerKey
         )
         cacheMalId(updatedSummary.id, effectiveMalId)
         summaryCache[updatedSummary.id] = updatedSummary

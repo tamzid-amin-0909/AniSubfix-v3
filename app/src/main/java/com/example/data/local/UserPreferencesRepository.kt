@@ -149,7 +149,8 @@ enum class PerformancePreset(val label: String) {
 
 enum class CatalogSource(val label: String, val subtitle: String) {
     MAL("MyAnimeList", "Uses official MyAnimeList API v2"),
-    ANILIST("AniList", "Uses AniList GraphQL API")
+    ANILIST("AniList", "Uses AniList GraphQL API"),
+    MIXED("Mixed", "Combines both MyAnimeList & AniList catalogs")
 }
 
 @Immutable
@@ -203,11 +204,22 @@ data class UserPreferences(
     val showAdultServers: Boolean = true,
     val onlyEnglishAndJapaneseSubs: Boolean = true,
     val showOnlyReadyOrEmbedServers: Boolean = true,
-    val catalogSource: CatalogSource = CatalogSource.MAL,
+    val catalogSource: CatalogSource = CatalogSource.MIXED,
     val preferredDubLanguage: String = "English",
     val relatedLayoutMode: RelatedLayoutMode = RelatedLayoutMode.SLIDER,
-    val relatedLayoutUserSet: Boolean = false
-)
+    val relatedLayoutUserSet: Boolean = false,
+    val usePureBlackBackground: Boolean = false,
+    val homeCardScale: Float = 1.0f,
+    val showRatingBadge: Boolean = true,
+    val showHdBadge: Boolean = true,
+    val summonRarityTitles: Map<String, String> = emptyMap()
+) {
+    companion object {
+        const val MIN_HOME_CARD_SCALE = 0.75f
+        const val MAX_HOME_CARD_SCALE = 1.35f
+        const val DEFAULT_HOME_CARD_SCALE = 1.0f
+    }
+}
 
 class UserPreferencesRepository(private val context: Context) {
 
@@ -265,6 +277,11 @@ class UserPreferencesRepository(private val context: Context) {
         val PREFERRED_DUB_LANGUAGE = stringPreferencesKey("preferred_dub_language")
         val RELATED_LAYOUT_MODE = stringPreferencesKey("related_layout_mode")
         val RELATED_LAYOUT_USER_SET = booleanPreferencesKey("related_layout_user_set")
+        val USE_PURE_BLACK_BG = booleanPreferencesKey("use_pure_black_background")
+        val HOME_CARD_SCALE = floatPreferencesKey("home_card_scale")
+        val SHOW_RATING_BADGE = booleanPreferencesKey("show_rating_badge")
+        val SHOW_HD_BADGE = booleanPreferencesKey("show_hd_badge")
+        val SUMMON_RARITY_TITLES = stringPreferencesKey("summon_rarity_titles")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -360,7 +377,7 @@ class UserPreferencesRepository(private val context: Context) {
                     "JIKAN", "MAL" -> CatalogSource.MAL
                     else -> runCatching { CatalogSource.valueOf(raw) }.getOrNull()
                 }
-            } ?: CatalogSource.MAL,
+            } ?: CatalogSource.MIXED,
             preferredDubLanguage = prefs[Keys.PREFERRED_DUB_LANGUAGE]?.trim()?.takeIf { it.isNotEmpty() } ?: "English",
             relatedLayoutMode = prefs[Keys.RELATED_LAYOUT_MODE]?.let {
                 runCatching { RelatedLayoutMode.valueOf(it) }.getOrNull()
@@ -371,8 +388,36 @@ class UserPreferencesRepository(private val context: Context) {
                 }
                 prefs[Keys.RELATED_LAYOUT_USER_SET]
                     ?: (existing != null && existing != RelatedLayoutMode.SLIDER)
-            }
+            },
+            usePureBlackBackground = prefs[Keys.USE_PURE_BLACK_BG] ?: false,
+            homeCardScale = (prefs[Keys.HOME_CARD_SCALE] ?: UserPreferences.DEFAULT_HOME_CARD_SCALE)
+                .coerceIn(UserPreferences.MIN_HOME_CARD_SCALE, UserPreferences.MAX_HOME_CARD_SCALE),
+            showRatingBadge = prefs[Keys.SHOW_RATING_BADGE] ?: true,
+            showHdBadge = prefs[Keys.SHOW_HD_BADGE] ?: true,
+            summonRarityTitles = parseSummonRarities(prefs[Keys.SUMMON_RARITY_TITLES])
         )
+    }
+
+    private fun parseSummonRarities(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val map = LinkedHashMap<String, String>()
+        raw.split('|').forEach { entry ->
+            val idx = entry.indexOf('=')
+            if (idx > 0 && idx < entry.lastIndex) {
+                val id = entry.substring(0, idx).trim()
+                val title = entry.substring(idx + 1).trim()
+                if (id.isNotEmpty() && title.isNotEmpty()) {
+                    map[id] = title
+                }
+            }
+        }
+        return map
+    }
+
+    private fun serializeSummonRarities(map: Map<String, String>): String {
+        return map.entries.joinToString("|") { (k, v) ->
+            "${k.replace("|", "").replace("=", "")}=${v.replace("|", "").replace("=", "")}"
+        }
     }
 
     suspend fun setDefaultAudio(audioType: AudioType) {
@@ -657,6 +702,45 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit {
             it[Keys.RELATED_LAYOUT_MODE] = mode.name
             it[Keys.RELATED_LAYOUT_USER_SET] = true
+        }
+    }
+
+    suspend fun setUsePureBlackBackground(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.USE_PURE_BLACK_BG] = enabled }
+    }
+
+    suspend fun setHomeCardScale(scale: Float) {
+        val clamped = scale.coerceIn(UserPreferences.MIN_HOME_CARD_SCALE, UserPreferences.MAX_HOME_CARD_SCALE)
+        context.dataStore.edit { it[Keys.HOME_CARD_SCALE] = clamped }
+    }
+
+    suspend fun setShowRatingBadge(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_RATING_BADGE] = enabled }
+    }
+
+    suspend fun setShowHdBadge(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_HD_BADGE] = enabled }
+    }
+
+    suspend fun setSummonRarityTitle(animeId: String, title: String) {
+        val cleanId = animeId.trim().replace("|", "").replace("=", "")
+        val cleanTitle = title.trim().replace("|", "").replace("=", "")
+        if (cleanId.isEmpty() || cleanTitle.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = parseSummonRarities(prefs[Keys.SUMMON_RARITY_TITLES]).toMutableMap()
+            current[cleanId] = cleanTitle
+            prefs[Keys.SUMMON_RARITY_TITLES] = serializeSummonRarities(current)
+        }
+    }
+
+    suspend fun removeSummonRarityTitle(animeId: String) {
+        val cleanId = animeId.trim()
+        if (cleanId.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = parseSummonRarities(prefs[Keys.SUMMON_RARITY_TITLES]).toMutableMap()
+            if (current.remove(cleanId) != null) {
+                prefs[Keys.SUMMON_RARITY_TITLES] = serializeSummonRarities(current)
+            }
         }
     }
 

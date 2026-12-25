@@ -116,14 +116,31 @@ class AniLabApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader {
         val httpCacheDir = File(cacheDir, "anilab_http_image_cache")
         val imageOkHttp = OkHttpClient.Builder()
-            .cache(Cache(httpCacheDir, 48L * 1024L * 1024L))
+            .cache(Cache(httpCacheDir, 64L * 1024L * 1024L))
+            .retryOnConnectionFailure(true)
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .addNetworkInterceptor { chain ->
-                val req = chain.request().newBuilder()
-                    .header("User-Agent", "okhttp/4.12.0")
-                    .build()
-                chain.proceed(req)
+                val original = chain.request()
+                val host = original.url.host.lowercase()
+                val builder = original.newBuilder()
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                    )
+                    .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                when {
+                    host.contains("anilist.co") -> {
+                        builder.header("Referer", "https://anilist.co/")
+                    }
+                    host.contains("myanimelist.net") -> {
+                        builder.header("Referer", "https://myanimelist.net/")
+                    }
+                    host.contains("thetvdb.com") -> {
+                        builder.header("Referer", "https://thetvdb.com/")
+                    }
+                }
+                chain.proceed(builder.build())
             }
             .build()
 
@@ -134,9 +151,9 @@ class AniLabApplication : Application(), ImageLoaderFactory {
             .components {
                 add(AniLabImagePerfInterceptor(this@AniLabApplication))
             }
-            .bitmapFactoryMaxParallelism(2)
-            .fetcherDispatcher(Dispatchers.IO.limitedParallelism(3))
-            .decoderDispatcher(Dispatchers.Default.limitedParallelism(2))
+            .bitmapFactoryMaxParallelism(4)
+            .fetcherDispatcher(Dispatchers.IO.limitedParallelism(6))
+            .decoderDispatcher(Dispatchers.Default.limitedParallelism(3))
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.25)

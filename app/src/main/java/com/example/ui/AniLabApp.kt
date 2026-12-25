@@ -98,6 +98,7 @@ import com.example.ui.components.CloudflareChallengeHost
 import com.example.ui.components.FloatingContinueBar
 import com.example.ui.components.LiquidScreenMorphContainer
 import com.example.ui.components.LocalBottomChromePadding
+import com.example.ui.components.LocalHomeCardScale
 import com.example.ui.components.LocalMorphDisabledPages
 import com.example.ui.components.LocalMorphDurationMs
 import com.example.ui.components.LocalMorphEdgeGlowEnabled
@@ -106,6 +107,9 @@ import com.example.ui.components.LocalMorphStyle
 import com.example.ui.components.LocalNavigateToDownloads
 import com.example.ui.components.LocalPerfSignature
 import com.example.ui.components.LocalReduceAnimations
+import com.example.ui.components.LocalShowHdBadge
+import com.example.ui.components.LocalShowRatingBadge
+import com.example.ui.theme.AniLabTheme
 import com.example.ui.navigation.AniLabRoutes
 import com.example.ui.screens.CrashDetectedDialog
 import com.example.ui.screens.DetailScreen
@@ -372,6 +376,7 @@ fun AniLabApp(
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
+    AniLabTheme(usePureBlack = prefs.usePureBlackBackground) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -393,6 +398,9 @@ fun AniLabApp(
             LocalMorphDurationMs provides morphDurationMs,
             LocalMorphEdgeGlowEnabled provides morphEdgeGlowEnabled,
             LocalMorphDisabledPages provides morphDisabledPages,
+            LocalHomeCardScale provides prefs.homeCardScale,
+            LocalShowRatingBadge provides prefs.showRatingBadge,
+            LocalShowHdBadge provides prefs.showHdBadge,
             LocalBottomChromePadding provides compactBottomChromePadding
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -1150,6 +1158,7 @@ fun AniLabApp(
                 AnilifeResolverHosts()
             }
         }
+    }
     }
 }
 

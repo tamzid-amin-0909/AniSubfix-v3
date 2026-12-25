@@ -18,6 +18,7 @@ import com.example.data.model.StreamDownloadOptions
 import com.example.data.model.VideoQuality
 import com.example.data.model.WatchlistStatus
 import com.example.data.repository.AniLabRepository
+import com.example.ui.components.ShufflePreviewRegistry
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -45,7 +46,8 @@ sealed interface DetailUiState {
         val defaultQuality: VideoQuality,
         val serverMode: ServerMode,
         val isEpisodesLoading: Boolean = false,
-        val relatedLayoutMode: RelatedLayoutMode = RelatedLayoutMode.SLIDER
+        val relatedLayoutMode: RelatedLayoutMode = RelatedLayoutMode.SLIDER,
+        val summonRarityTitle: String? = null
     ) : DetailUiState
     @Immutable
     data class Error(
@@ -104,7 +106,8 @@ class DetailViewModel(
             defaultQuality = VideoQuality.AUTO,
             serverMode = ServerMode.NORMAL,
             isEpisodesLoading = false,
-            relatedLayoutMode = RelatedLayoutMode.SLIDER
+            relatedLayoutMode = RelatedLayoutMode.SLIDER,
+            summonRarityTitle = ShufflePreviewRegistry.getForAnime(animeId)
         )
     } ?: DetailUiState.Loading
 
@@ -163,7 +166,8 @@ class DetailViewModel(
                     defaultQuality = prefs.defaultQuality,
                     serverMode = prefs.serverMode,
                     isEpisodesLoading = fetchState.isEpisodesLoading,
-                    relatedLayoutMode = prefs.relatedLayoutMode
+                    relatedLayoutMode = prefs.relatedLayoutMode,
+                    summonRarityTitle = prefs.summonRarityTitles[animeId] ?: ShufflePreviewRegistry.getForAnime(animeId)
                 )
             }
             else -> DetailUiState.Error(
@@ -281,6 +285,11 @@ class DetailViewModel(
     fun setWatchlistStatus(anime: AnimeDetail, status: WatchlistStatus) {
         viewModelScope.launch {
             repository.setWatchlistStatus(anime.toSummary(), status)
+            val rarityTitle = (uiState.value as? DetailUiState.Success)?.summonRarityTitle
+                ?: ShufflePreviewRegistry.getForAnime(anime.id)
+            if (!rarityTitle.isNullOrBlank()) {
+                repository.setSummonRarityTitle(anime.id, rarityTitle)
+            }
         }
     }
 

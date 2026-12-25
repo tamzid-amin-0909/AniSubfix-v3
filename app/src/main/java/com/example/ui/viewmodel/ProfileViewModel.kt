@@ -227,6 +227,22 @@ class ProfileViewModel(
         viewModelScope.launch { repository.setRelatedLayoutMode(mode) }
     }
 
+    fun setUsePureBlackBackground(enabled: Boolean) {
+        viewModelScope.launch { repository.setUsePureBlackBackground(enabled) }
+    }
+
+    fun setHomeCardScale(scale: Float) {
+        viewModelScope.launch { repository.setHomeCardScale(scale) }
+    }
+
+    fun setShowRatingBadge(enabled: Boolean) {
+        viewModelScope.launch { repository.setShowRatingBadge(enabled) }
+    }
+
+    fun setShowHdBadge(enabled: Boolean) {
+        viewModelScope.launch { repository.setShowHdBadge(enabled) }
+    }
+
     fun setMalAccessToken(token: String) {
         viewModelScope.launch { repository.setMalAccessToken(token) }
     }

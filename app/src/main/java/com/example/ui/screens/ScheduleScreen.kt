@@ -273,18 +273,6 @@ internal fun AniLabReleaseSlotItem(
                     targetHeightPx = 180,
                     contentScale = ContentScale.Crop
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x4D121318))
-                )
-                Image(
-                    painter = painterResource(id = R.drawable.ic_play_episode),
-                    contentDescription = "Open ${slot.anime.title} details",
-                    modifier = Modifier
-                        .size(38.dp)
-                        .align(Alignment.Center)
-                )
             }
 
             Spacer(modifier = Modifier.width(16.dp))

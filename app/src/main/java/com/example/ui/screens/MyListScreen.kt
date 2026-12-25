@@ -281,6 +281,7 @@ fun MyListScreen(
                         val openOptions = remember(entry) { { actionTarget = entry } }
                         MyListPosterTile(
                             entry = entry,
+                            rarityTitle = state.summonRarities[entry.animeId],
                             onClick = openAnime,
                             onPinClick = togglePin,
                             onOptionClick = openOptions
@@ -382,19 +383,33 @@ fun MyListScreen(
 @Composable
 private fun MyListPosterTile(
     entry: WatchlistEntity,
+    rarityTitle: String? = null,
     onClick: () -> Unit,
     onPinClick: () -> Unit,
     onOptionClick: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(5f / 7f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(AniLabCard)
-            .clickable(onClick = onClick)
-            .testTag("watchlist_item_${entry.animeId}")
-    ) {
+    val rarity = remember(rarityTitle) {
+        com.example.ui.components.ShuffleRarity.fromTitle(rarityTitle)
+    }
+    val tileShape = RoundedCornerShape(12.dp)
+    val baseModifier = Modifier
+        .fillMaxWidth()
+        .aspectRatio(5f / 7f)
+        .let { m ->
+            if (rarity != null) {
+                m.border(
+                    width = 2.dp,
+                    color = rarity.primaryColor.copy(alpha = 0.92f),
+                    shape = tileShape
+                )
+            } else m
+        }
+        .clip(tileShape)
+        .background(AniLabCard)
+        .clickable(onClick = onClick)
+        .testTag("watchlist_item_${entry.animeId}")
+
+    Box(modifier = baseModifier) {
         AsyncPosterImage(
             posterKeyOrUrl = entry.posterKey,
             contentDescription = entry.title,
@@ -404,23 +419,27 @@ private fun MyListPosterTile(
             contentScale = ContentScale.Crop
         )
 
-        // Top-left white ageRating pill (item_my_list.xml textRating)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(8.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color.White)
-                .padding(horizontal = 6.dp, vertical = 2.dp)
-        ) {
-            Text(
+        // Top-left white ageRating pill
+        if (com.example.ui.components.LocalShowRatingBadge.current && entry.ageRating.isNotBlank()) {
+            com.example.ui.components.PosterRatingBadge(
                 text = entry.ageRating,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.ExtraBold
-                ),
-                color = Color.Black
+                referenceHorizontalPadding = 7.dp,
+                badgeVerticalPadding = 2.dp,
+                baseFontSizeSp = 10f,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+            )
+        }
+
+        // Bottom rarity badge for anime saved from Shuffle ("My Summons" look)
+        if (rarity != null) {
+            com.example.ui.components.RarityBadgePill(
+                rarity = rarity,
+                compact = true,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
             )
         }
 
