@@ -149,6 +149,7 @@ object AniListMapper {
     fun updateSummary(item: AnimeItem) {
         val mergedAdult = item.isAdult || item.ageRating == "Rx" ||
             item.genres.any { it.equals("Hentai", ignoreCase = true) }
+        val prevSummary = summaryCache[item.id]
         val prevAge = peekPreferredAgeRating(item.id, item.malId)
         val resolvedAge = resolvePreferredAgeRating(
             candidate = item.ageRating,
@@ -156,7 +157,28 @@ object AniListMapper {
             isAdult = mergedAdult,
             genres = item.genres
         )
+        // Keep shared summary art as AniList/MAL so Home & Continue Watching never flip to ani.zip art.
+        val safePoster = if (prevSummary != null &&
+            prevSummary.posterKey.isNotBlank() &&
+            com.example.ui.components.PosterResolver.isAniZipArtworkUrl(item.posterKey) &&
+            !com.example.ui.components.PosterResolver.isAniZipArtworkUrl(prevSummary.posterKey)
+        ) {
+            prevSummary.posterKey
+        } else {
+            item.posterKey
+        }
+        val safeBanner = if (prevSummary != null &&
+            prevSummary.bannerKey.isNotBlank() &&
+            com.example.ui.components.PosterResolver.isAniZipArtworkUrl(item.bannerKey) &&
+            !com.example.ui.components.PosterResolver.isAniZipArtworkUrl(prevSummary.bannerKey)
+        ) {
+            prevSummary.bannerKey
+        } else {
+            item.bannerKey
+        }
         val normalized = item.copy(
+            posterKey = safePoster,
+            bannerKey = safeBanner,
             ageRating = resolvedAge,
             isAdult = mergedAdult || resolvedAge == "Rx"
         )
@@ -363,7 +385,7 @@ object AniListMapper {
                 ?: summary.bannerKey
         )
         cacheMalId(updatedSummary.id, effectiveMalId)
-        summaryCache[updatedSummary.id] = updatedSummary
+        summaryCache[updatedSummary.id] = summary.copy(malId = effectiveMalId)
 
         val titleObj = obj.optJSONObject("title")
         val synonymsArr = obj.optJSONArray("synonyms")

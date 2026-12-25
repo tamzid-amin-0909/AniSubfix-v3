@@ -279,11 +279,8 @@ fun AnimePosterCard(
             .clickable(onClick = onClick)
             .testTag("anime_card_${anime.id}")
     ) {
-        val effectivePoster = remember(anime.id, anime.malId, anime.posterKey) {
-            PosterResolver.resolvePreferredImageUrl(anime.id, anime.malId, anime.posterKey, isBanner = false)
-        }
         AsyncPosterImage(
-            posterKeyOrUrl = effectivePoster,
+            posterKeyOrUrl = anime.posterKey,
             contentDescription = anime.title,
             targetWidthPx = (225 * cardScale).toInt().coerceIn(180, 420),
             targetHeightPx = (300 * cardScale).toInt().coerceIn(240, 560),
@@ -437,11 +434,8 @@ fun ContinueWatchingCard(
             .clickable(onClick = onResumeClick)
             .testTag("continue_card_${progress.animeId}")
     ) {
-        val effectivePoster = remember(progress.animeId, progress.posterKey) {
-            PosterResolver.resolvePreferredImageUrl(progress.animeId, null, progress.posterKey, isBanner = false)
-        }
         AsyncPosterImage(
-            posterKeyOrUrl = effectivePoster,
+            posterKeyOrUrl = progress.posterKey,
             contentDescription = progress.title,
             targetWidthPx = 225,
             targetHeightPx = 300,
@@ -548,11 +542,8 @@ fun FloatingContinueBar(
             .testTag("floating_continue_bar"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val effectivePoster = remember(progress.animeId, progress.posterKey) {
-            PosterResolver.resolvePreferredImageUrl(progress.animeId, null, progress.posterKey, isBanner = false)
-        }
         AsyncPosterImage(
-            posterKeyOrUrl = effectivePoster,
+            posterKeyOrUrl = progress.posterKey,
             contentDescription = progress.title,
             targetWidthPx = 240,
             targetHeightPx = 180,

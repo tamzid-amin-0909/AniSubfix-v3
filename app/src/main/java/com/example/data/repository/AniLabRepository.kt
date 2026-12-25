@@ -2915,12 +2915,27 @@ class AniLabRepository(context: Context) {
         return file.exists() && file.length() > 0L
     }
 
+    private fun resolveHomeCardPosterKey(animeId: String, fallbackPoster: String): String {
+        if (!com.example.ui.components.PosterResolver.isAniZipArtworkUrl(fallbackPoster)) {
+            return fallbackPoster
+        }
+        val summaryPoster = AniListMapper.peekSummary(animeId)?.posterKey.orEmpty()
+        return if (summaryPoster.isNotBlank() &&
+            !com.example.ui.components.PosterResolver.isAniZipArtworkUrl(summaryPoster)
+        ) {
+            summaryPoster
+        } else {
+            fallbackPoster
+        }
+    }
+
     suspend fun setWatchlistStatus(anime: AnimeItem, status: WatchlistStatus, isPinned: Boolean = false) {
+        val safePoster = resolveHomeCardPosterKey(anime.id, anime.posterKey)
         dao.upsertWatchlist(
             WatchlistEntity(
                 animeId = anime.id,
                 title = anime.title,
-                posterKey = anime.posterKey,
+                posterKey = safePoster,
                 accentColor = anime.accentColor,
                 rating = anime.rating,
                 type = anime.type,
@@ -2961,11 +2976,12 @@ class AniLabRepository(context: Context) {
         durationSeconds: Int,
         audioType: AudioType
     ) {
+        val safePoster = resolveHomeCardPosterKey(animeId, posterKey)
         dao.upsertWatchProgress(
             WatchProgressEntity(
                 animeId = animeId,
                 title = title,
-                posterKey = posterKey,
+                posterKey = safePoster,
                 accentColor = accentColor,
                 episodeNumber = episodeNumber,
                 episodeTitle = episodeTitle,
