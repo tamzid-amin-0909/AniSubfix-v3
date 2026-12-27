@@ -212,7 +212,9 @@ data class UserPreferences(
     val homeCardScale: Float = 1.0f,
     val showRatingBadge: Boolean = true,
     val showHdBadge: Boolean = true,
-    val summonRarityTitles: Map<String, String> = emptyMap()
+    val summonRarityTitles: Map<String, String> = emptyMap(),
+    val commentsBackendUrl: String = "",
+    val commentUserId: String = ""
 ) {
     companion object {
         const val MIN_HOME_CARD_SCALE = 0.75f
@@ -284,6 +286,8 @@ class UserPreferencesRepository(private val context: Context) {
         val SUMMON_RARITY_TITLES = stringPreferencesKey("summon_rarity_titles")
         val MIGRATED_MIXED_V119 = booleanPreferencesKey("migrated_mixed_v119")
         val MIGRATED_DECODE_THREAD_1 = booleanPreferencesKey("migrated_decode_thread_1")
+        val COMMENTS_BACKEND_URL = stringPreferencesKey("comments_backend_url")
+        val COMMENT_USER_ID = stringPreferencesKey("comment_user_id")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -404,7 +408,9 @@ class UserPreferencesRepository(private val context: Context) {
                 .coerceIn(UserPreferences.MIN_HOME_CARD_SCALE, UserPreferences.MAX_HOME_CARD_SCALE),
             showRatingBadge = prefs[Keys.SHOW_RATING_BADGE] ?: true,
             showHdBadge = prefs[Keys.SHOW_HD_BADGE] ?: true,
-            summonRarityTitles = parseSummonRarities(prefs[Keys.SUMMON_RARITY_TITLES])
+            summonRarityTitles = parseSummonRarities(prefs[Keys.SUMMON_RARITY_TITLES]),
+            commentsBackendUrl = prefs[Keys.COMMENTS_BACKEND_URL].orEmpty().trim(),
+            commentUserId = prefs[Keys.COMMENT_USER_ID].orEmpty().trim()
         )
     }
 
@@ -791,5 +797,30 @@ class UserPreferencesRepository(private val context: Context) {
                 prefs[Keys.MIGRATED_DECODE_THREAD_1] = true
             }
         }
+    }
+
+    suspend fun setCommentsBackendUrl(url: String) {
+        val cleaned = url.trim().trimEnd('/')
+        val safeUrl = if (cleaned.isEmpty() || cleaned.startsWith("https://", ignoreCase = true)) {
+            cleaned
+        } else {
+            return
+        }
+        context.dataStore.edit { it[Keys.COMMENTS_BACKEND_URL] = safeUrl }
+    }
+
+    suspend fun ensureCommentUserId(): String {
+        var result = ""
+        context.dataStore.edit { prefs ->
+            val existing = prefs[Keys.COMMENT_USER_ID].orEmpty().trim()
+            if (existing.length >= 12) {
+                result = existing
+            } else {
+                val created = "u_${java.util.UUID.randomUUID().toString().replace("-", "").take(24)}"
+                prefs[Keys.COMMENT_USER_ID] = created
+                result = created
+            }
+        }
+        return result
     }
 }

@@ -240,13 +240,35 @@ data class EpisodeStreamResponse(
 
 @Immutable
 @JsonClass(generateAdapter = true)
+data class SharedAnimeCard(
+    val id: String,
+    val title: String,
+    val posterUrl: String = "",
+    val type: String = "TV",
+    val episodeTag: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class GifItem(
+    val url: String,
+    val label: String = "",
+    val source: String = "nekos.best"
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
 data class CommentReply(
     val id: String,
     val author: String,
     val avatarInitials: String,
     val content: String,
     val timeAgo: String,
-    val likes: Int = 0
+    val likes: Int = 0,
+    val gifUrl: String? = null,
+    val replyToAuthor: String? = null,
+    val userId: String? = null,
+    val createdAtMs: Long = 0L
 )
 
 @Immutable
@@ -259,7 +281,28 @@ data class AnimeComment(
     val timeAgo: String,
     val likes: Int,
     val episodeTag: String? = null,
-    val replies: List<CommentReply> = emptyList()
+    val replies: List<CommentReply> = emptyList(),
+    val gifUrl: String? = null,
+    val userId: String? = null,
+    val createdAtMs: Long = 0L
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class LiveChatMessage(
+    val id: String,
+    val userId: String = "",
+    val author: String,
+    val avatarInitials: String,
+    val content: String,
+    val timeAgo: String = "Just now",
+    val likes: Int = 0,
+    val gifUrl: String? = null,
+    val replyToId: String? = null,
+    val replyToAuthor: String? = null,
+    val replyToPreview: String? = null,
+    val attachedAnime: SharedAnimeCard? = null,
+    val createdAtMs: Long = 0L
 )
 
 @Immutable
@@ -267,7 +310,8 @@ data class AnimeComment(
 data class CommentsResponse(
     val animeId: String,
     val totalCount: Int,
-    val comments: List<AnimeComment>
+    val comments: List<AnimeComment>,
+    val likedCommentIds: List<String> = emptyList()
 )
 
 @Immutable

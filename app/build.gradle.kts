@@ -133,6 +133,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.webkit)
   implementation(libs.coil.compose)
+  implementation(libs.coil.gif)
   implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // implementation(libs.firebase.firestore)

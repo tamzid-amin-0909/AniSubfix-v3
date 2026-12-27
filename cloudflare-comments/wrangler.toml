@@ -1,0 +1,21 @@
+name = "anilab-comments-worker"
+main = "src/index.ts"
+compatibility_date = "2025-01-15"
+
+# Replace database_id after running: npx wrangler d1 create anilab_comments
+[[d1_databases]]
+binding = "DB"
+database_name = "anilab_comments"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# SQLite-backed Durable Object for ultra-low-request WebSocket live chat
+[[durable_objects.bindings]]
+name = "LIVE_CHAT_ROOM"
+class_name = "LiveChatRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveChatRoom"]
+
+# Optional secret (do NOT put keys here!):
+# Run: npx wrangler secret put KLIPY_API_KEY

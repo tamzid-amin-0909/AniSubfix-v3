@@ -426,7 +426,7 @@ object AniListMapper {
                 val type = node.optString("type")
                 if (type.isNotBlank() && !type.equals("ANIME", ignoreCase = true)) continue
                 val format = node.optString("format")
-                if (format.equals("MUSIC", ignoreCase = true)) continue
+                if (isNonAnimeFormat(format)) continue
                 relations.add(parseMediaSummary(node))
             }
         }
@@ -439,6 +439,8 @@ object AniListMapper {
                 val mediaRec = recNode.optJSONObject("mediaRecommendation") ?: continue
                 val type = mediaRec.optString("type")
                 if (type.isNotBlank() && !type.equals("ANIME", ignoreCase = true)) continue
+                val format = mediaRec.optString("format")
+                if (isNonAnimeFormat(format)) continue
                 recommendations.add(parseMediaSummary(mediaRec))
             }
         }
@@ -461,17 +463,27 @@ object AniListMapper {
         }
 
         val maxStreamingEp = streamingEpisodeTitles.keys.filter { it > 0 }.maxOrNull() ?: 0
-        val maxAniZipEp = aniZip.episodes.keys.filter { it > 0 }.maxOrNull() ?: 0
+        val rawMaxAniZipEp = aniZip.episodes.keys.filter { it > 0 }.maxOrNull() ?: 0
+        val declaredTotal = updatedSummary.totalEpisodes.coerceAtLeast(0)
+        // Guard against ani.zip TVDB mappings merging all seasons into one season (e.g., Re:Zero S1 showing 66 instead of 25).
+        val safeAniZipEp = if (declaredTotal > 0 && rawMaxAniZipEp > declaredTotal) {
+            declaredTotal
+        } else {
+            rawMaxAniZipEp
+        }
         val availableCount = when {
             updatedSummary.status == "Upcoming" -> 0
-            updatedSummary.status == "Completed" && updatedSummary.totalEpisodes > 0 ->
-                maxOf(updatedSummary.totalEpisodes, maxStreamingEp, maxAniZipEp)
-            nextEp != null && nextEp > 1 ->
-                maxOf(nextEp - 1, maxStreamingEp, maxAniZipEp)
-            nextEp == 1 -> maxOf(maxStreamingEp, maxAniZipEp)
-            updatedSummary.totalEpisodes > 0 ->
-                maxOf(updatedSummary.totalEpisodes, maxStreamingEp, maxAniZipEp)
-            else -> maxOf(maxStreamingEp, maxAniZipEp)
+            updatedSummary.status == "Completed" && declaredTotal > 0 ->
+                declaredTotal
+            nextEp != null && nextEp > 1 -> {
+                val aired = nextEp - 1
+                val base = maxOf(aired, maxStreamingEp, safeAniZipEp)
+                if (declaredTotal > 0) base.coerceAtMost(declaredTotal) else base
+            }
+            nextEp == 1 -> maxOf(maxStreamingEp, safeAniZipEp)
+            declaredTotal > 0 ->
+                declaredTotal
+            else -> maxOf(maxStreamingEp, safeAniZipEp)
         }.coerceAtLeast(0)
 
         val defaultDurSec = (updatedSummary.durationMinutes.coerceAtLeast(1)) * 60
@@ -586,6 +598,37 @@ object AniListMapper {
             year > 0 -> year.toString()
             else -> ""
         }
+    }
+
+    fun isNonAnimeFormat(format: String?): Boolean {
+        val norm = format?.trim()?.uppercase(Locale.US).orEmpty()
+        return norm in setOf(
+            "MANGA", "NOVEL", "LIGHT_NOVEL", "ONE_SHOT", "ONESHOT",
+            "DOUJINSHI", "MANHWA", "MANHUA", "MUSIC", "CM", "PV"
+        )
+    }
+
+    private val SEQUEL_TITLE_REGEX = Regex(
+        """(\bseason\s*[2-9]\b|\b[2-9](?:nd|rd|th)\s+season\b|\bpart\s*[2-9]\b|\bcour\s*[2-9]\b|\bfinal\s+season\b|\bthe\s+movie\b|\bmovie\s*\d*\b|\bova\b|\boad\b|\bspecial(?:s)?\b|\brecap\b|:\s*0\b|\s+0\s*$|:\s*ii\b|\s+ii\s*$|\s+iii\s*$|\s+iv\s*$|\s+v\s*$|\b2nd\b|\b3rd\b|\b4th\b)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isSequelOrDerivedTitle(title: String?, mediaType: String? = null): Boolean {
+        val cleanTitle = title?.trim().orEmpty()
+        if (cleanTitle.isEmpty()) return false
+        val upperType = mediaType?.trim()?.uppercase(Locale.US).orEmpty()
+        if (upperType == "OVA" || upperType == "SPECIAL") return true
+        return SEQUEL_TITLE_REGEX.containsMatchIn(cleanTitle)
+    }
+
+    fun hasPrequelOrParentInRelations(obj: JSONObject?): Boolean {
+        val relEdges = obj?.optJSONObject("relations")?.optJSONArray("edges") ?: return false
+        for (i in 0 until relEdges.length()) {
+            val edge = relEdges.optJSONObject(i) ?: continue
+            val relType = edge.optString("relationType").uppercase(Locale.US)
+            if (relType == "PREQUEL" || relType == "PARENT") return true
+        }
+        return false
     }
 
     fun formatMediaType(format: String?): String = when (format?.uppercase(Locale.US)) {

@@ -326,4 +326,8 @@ class ProfileViewModel(
     fun clearSearchHistory() {
         viewModelScope.launch { repository.clearSearchHistory() }
     }
+
+    fun setCommentsBackendUrl(url: String) {
+        viewModelScope.launch { repository.setCommentsBackendUrl(url) }
+    }
 }

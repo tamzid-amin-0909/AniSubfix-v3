@@ -41,7 +41,9 @@ data class MalQuickMeta(
 
 data class MalFullDetailResult(
     val detail: AnimeDetail,
-    val related: List<AnimeItem>
+    val related: List<AnimeItem>,
+    val secondPictureUrl: String? = null,
+    val isSequelOrDerived: Boolean = false
 )
 
 /**
@@ -79,18 +81,33 @@ class MalApiClient(
         val includeNsfw = true
         val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date(now))
 
-        // Eager phase: Hero (from New Releases) + Top TV Series + New Releases + Most Favorite + Top Hits Anime
+        val (curYear, curSeason) = currentSeasonInfo(now)
+        val curSeasonTitle = "${curSeason.replaceFirstChar { it.uppercase(Locale.US) }} $curYear"
+
+        // Eager phase: Hero (from New Releases) + Top TV Series + Current Season Releases + Most Favorite + Top Hits Anime
         val tvDeferred = async { fetchRanking("tv", page = 1, limit = 18, includeNsfw = includeNsfw) }
         val airingDeferred = async { fetchRanking("airing", page = 1, limit = 18, includeNsfw = includeNsfw) }
+        val seasonalDeferred = async {
+            fetchSeasonal(
+                year = curYear,
+                season = curSeason,
+                sort = "anime_num_list_users",
+                page = 1,
+                limit = 18,
+                includeNsfw = includeNsfw
+            )
+        }
         val favoriteDeferred = async { fetchRanking("favorite", page = 1, limit = 18, includeNsfw = includeNsfw) }
         val popDeferred = async { fetchRanking("bypopularity", page = 1, limit = 18, includeNsfw = includeNsfw) }
 
         val tvRes = tvDeferred.await()
         val airingRes = airingDeferred.await()
+        val seasonalRes = seasonalDeferred.await()
         val favRes = favoriteDeferred.await()
         val popRes = popDeferred.await()
 
-        val heroItems = airingRes.items.ifEmpty { popRes.items }.ifEmpty { tvRes.items }.take(6)
+        val releaseItems = seasonalRes.items.ifEmpty { airingRes.items }.ifEmpty { tvRes.items }
+        val heroItems = releaseItems.ifEmpty { popRes.items }.ifEmpty { tvRes.items }.take(6)
         if (heroItems.isEmpty() && tvRes.items.isEmpty() && popRes.items.isEmpty()) {
             return@coroutineScope null
         }
@@ -98,20 +115,20 @@ class MalApiClient(
         val partialFeed = HomeFeedResponse(
             spotlight = heroItems,
             trending = favRes.items.ifEmpty { popRes.items },
-            latestEpisodes = airingRes.items.ifEmpty { tvRes.items },
-            topAiring = popRes.items.ifEmpty { airingRes.items },
+            latestEpisodes = releaseItems,
+            topAiring = airingRes.items.ifEmpty { popRes.items },
             popularMovies = emptyList(),
             top100Mal = emptyList(),
             topTvSeries = tvRes.items,
-            seasonalAnime = emptyList(),
-            seasonalTitle = "",
+            seasonalAnime = releaseItems,
+            seasonalTitle = curSeasonTitle,
             topUpcoming = emptyList(),
             genres = AniListMapper.DEFAULT_ANILIST_GENRES,
             serverTimestamp = nowIso
         )
         onPartialUpdate?.invoke(partialFeed)
 
-        // Secondary phase in parallel: Top All-Time, Top Movies, Top OVA, Top Specials, Suggestions (Top Upcoming & Fall 2026 removed)
+        // Secondary phase in parallel: Top All-Time, Top Movies, Top OVA, Top Specials, Suggestions
         val allDeferred = async { fetchRanking("all", page = 1, limit = 25, includeNsfw = includeNsfw) }
         val movieDeferred = async { fetchRanking("movie", page = 1, limit = 18, includeNsfw = includeNsfw) }
         val ovaDeferred = async { fetchRanking("ova", page = 1, limit = 18, includeNsfw = includeNsfw) }
@@ -131,8 +148,8 @@ class MalApiClient(
         val suggestionsRes = suggestionsDeferred.await()
 
         val finalFeed = partialFeed.copy(
-            seasonalAnime = emptyList(),
-            seasonalTitle = "",
+            seasonalAnime = releaseItems,
+            seasonalTitle = curSeasonTitle,
             top100Mal = allRes.items,
             topUpcoming = emptyList(),
             popularMovies = movieRes.items,
@@ -556,6 +573,8 @@ class MalApiClient(
     internal fun parseAnimeNode(node: JSONObject, trendingRank: Int = 0): AnimeItem? {
         val malId = node.optInt("id", 0)
         if (malId <= 0) return null
+        val rawMediaType = node.optString("media_type").takeIf { it.isNotBlank() && it != "null" }
+        if (rawMediaType != null && AniListMapper.isNonAnimeFormat(rawMediaType)) return null
 
         val mappedAniListId = AniListMapper.peekAniListIdByMalId(malId)
         val effectiveId = mappedAniListId ?: "mal_$malId"
@@ -708,11 +727,15 @@ class MalApiClient(
 
         val seenIds = hashSetOf(summary.malId ?: 0)
         val relatedItems = mutableListOf<AnimeItem>()
+        var hasPrequelOrParent = false
+        var hasSequelAndIsDerivedType = false
 
         val recs = obj.optJSONArray("recommendations")
         if (recs != null) {
             for (i in 0 until recs.length()) {
                 val recNode = recs.optJSONObject(i)?.optJSONObject("node") ?: continue
+                val recType = recNode.optString("media_type").takeIf { it.isNotBlank() && it != "null" }
+                if (recType != null && AniListMapper.isNonAnimeFormat(recType)) continue
                 val rel = parseAnimeNode(recNode) ?: continue
                 if (rel.malId != null && seenIds.add(rel.malId)) {
                     relatedItems += rel
@@ -722,7 +745,19 @@ class MalApiClient(
         val rels = obj.optJSONArray("related_anime")
         if (rels != null) {
             for (i in 0 until rels.length()) {
-                val relNode = rels.optJSONObject(i)?.optJSONObject("node") ?: continue
+                val edge = rels.optJSONObject(i) ?: continue
+                val relType = edge.optString("relation_type").trim().lowercase(Locale.US)
+                if (relType == "prequel" || relType == "parent_story" || relType == "full_story" || relType == "main_story") {
+                    hasPrequelOrParent = true
+                }
+                if (relType == "sequel" &&
+                    (summary.type.equals("Movie", true) || summary.type.equals("OVA", true) || summary.type.equals("Special", true))
+                ) {
+                    hasSequelAndIsDerivedType = true
+                }
+                val relNode = edge.optJSONObject("node") ?: continue
+                val nodeMediaType = relNode.optString("media_type").takeIf { it.isNotBlank() && it != "null" }
+                if (nodeMediaType != null && AniListMapper.isNonAnimeFormat(nodeMediaType)) continue
                 val rel = parseAnimeNode(relNode) ?: continue
                 if (rel.malId != null && seenIds.add(rel.malId)) {
                     relatedItems += rel
@@ -730,9 +765,31 @@ class MalApiClient(
             }
         }
 
+        val picsArr = obj.optJSONArray("pictures")
+        var secondPicUrl: String? = null
+        if (picsArr != null && picsArr.length() > 0) {
+            val urls = buildList {
+                for (i in 0 until picsArr.length()) {
+                    val picObj = picsArr.optJSONObject(i) ?: continue
+                    val u = picObj.optString("large").takeIf { it.startsWith("http") }
+                        ?: picObj.optString("medium").takeIf { it.startsWith("http") }
+                    if (u != null) add(u)
+                }
+            }
+            secondPicUrl = urls.getOrNull(1)
+                ?: urls.firstOrNull { it != summary.posterKey }
+        }
+
+        val isSequelOrDerived = hasPrequelOrParent ||
+            hasSequelAndIsDerivedType ||
+            AniListMapper.isSequelOrDerivedTitle(summary.title, summary.type) ||
+            AniListMapper.isSequelOrDerivedTitle(summary.japaneseTitle, summary.type)
+
         return MalFullDetailResult(
             detail = detail,
-            related = relatedItems.take(18)
+            related = relatedItems.take(18),
+            secondPictureUrl = secondPicUrl,
+            isSequelOrDerived = isSequelOrDerived
         )
     }
 
@@ -912,7 +969,7 @@ class MalApiClient(
             "id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status,start_season,nsfw,synopsis"
 
         private const val DETAIL_FIELDS =
-            "id,title,alternative_titles,main_picture,synopsis,mean,rank,media_type,status,genres,num_episodes,rating,studios,average_episode_duration,start_season,nsfw,related_anime{id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status},recommendations{id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status}"
+            "id,title,alternative_titles,main_picture,pictures,synopsis,mean,rank,media_type,status,genres,num_episodes,rating,studios,average_episode_duration,start_season,nsfw,related_anime{id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status},recommendations{id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status}"
 
         fun currentSeasonInfo(nowMillis: Long = System.currentTimeMillis()): Pair<Int, String> {
             val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }

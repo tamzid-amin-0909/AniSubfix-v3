@@ -366,20 +366,38 @@ class ExploreViewModel(
     }
 
     companion object {
-        private val CATEGORY_ENTRIES = listOf(
-            "All" to null,
-            "Top TV Series" to "top_tv",
-            "New Releases" to "latest",
-            "Most Favorite" to "most_favorite",
-            "Top Hits Anime" to "top_hits",
-            "Summer 2026" to "seasonal_2026_summer",
-            "Spring 2026" to "seasonal_2026_spring",
-            "Winter 2026" to "seasonal_2026_winter",
-            "Top All-Time" to "top_all_time",
-            "Top Movies" to "movies",
-            "Top OVA" to "top_ova",
-            "Top Specials" to "top_specials"
-        )
+        private val SEASON_ORDER = listOf("winter", "spring", "summer", "fall")
+
+        private fun recentSeasonEntries(): List<Pair<String, String>> {
+            val (curYear, curSeason) = com.example.data.remote.anilist.MalApiClient.currentSeasonInfo()
+            var y = curYear
+            var idx = SEASON_ORDER.indexOf(curSeason.lowercase()).takeIf { it >= 0 } ?: 0
+            return buildList {
+                repeat(3) {
+                    val s = SEASON_ORDER[idx]
+                    val label = "${s.replaceFirstChar { it.uppercase() }} $y"
+                    add(label to "seasonal_${y}_$s")
+                    idx--
+                    if (idx < 0) {
+                        idx = SEASON_ORDER.lastIndex
+                        y--
+                    }
+                }
+            }
+        }
+
+        private val CATEGORY_ENTRIES: List<Pair<String, String?>> = buildList {
+            add("All" to null)
+            add("Top TV Series" to "top_tv")
+            add("New Releases" to "latest")
+            add("Most Favorite" to "most_favorite")
+            add("Top Hits Anime" to "top_hits")
+            addAll(recentSeasonEntries())
+            add("Top All-Time" to "top_all_time")
+            add("Top Movies" to "movies")
+            add("Top OVA" to "top_ova")
+            add("Top Specials" to "top_specials")
+        }
         val CATEGORY_LABELS: List<String> = CATEGORY_ENTRIES.map { it.first }
         private val CATEGORY_KEY_BY_LABEL: Map<String, String?> = CATEGORY_ENTRIES.toMap()
         private val LABEL_BY_CATEGORY_KEY: Map<String, String> = CATEGORY_ENTRIES

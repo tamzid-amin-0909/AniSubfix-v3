@@ -1057,15 +1057,21 @@ fun PlayerCommentsOverlay(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = comment.content,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp
-                        ),
-                        color = Color.White
-                    )
+                    if (comment.content.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = comment.content,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp
+                            ),
+                            color = Color.White
+                        )
+                    }
+                    if (!comment.gifUrl.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        com.example.ui.components.CommentGifPreview(gifUrl = comment.gifUrl)
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
 
                     // item_comment.xml action row: toggleable love button + reply + timeAgo
@@ -1225,13 +1231,19 @@ fun PlayerCommentsOverlay(
                                                     }
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Text(
-                                                text = reply.content,
-                                                fontSize = 14.sp,
-                                                lineHeight = 19.sp,
-                                                color = Color.White
-                                            )
+                                            if (reply.content.isNotBlank()) {
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                Text(
+                                                    text = reply.content,
+                                                    fontSize = 14.sp,
+                                                    lineHeight = 19.sp,
+                                                    color = Color.White
+                                                )
+                                            }
+                                            if (!reply.gifUrl.isNullOrBlank()) {
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                com.example.ui.components.CommentGifPreview(gifUrl = reply.gifUrl)
+                                            }
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Row(

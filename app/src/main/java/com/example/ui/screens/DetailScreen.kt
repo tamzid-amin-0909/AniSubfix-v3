@@ -87,10 +87,18 @@ import com.example.ui.components.AniLabLoadingSkeleton
 import com.example.ui.components.AnimePosterCard
 import com.example.ui.components.LiquidMorphPosterImage
 import com.example.ui.components.LocalNavigateToDownloads
-import com.example.ui.components.LocalReduceAnimations
+import com.example.data.model.LiveChatMessage
+import com.example.data.model.SharedAnimeCard
+import com.example.ui.components.AnimeCommentThreadItem
+import com.example.ui.components.CommentModeSwitcher
+import com.example.ui.components.CommentTabMode
 import com.example.ui.components.DetailRarityAmbientOverlay
+import com.example.ui.components.EnhancedCommentComposer
+import com.example.ui.components.LiveChatMessageRow
+import com.example.ui.components.LocalReduceAnimations
 import com.example.ui.components.PosterResolver
 import com.example.ui.components.RarityBadgePill
+import com.example.ui.components.SfwGifPickerSheet
 import com.example.ui.components.ShuffleRarity
 import com.example.ui.components.VerticalPriorityHorizontalScroll
 import com.example.ui.theme.AniLabAvatarBg
@@ -165,8 +173,31 @@ fun DetailScreen(
             var showRatingSheet by remember { mutableStateOf(false) }
             var selectedBottomTab by remember { mutableIntStateOf(0) } // 0 = More like this, 1 = Comments
             var commentDraft by remember { mutableStateOf("") }
+            var selectedGifUrl by remember { mutableStateOf<String?>(null) }
+            var attachAnimeEnabled by remember { mutableStateOf(false) }
+            var replyToLive by remember { mutableStateOf<LiveChatMessage?>(null) }
+            var replyToAnime by remember { mutableStateOf<Pair<String, String>?>(null) }
+            var showGifPicker by remember { mutableStateOf(false) }
             var statusMessage by remember { mutableStateOf<String?>(null) }
             val navigateToDownloads = LocalNavigateToDownloads.current
+            val commentsExtras = current.commentsExtras
+            val currentAnimeShareCard = remember(anime.id, anime.title, anime.posterKey, anime.type, current.watchProgress?.episodeNumber) {
+                SharedAnimeCard(
+                    id = anime.id,
+                    title = anime.title,
+                    posterUrl = anime.posterKey,
+                    type = anime.type,
+                    episodeTag = current.watchProgress?.episodeNumber?.let { "Ep $it" }
+                )
+            }
+            val top5CommentIds = remember(current.comments) {
+                current.comments
+                    .filter { it.likes > 0 }
+                    .sortedWith(compareByDescending<AnimeComment> { it.likes }.thenByDescending { it.createdAtMs })
+                    .take(5)
+                    .map { it.id }
+                    .toSet()
+            }
 
             val filteredEpisodes = remember(anime.episodes, episodeQuery) {
                 if (episodeQuery.isBlank()) {
@@ -201,19 +232,25 @@ fun DetailScreen(
                             .background(AniLabCard)
                     ) {
                         val rawBackdrop = anime.bannerKey.ifBlank { anime.posterKey }
-                        val backdropUrl = remember(anime.id, anime.malId, rawBackdrop) {
-                            com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
-                                animeId = anime.id,
-                                malId = anime.malId,
-                                candidate = rawBackdrop,
-                                isBanner = true
-                            ).ifBlank {
+                        val allowAniZipCache = current.catalogSource != com.example.data.local.CatalogSource.MAL &&
+                            !current.isSequelOrDerived
+                        val backdropUrl = remember(anime.id, anime.malId, rawBackdrop, allowAniZipCache) {
+                            if (!allowAniZipCache) {
+                                rawBackdrop
+                            } else {
                                 com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
                                     animeId = anime.id,
                                     malId = anime.malId,
-                                    candidate = anime.posterKey,
-                                    isBanner = false
-                                )
+                                    candidate = rawBackdrop,
+                                    isBanner = true
+                                ).ifBlank {
+                                    com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
+                                        animeId = anime.id,
+                                        malId = anime.malId,
+                                        candidate = anime.posterKey,
+                                        isBanner = false
+                                    )
+                                }
                             }
                         }
                         LiquidMorphPosterImage(
@@ -716,10 +753,14 @@ fun DetailScreen(
                                 .weight(1f)
                                 .testTag("detail_tab_related")
                         )
+                        val tabCommentCount = maxOf(commentsExtras.totalCommentsCount, current.comments.size)
                         DetailUnderlineTab(
-                            title = "Comments (${current.comments.size})",
+                            title = if (tabCommentCount > 0) "Comments ($tabCommentCount)" else "Comments",
                             selected = selectedBottomTab == 1,
-                            onClick = { selectedBottomTab = 1 },
+                            onClick = {
+                                selectedBottomTab = 1
+                                viewModel.onCommentsTabOpened()
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("detail_tab_comments")
@@ -796,65 +837,170 @@ fun DetailScreen(
                         }
                     }
                 } else {
-                    item(key = "comment_composer") {
-                        Row(
+                    item(key = "comment_mode_switcher") {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(AniLabCard)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 24.dp)
                         ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (commentDraft.isEmpty()) {
-                                    Text(
-                                        text = "Add a comment...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = AniLabTextMuted
-                                    )
+                            CommentModeSwitcher(
+                                selectedMode = commentsExtras.commentMode,
+                                totalAnimeComments = maxOf(commentsExtras.totalCommentsCount, current.comments.size),
+                                liveCount = commentsExtras.liveMessages.size,
+                                isLiveConnected = commentsExtras.isLiveConnected,
+                                onSelectMode = { mode ->
+                                    replyToLive = null
+                                    replyToAnime = null
+                                    viewModel.switchCommentMode(mode)
                                 }
-                                BasicTextField(
-                                    value = commentDraft,
-                                    onValueChange = { commentDraft = it },
-                                    cursorBrush = SolidColor(AniLabRed),
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("detail_comment_input")
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            val modeHint = when {
+                                commentsExtras.commentMode == CommentTabMode.LIVE && commentsExtras.isLiveConnected ->
+                                    "Global live chat • ${commentsExtras.liveOnlineCount.coerceAtLeast(1)} online • Last 300 messages"
+                                commentsExtras.commentMode == CommentTabMode.LIVE && commentsExtras.isBackendConfigured ->
+                                    "Connecting to global live chat..."
+                                commentsExtras.commentMode == CommentTabMode.LIVE ->
+                                    "Local preview • Add Cloudflare URL in Profile to go live"
+                                commentsExtras.isBackendConfigured ->
+                                    "Top 5 most-loved pinned • Keeps 200 comments (full count saved)"
+                                else ->
+                                    "Local preview • Add Cloudflare URL in Profile to sync comments"
+                            }
+                            Text(
+                                text = modeHint,
+                                fontSize = 10.sp,
+                                color = AniLabTextMuted,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+                    }
+
+                    item(key = "comment_composer") {
+                        val isLive = commentsExtras.commentMode == CommentTabMode.LIVE
+                        EnhancedCommentComposer(
+                            draft = commentDraft,
+                            onDraftChange = {
+                                commentDraft = it
+                                if (commentsExtras.statusError != null) viewModel.clearCommentError()
+                            },
+                            placeholder = if (isLive) "Chat live with everyone..." else "Add a comment...",
+                            isLiveMode = isLive,
+                            attachAnimeEnabled = attachAnimeEnabled,
+                            onToggleAttachAnime = { attachAnimeEnabled = !attachAnimeEnabled },
+                            currentAnimeCard = currentAnimeShareCard,
+                            selectedGifUrl = selectedGifUrl,
+                            onClearGif = { selectedGifUrl = null },
+                            onOpenGifPicker = {
+                                showGifPicker = true
+                                if (commentsExtras.gifPicker.gifs.isEmpty()) {
+                                    viewModel.loadGifs()
+                                }
+                            },
+                            replyingToAuthor = if (isLive) replyToLive?.author else replyToAnime?.second,
+                            replyingToPreview = if (isLive) {
+                                replyToLive?.content?.ifBlank { "[GIF]" }?.take(60)
+                            } else {
+                                null
+                            },
+                            onCancelReply = {
+                                replyToLive = null
+                                replyToAnime = null
+                            },
+                            statusError = commentsExtras.statusError,
+                            onSend = {
+                                if (isLive) {
+                                    viewModel.sendLiveMessage(
+                                        content = commentDraft,
+                                        gifUrl = selectedGifUrl,
+                                        replyTo = replyToLive,
+                                        attachAnimeCard = if (attachAnimeEnabled) currentAnimeShareCard else null
+                                    )
+                                    replyToLive = null
+                                } else {
+                                    viewModel.addComment(
+                                        content = commentDraft,
+                                        gifUrl = selectedGifUrl,
+                                        parentCommentId = replyToAnime?.first,
+                                        replyToAuthor = replyToAnime?.second
+                                    )
+                                    replyToAnime = null
+                                }
+                                commentDraft = ""
+                                selectedGifUrl = null
+                            },
+                            modifier = Modifier.padding(horizontal = 24.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+
+                    if (commentsExtras.commentMode == CommentTabMode.LIVE) {
+                        if (commentsExtras.liveMessages.isEmpty()) {
+                            item(key = "live_empty") {
+                                Text(
+                                    text = "No live messages yet. Say hi or share what you're watching!",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AniLabTextMuted,
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
                                 )
                             }
-                            IconButton(
-                                onClick = {
-                                    viewModel.addComment(commentDraft)
-                                    commentDraft = ""
-                                },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("detail_comment_send")
-                            ) {
-                                Icon(
-                                    imageVector = AniLabIcons.Send,
-                                    contentDescription = "Post comment",
-                                    tint = AniLabRed,
-                                    modifier = Modifier.size(20.dp)
+                        } else {
+                            itemsIndexed(
+                                commentsExtras.liveMessages,
+                                key = { index, msg -> "live_${msg.id}_$index" }
+                            ) { _, msg ->
+                                val isLiked = msg.id in commentsExtras.likedLiveIds
+                                val isOwn = msg.id in commentsExtras.ownLiveIds ||
+                                    (commentsExtras.currentUserId.isNotBlank() && msg.userId == commentsExtras.currentUserId)
+                                LiveChatMessageRow(
+                                    message = msg,
+                                    isLiked = isLiked,
+                                    isOwn = isOwn,
+                                    onToggleLike = { viewModel.toggleLiveLike(msg.id) },
+                                    onReply = { replyToLive = msg },
+                                    onDelete = { viewModel.deleteLiveMessage(msg.id) },
+                                    onAnimeCardClick = onRelatedAnimeClick,
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-
-                    itemsIndexed(current.comments, key = { index, comment -> "${comment.id}_$index" }) { _, comment ->
-                        val isLiked = comment.id in current.likedCommentIds
-                        val isOwn = comment.id in current.ownCommentIds || comment.author == "You"
-                        CommentRowItem(
-                            comment = comment,
-                            isLiked = isLiked,
-                            isOwn = isOwn,
-                            onToggleLike = { viewModel.toggleCommentLike(comment.id) },
-                            onDelete = { viewModel.deleteComment(comment.id) },
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
-                        )
+                    } else {
+                        if (current.comments.isEmpty()) {
+                            item(key = "comments_empty") {
+                                Text(
+                                    text = "Be the first to leave a comment on ${anime.title}.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AniLabTextMuted,
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
+                                )
+                            }
+                        } else {
+                            itemsIndexed(
+                                current.comments,
+                                key = { index, comment -> "${comment.id}_$index" }
+                            ) { _, comment ->
+                                val isLiked = comment.id in current.likedCommentIds
+                                val isOwn = comment.id in current.ownCommentIds ||
+                                    comment.author == "You" ||
+                                    (commentsExtras.currentUserId.isNotBlank() && comment.userId == commentsExtras.currentUserId)
+                                AnimeCommentThreadItem(
+                                    comment = comment,
+                                    isLiked = isLiked,
+                                    isOwn = isOwn,
+                                    likedReplyIds = commentsExtras.likedReplyIds,
+                                    ownReplyIds = commentsExtras.ownReplyIds,
+                                    isTopPinned = comment.id in top5CommentIds,
+                                    onToggleLike = { viewModel.toggleCommentLike(comment.id) },
+                                    onReply = { parentId, author -> replyToAnime = parentId to author },
+                                    onDelete = { viewModel.deleteComment(comment.id) },
+                                    onReport = { viewModel.reportComment(comment.id) },
+                                    onToggleReplyLike = { replyId -> viewModel.toggleReplyLike(comment.id, replyId) },
+                                    onDeleteReply = { replyId -> viewModel.deleteReply(comment.id, replyId) },
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -867,6 +1013,28 @@ fun DetailScreen(
             }
 
             val downloadOptions by viewModel.downloadOptions.collectAsStateWithLifecycle()
+
+            if (showGifPicker) {
+                SfwGifPickerSheet(
+                    gifs = commentsExtras.gifPicker.gifs,
+                    isLoading = commentsExtras.gifPicker.isLoading,
+                    selectedCategory = commentsExtras.gifPicker.selectedCategory,
+                    keywordSearchEnabled = commentsExtras.gifPicker.keywordSearchEnabled,
+                    blockedNsfw = commentsExtras.gifPicker.blockedNsfw,
+                    onSelectCategory = { cat -> viewModel.loadGifs(category = cat) },
+                    onSearch = { q ->
+                        viewModel.loadGifs(
+                            category = commentsExtras.gifPicker.selectedCategory,
+                            query = q
+                        )
+                    },
+                    onPickGif = { url ->
+                        selectedGifUrl = url
+                        showGifPicker = false
+                    },
+                    onDismiss = { showGifPicker = false }
+                )
+            }
 
             if (showDownloadSheet) {
                 DownloadEpisodesBottomSheet(

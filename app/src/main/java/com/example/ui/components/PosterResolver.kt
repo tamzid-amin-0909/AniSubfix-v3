@@ -203,6 +203,25 @@ object PosterResolver {
         return clean
     }
 
+    fun clearLastImagesForAnime(animeId: String, malId: Int?) {
+        val keys = buildList {
+            if (animeId.isNotBlank()) add("id:$animeId")
+            if (malId != null && malId > 0) add("mal:$malId")
+        }
+        if (keys.isEmpty()) return
+        var editor: SharedPreferences.Editor? = null
+        keys.forEach { key ->
+            lastPosterCache.remove(key)
+            lastBannerCache.remove(key)
+            lastImagePrefs?.let { prefs ->
+                if (editor == null) editor = prefs.edit()
+                editor?.remove("$PREFIX_POSTER$key")
+                editor?.remove("$PREFIX_BANNER$key")
+            }
+        }
+        editor?.apply()
+    }
+
     fun isLastImagePriority(animeId: String, malId: Int?, isBanner: Boolean): Boolean =
         peekImage(if (isBanner) lastBannerCache else lastPosterCache, animeId, malId)?.isPriority == true
 

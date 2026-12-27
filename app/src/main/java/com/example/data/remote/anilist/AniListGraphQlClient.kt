@@ -505,10 +505,83 @@ class AniListGraphQlClient(
         )
     }
 
+    fun isSequelOrDerivedCached(animeId: String, malId: Int?, title: String, type: String): Boolean {
+        val resolvedMalId = malId
+            ?: animeId.takeIf { it.startsWith("mal_") }?.removePrefix("mal_")?.toIntOrNull()
+            ?: AniListMapper.peekMalId(animeId)
+        if (resolvedMalId != null && malApiClient.peekFullDetailCache(resolvedMalId)?.isSequelOrDerived == true) {
+            return true
+        }
+        return AniListMapper.isSequelOrDerivedTitle(title, type)
+    }
+
+    /**
+     * Ultra-fast MAL-first detail fetch for Mixed mode: returns MAL metadata immediately
+     * (without waiting on slow AniList GraphQL or ani.zip calls) and preserves the clicked
+     * anime's summary poster initially so the Details screen opens smoothly without a long skeleton.
+     */
+    suspend fun fetchFastMalDetail(
+        animeId: String,
+        forceRefresh: Boolean = false
+    ): AnimeDetailResponse? {
+        val malPrefixedId = animeId.takeIf { it.startsWith("mal_") }
+            ?.removePrefix("mal_")
+            ?.toIntOrNull()
+        val numericAniListId = if (malPrefixedId == null) {
+            animeId.removePrefix("al_").toIntOrNull()
+        } else {
+            null
+        }
+        val targetMalId = malPrefixedId
+            ?: AniListMapper.peekMalId(animeId)
+            ?: numericAniListId?.let { withTimeoutOrNull(1_800L) { resolveMalIdByAniListId(it) } }
+            ?: return null
+
+        val malFull = malApiClient.fetchFullAnimeDetail(
+            malId = targetMalId,
+            fillerEpisodes = emptySet(),
+            forceRefresh = forceRefresh
+        ) ?: return null
+
+        val summary = AniListMapper.peekSummary(animeId)
+        val clickedPoster = summary?.posterKey?.takeIf {
+            it.isNotBlank() && !com.example.ui.components.PosterResolver.isAniZipArtworkUrl(it)
+        }
+        val clickedBanner = summary?.bannerKey?.takeIf {
+            it.isNotBlank() && !com.example.ui.components.PosterResolver.isAniZipArtworkUrl(it)
+        }
+        val malDetail = malFull.detail
+        if (malFull.isSequelOrDerived) {
+            com.example.ui.components.PosterResolver.clearLastImagesForAnime(animeId, targetMalId)
+            if (malDetail.id != animeId) {
+                com.example.ui.components.PosterResolver.clearLastImagesForAnime(malDetail.id, targetMalId)
+            }
+        }
+        // First show the picture the user clicked (if available), otherwise MAL's poster/2nd poster.
+        val initialPoster = clickedPoster
+            ?: (if (malFull.isSequelOrDerived) malFull.secondPictureUrl else null)
+            ?: malDetail.posterKey
+        val initialBanner = clickedBanner
+            ?: (if (malFull.isSequelOrDerived) malFull.secondPictureUrl else null)
+            ?: malDetail.bannerKey
+            ?: initialPoster
+
+        val fastDetail = malDetail.copy(
+            id = animeId,
+            malId = targetMalId,
+            posterKey = initialPoster,
+            bannerKey = initialBanner
+        )
+        val response = AnimeDetailResponse(anime = fastDetail, related = malFull.related)
+        cacheDetail(animeId, response)
+        return response
+    }
+
     suspend fun fetchAnimeDetail(
         animeId: String,
         forceRefresh: Boolean = false,
         preferMalPrimary: Boolean = false,
+        preferMalImages: Boolean = false,
         skipSlowEnrichment: Boolean = false
     ): AnimeDetailResponse {
         val now = System.currentTimeMillis()
@@ -578,7 +651,8 @@ class AniListGraphQlClient(
                         malFull = malFull,
                         aniResp = aniResp,
                         fillers = fillers,
-                        summary = AniListMapper.peekSummary(animeId)
+                        summary = AniListMapper.peekSummary(animeId),
+                        preferMalImages = preferMalImages
                     )
                     cacheDetail(animeId, response)
                     return response
@@ -768,26 +842,48 @@ class AniListGraphQlClient(
             },
             malId = detail.malId ?: malMeta?.malId ?: aniListMalId
         )
-        val zipPosterFast = aniZip.posterUrl?.takeIf { it.isNotBlank() }
-        val zipBannerFast = aniZip.fanartUrl?.takeIf { it.isNotBlank() }
-            ?: aniZip.bannerUrl?.takeIf { it.isNotBlank() }
+        val isSequel = AniListMapper.hasPrequelOrParentInRelations(mediaObj) ||
+            AniListMapper.isSequelOrDerivedTitle(detail.title, detail.type) ||
+            AniListMapper.isSequelOrDerivedTitle(detail.japaneseTitle, detail.type)
+        val zipPosterFast = if (!isSequel) aniZip.posterUrl?.takeIf { it.isNotBlank() } else null
+        val zipBannerFast = if (!isSequel) {
+            aniZip.fanartUrl?.takeIf { it.isNotBlank() } ?: aniZip.bannerUrl?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         val effectiveMalId = detail.malId ?: malMeta?.malId ?: aniListMalId
+        if (isSequel) {
+            com.example.ui.components.PosterResolver.clearLastImagesForAnime(detail.id, effectiveMalId)
+            com.example.ui.components.PosterResolver.clearLastImagesForAnime(animeId, effectiveMalId)
+        }
         if (zipPosterFast != null) {
             com.example.ui.components.PosterResolver.recordLastPoster(detail.id, effectiveMalId, zipPosterFast, isPriority = true)
             com.example.ui.components.PosterResolver.recordLastPoster(animeId, effectiveMalId, zipPosterFast, isPriority = true)
-        } else {
+        } else if (!isSequel) {
             com.example.ui.components.PosterResolver.recordLastPoster(detail.id, effectiveMalId, detail.posterKey, isPriority = false)
         }
         if (zipBannerFast != null) {
             com.example.ui.components.PosterResolver.recordLastBanner(detail.id, effectiveMalId, zipBannerFast, isPriority = true)
             com.example.ui.components.PosterResolver.recordLastBanner(animeId, effectiveMalId, zipBannerFast, isPriority = true)
-        } else {
+        } else if (!isSequel) {
             com.example.ui.components.PosterResolver.recordLastBanner(detail.id, effectiveMalId, detail.bannerKey, isPriority = false)
+        }
+        if (isSequel && (com.example.ui.components.PosterResolver.isAniZipArtworkUrl(detail.posterKey) ||
+                com.example.ui.components.PosterResolver.isAniZipArtworkUrl(detail.bannerKey))
+        ) {
+            val coverFallback = mediaObj.optJSONObject("coverImage")
+                ?.let { it.optString("extraLarge").ifBlank { it.optString("large") } }
+                ?.takeIf { it.startsWith("http") }
+            val bannerFallback = mediaObj.optString("bannerImage").takeIf { it.startsWith("http") }
+            detail = detail.copy(
+                posterKey = coverFallback ?: detail.posterKey,
+                bannerKey = bannerFallback ?: coverFallback ?: detail.bannerKey
+            )
         }
         AniListMapper.updateSummary(detail.toSummary())
         val related = (rich.recommendations + rich.relations)
             .distinctBy { it.id }
-            .filter { it.id != detail.id }
+            .filter { it.id != detail.id && !AniListMapper.isNonAnimeFormat(it.type) }
             .take(18)
 
         return AnimeDetailResponse(anime = detail, related = related)
@@ -800,7 +896,8 @@ class AniListGraphQlClient(
         malFull: MalFullDetailResult,
         aniResp: AnimeDetailResponse?,
         fillers: Set<Int> = emptySet(),
-        summary: AnimeItem? = null
+        summary: AnimeItem? = null,
+        preferMalImages: Boolean = false
     ): AnimeDetailResponse {
         val malDetail = malFull.detail
         val malBaseEpisodes = malDetail.episodes
@@ -813,6 +910,16 @@ class AniListGraphQlClient(
                 aniEpisodes.isNotEmpty()
             )
 
+        // Cap official completed/declared season episode counts so multi-season ani.zip mappings
+        // (e.g., Re:Zero S1 showing 66 instead of 25) never inflate a single season.
+        val seasonEpisodeCap = when {
+            malDetail.status == "Completed" && malDetail.totalEpisodes > 0 -> malDetail.totalEpisodes
+            aniDetail?.status == "Completed" && aniDetail.totalEpisodes > 0 -> aniDetail.totalEpisodes
+            malDetail.totalEpisodes > 0 -> malDetail.totalEpisodes
+            aniDetail != null && aniDetail.totalEpisodes > 0 -> aniDetail.totalEpisodes
+            else -> 0
+        }
+
         val mergedEpisodes = when {
             aniDetail != null && aniDetail.status.equals("Upcoming", ignoreCase = true) && malBaseEpisodes.size <= 1 -> {
                 emptyList()
@@ -820,7 +927,8 @@ class AniListGraphQlClient(
             preferAniListEpisodes && aniEpisodes.isNotEmpty() -> {
                 val malByNum = malBaseEpisodes.associateBy { it.number }
                 val aniByNum = aniEpisodes.associateBy { it.number }
-                val maxNum = maxOf(aniEpisodes.maxOfOrNull { it.number } ?: 0, malBaseEpisodes.maxOfOrNull { it.number } ?: 0)
+                val rawMaxNum = maxOf(aniEpisodes.maxOfOrNull { it.number } ?: 0, malBaseEpisodes.maxOfOrNull { it.number } ?: 0)
+                val maxNum = if (seasonEpisodeCap > 0) rawMaxNum.coerceAtMost(seasonEpisodeCap) else rawMaxNum
                 val defaultDur = (aniDetail?.durationMinutes ?: malDetail.durationMinutes).coerceAtLeast(1) * 60
                 (1..maxNum).map { num ->
                     val aniEp = aniByNum[num]
@@ -846,12 +954,14 @@ class AniListGraphQlClient(
         }
 
         val resolvedSubEpisodes = if (preferAniListEpisodes && aniDetail != null) {
-            maxOf(aniDetail.subEpisodes, mergedEpisodes.size)
+            val baseSub = maxOf(aniDetail.subEpisodes, mergedEpisodes.size)
+            if (seasonEpisodeCap > 0) baseSub.coerceAtMost(seasonEpisodeCap) else baseSub
         } else {
             mergedEpisodes.size
         }
 
         val resolvedTotalEpisodes = when {
+            seasonEpisodeCap > 0 -> seasonEpisodeCap
             aniDetail == null -> maxOf(malDetail.totalEpisodes, mergedEpisodes.size)
             aniDetail.status.equals("Upcoming", ignoreCase = true) && malBaseEpisodes.size <= 1 ->
                 maxOf(malDetail.totalEpisodes, aniDetail.totalEpisodes)
@@ -865,15 +975,45 @@ class AniListGraphQlClient(
 
         val effectiveIsAdult = malDetail.isAdult || (aniDetail?.isAdult == true) ||
             malDetail.genres.any { it.equals("Hentai", ignoreCase = true) }
-        // Priority: ani.zip (applied inside aniDetail) -> AniList -> MAL
-        val resolvedBanner = aniDetail?.bannerKey?.takeIf { it.isNotBlank() }
-            ?: malDetail.bannerKey.takeIf { it.isNotBlank() }
-            ?: summary?.bannerKey?.takeIf { it.isNotBlank() }
-            ?: ""
-        val resolvedPoster = aniDetail?.posterKey?.takeIf { it.isNotBlank() }
-            ?: malDetail.posterKey.takeIf { it.isNotBlank() }
-            ?: summary?.posterKey?.takeIf { it.isNotBlank() }
-            ?: ""
+
+        val isSequel = malFull.isSequelOrDerived ||
+            AniListMapper.isSequelOrDerivedTitle(malDetail.title, malDetail.type) ||
+            (aniDetail != null && AniListMapper.isSequelOrDerivedTitle(aniDetail.title, aniDetail.type))
+
+        val resolvedPoster: String
+        val resolvedBanner: String
+        when {
+            preferMalImages -> {
+                // Pure MAL mode: strictly use MAL posters.
+                resolvedPoster = malDetail.posterKey.ifBlank { malFull.secondPictureUrl.orEmpty() }
+                resolvedBanner = malDetail.bannerKey.ifBlank { resolvedPoster }
+            }
+            isSequel -> {
+                // Sequel/movie/derived in Mixed mode: skip ani.zip (often shows Season 1 art) and use MAL 2nd poster.
+                com.example.ui.components.PosterResolver.clearLastImagesForAnime(animeId, targetMalId)
+                val malSequelPic = malFull.secondPictureUrl?.takeIf { it.isNotBlank() }
+                    ?: malDetail.posterKey.takeIf { it.isNotBlank() }
+                val nonZipAniPoster = aniDetail?.posterKey?.takeIf {
+                    it.isNotBlank() && !com.example.ui.components.PosterResolver.isAniZipArtworkUrl(it)
+                }
+                val nonZipAniBanner = aniDetail?.bannerKey?.takeIf {
+                    it.isNotBlank() && !com.example.ui.components.PosterResolver.isAniZipArtworkUrl(it)
+                }
+                resolvedPoster = malSequelPic ?: nonZipAniPoster ?: summary?.posterKey.orEmpty()
+                resolvedBanner = malSequelPic ?: nonZipAniBanner ?: resolvedPoster
+            }
+            else -> {
+                // Main Season 1 / standalone in Mixed mode: ani.zip -> AniList -> MAL
+                resolvedBanner = aniDetail?.bannerKey?.takeIf { it.isNotBlank() }
+                    ?: malDetail.bannerKey.takeIf { it.isNotBlank() }
+                    ?: summary?.bannerKey?.takeIf { it.isNotBlank() }
+                    ?: ""
+                resolvedPoster = aniDetail?.posterKey?.takeIf { it.isNotBlank() }
+                    ?: malDetail.posterKey.takeIf { it.isNotBlank() }
+                    ?: summary?.posterKey?.takeIf { it.isNotBlank() }
+                    ?: ""
+            }
+        }
 
         val normalizedDetail = malDetail.copy(
             id = animeId,
@@ -894,12 +1034,14 @@ class AniListGraphQlClient(
         )
         AniListMapper.updateSummary(normalizedDetail.toSummary())
         val resolvedRelated = malFull.related.ifEmpty { aniResp?.related.orEmpty() }
+            .filter { !AniListMapper.isNonAnimeFormat(it.type) }
         return AnimeDetailResponse(anime = normalizedDetail, related = resolvedRelated)
     }
 
     suspend fun enrichDetailInBackground(
         animeId: String,
-        base: AnimeDetailResponse
+        base: AnimeDetailResponse,
+        preferMalImages: Boolean = false
     ): AnimeDetailResponse? = coroutineScope {
         val malId = base.anime.malId
             ?: animeId.takeIf { it.startsWith("mal_") }?.removePrefix("mal_")?.toIntOrNull()
@@ -928,7 +1070,7 @@ class AniListGraphQlClient(
             } else null
         }
         val aniListMetaDeferred = async {
-            if ((base.related.isEmpty() || needsEpisodeRecovery) && aniListId != null && aniListId > 0) {
+            if ((base.related.isEmpty() || needsEpisodeRecovery || !preferMalImages) && aniListId != null && aniListId > 0) {
                 val gql = """
                     query (${'$'}id: Int) {
                       Media(id: ${'$'}id, type: ANIME) {
@@ -951,6 +1093,12 @@ class AniListGraphQlClient(
         val malMeta = malMetaDeferred.await()
         val mediaObj = aniListMetaDeferred.await()
 
+        val cachedMalFull = malId?.let { malApiClient.peekFullDetailCache(it) }
+        val isSequel = (cachedMalFull?.isSequelOrDerived == true) ||
+            AniListMapper.hasPrequelOrParentInRelations(mediaObj) ||
+            AniListMapper.isSequelOrDerivedTitle(base.anime.title, base.anime.type) ||
+            AniListMapper.isSequelOrDerivedTitle(base.anime.japaneseTitle, base.anime.type)
+
         val currentEpisodes = base.anime.episodes
         val updatedEpisodes = if (zip == null && fillers.isEmpty()) {
             currentEpisodes
@@ -967,23 +1115,52 @@ class AniListGraphQlClient(
             }
         }
 
-        val zipPoster = zip?.posterUrl?.takeIf { it.isNotBlank() }
-        val zipBanner = zip?.fanartUrl?.takeIf { it.isNotBlank() }
-            ?: zip?.bannerUrl?.takeIf { it.isNotBlank() }
-
-        if (zipPoster != null) {
-            com.example.ui.components.PosterResolver.recordLastPoster(animeId, malId, zipPoster, isPriority = true)
-            com.example.ui.components.PosterResolver.recordLastPoster(base.anime.id, malId, zipPoster, isPriority = true)
+        val allowAniZipArt = !preferMalImages && !isSequel
+        val zipPoster = if (allowAniZipArt) zip?.posterUrl?.takeIf { it.isNotBlank() } else null
+        val zipBanner = if (allowAniZipArt) {
+            zip?.fanartUrl?.takeIf { it.isNotBlank() } ?: zip?.bannerUrl?.takeIf { it.isNotBlank() }
+        } else {
+            null
         }
-        if (zipBanner != null) {
-            com.example.ui.components.PosterResolver.recordLastBanner(animeId, malId, zipBanner, isPriority = true)
-            com.example.ui.components.PosterResolver.recordLastBanner(base.anime.id, malId, zipBanner, isPriority = true)
+
+        if (isSequel) {
+            com.example.ui.components.PosterResolver.clearLastImagesForAnime(animeId, malId)
+            if (base.anime.id != animeId) {
+                com.example.ui.components.PosterResolver.clearLastImagesForAnime(base.anime.id, malId)
+            }
+        } else if (allowAniZipArt) {
+            if (zipPoster != null) {
+                com.example.ui.components.PosterResolver.recordLastPoster(animeId, malId, zipPoster, isPriority = true)
+                com.example.ui.components.PosterResolver.recordLastPoster(base.anime.id, malId, zipPoster, isPriority = true)
+            }
+            if (zipBanner != null) {
+                com.example.ui.components.PosterResolver.recordLastBanner(animeId, malId, zipBanner, isPriority = true)
+                com.example.ui.components.PosterResolver.recordLastBanner(base.anime.id, malId, zipBanner, isPriority = true)
+            }
+        }
+
+        val malSequelPic = if (isSequel) {
+            cachedMalFull?.secondPictureUrl?.takeIf { it.isNotBlank() }
+                ?: cachedMalFull?.detail?.posterKey?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+
+        val nextPoster = when {
+            preferMalImages -> cachedMalFull?.detail?.posterKey?.takeIf { it.isNotBlank() } ?: base.anime.posterKey
+            isSequel -> malSequelPic ?: base.anime.posterKey
+            else -> zipPoster ?: base.anime.posterKey
+        }
+        val nextBanner = when {
+            preferMalImages -> cachedMalFull?.detail?.bannerKey?.takeIf { it.isNotBlank() } ?: nextPoster
+            isSequel -> malSequelPic ?: base.anime.bannerKey
+            else -> zipBanner ?: base.anime.bannerKey
         }
 
         var nextDetail = base.anime.copy(
             episodes = updatedEpisodes,
-            posterKey = zipPoster ?: base.anime.posterKey,
-            bannerKey = zipBanner ?: base.anime.bannerKey
+            posterKey = nextPoster,
+            bannerKey = nextBanner
         )
         if (malMeta != null) {
             val effectiveIsAdult = nextDetail.isAdult || malMeta.ageRating == "Rx"
@@ -1004,26 +1181,58 @@ class AniListGraphQlClient(
         if (mediaObj != null) {
             val rich = AniListMapper.parseFullDetail(mediaObj, zip ?: AniZipMappingsResult(), fillers)
             val aniDetail = AniListMapper.toAnimeDetail(rich)
+            val officialCap = when {
+                nextDetail.status == "Completed" && nextDetail.totalEpisodes > 0 -> nextDetail.totalEpisodes
+                aniDetail.status == "Completed" && aniDetail.totalEpisodes > 0 -> aniDetail.totalEpisodes
+                nextDetail.totalEpisodes > 0 -> nextDetail.totalEpisodes
+                aniDetail.totalEpisodes > 0 -> aniDetail.totalEpisodes
+                else -> 0
+            }
             val shouldUseAniEpisodes = aniDetail.episodes.isNotEmpty() &&
-                (nextDetail.episodes.size <= 1 || nextDetail.episodes.size < aniDetail.episodes.size)
-            val mergedEps = if (shouldUseAniEpisodes) aniDetail.episodes else nextDetail.episodes
-            // Priority: ani.zip -> AniList -> MAL
-            nextDetail = nextDetail.copy(
-                posterKey = zipPoster
+                (nextDetail.episodes.size <= 1 || nextDetail.episodes.size < aniDetail.episodes.size) &&
+                (officialCap == 0 || nextDetail.episodes.size < officialCap)
+            val rawMergedEps = if (shouldUseAniEpisodes) aniDetail.episodes else nextDetail.episodes
+            val mergedEps = if (officialCap > 0 && rawMergedEps.size > officialCap) {
+                rawMergedEps.take(officialCap)
+            } else {
+                rawMergedEps
+            }
+            val resolvedPosterAfterAni = when {
+                preferMalImages -> nextDetail.posterKey
+                isSequel -> malSequelPic
+                    ?: aniDetail.posterKey.takeIf { it.isNotBlank() && !com.example.ui.components.PosterResolver.isAniZipArtworkUrl(it) }
+                    ?: nextDetail.posterKey
+                else -> zipPoster
                     ?: aniDetail.posterKey.takeIf { it.isNotBlank() }
-                    ?: nextDetail.posterKey,
-                bannerKey = zipBanner
+                    ?: nextDetail.posterKey
+            }
+            val resolvedBannerAfterAni = when {
+                preferMalImages -> nextDetail.bannerKey
+                isSequel -> malSequelPic
+                    ?: aniDetail.bannerKey.takeIf { it.isNotBlank() && !com.example.ui.components.PosterResolver.isAniZipArtworkUrl(it) }
+                    ?: nextDetail.bannerKey
+                else -> zipBanner
                     ?: aniDetail.bannerKey.takeIf { it.isNotBlank() }
-                    ?: nextDetail.bannerKey,
+                    ?: nextDetail.bannerKey
+            }
+            nextDetail = nextDetail.copy(
+                posterKey = resolvedPosterAfterAni,
+                bannerKey = resolvedBannerAfterAni,
                 dubEpisodes = maxOf(nextDetail.dubEpisodes, aniDetail.dubEpisodes),
-                subEpisodes = if (shouldUseAniEpisodes) maxOf(aniDetail.subEpisodes, mergedEps.size) else nextDetail.subEpisodes,
-                totalEpisodes = if (shouldUseAniEpisodes) maxOf(aniDetail.totalEpisodes, mergedEps.size) else nextDetail.totalEpisodes,
+                subEpisodes = if (officialCap > 0) {
+                    maxOf(nextDetail.subEpisodes, mergedEps.size).coerceAtMost(officialCap)
+                } else if (shouldUseAniEpisodes) {
+                    maxOf(aniDetail.subEpisodes, mergedEps.size)
+                } else {
+                    nextDetail.subEpisodes
+                },
+                totalEpisodes = if (officialCap > 0) officialCap else if (shouldUseAniEpisodes) maxOf(aniDetail.totalEpisodes, mergedEps.size) else nextDetail.totalEpisodes,
                 episodes = mergedEps
             )
             if (nextRelated.isEmpty()) {
                 nextRelated = (rich.recommendations + rich.relations)
                     .distinctBy { it.id }
-                    .filter { it.id != nextDetail.id }
+                    .filter { it.id != nextDetail.id && !AniListMapper.isNonAnimeFormat(it.type) }
                     .take(18)
             }
         }
@@ -1718,6 +1927,7 @@ class AniListGraphQlClient(
         private val MEDIA_LIST_FIELDS = """
             id
             idMal
+            type
             title { romaji english native userPreferred }
             coverImage { large extraLarge color }
             bannerImage

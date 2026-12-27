@@ -208,6 +208,8 @@ class AniLabRepository(context: Context) {
     private val _remoteGateState = MutableStateFlow<RemoteGateResult?>(null)
     val remoteGateState: StateFlow<RemoteGateResult?> = _remoteGateState.asStateFlow()
 
+    val commentsBackendClient = com.example.data.remote.comments.CommentsBackendClient()
+
     private fun emitDownloadToast(title: String, subtitle: String) {
         _downloadToastEvents.tryEmit(
             DownloadToastEvent(
@@ -403,8 +405,18 @@ class AniLabRepository(context: Context) {
     fun peekCachedAnimeDetail(animeId: String): AnimeDetailResponse? =
         aniListClient.peekCachedDetail(animeId)?.let(::applyCachedImagesToDetail)
 
-    private fun applyCachedImagesToDetail(resp: AnimeDetailResponse): AnimeDetailResponse {
+    fun isSequelOrDerivedCached(animeId: String, malId: Int?, title: String, type: String): Boolean =
+        aniListClient.isSequelOrDerivedCached(animeId, malId, title, type)
+
+    private fun applyCachedImagesToDetail(
+        resp: AnimeDetailResponse,
+        allowAniZipOverride: Boolean = true
+    ): AnimeDetailResponse {
         val d = resp.anime
+        val isSequel = isSequelOrDerivedCached(d.id, d.malId, d.title, d.type)
+        if (!allowAniZipOverride || isSequel) {
+            return resp
+        }
         val preferredPoster = com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
             animeId = d.id,
             malId = d.malId,
@@ -421,23 +433,34 @@ class AniLabRepository(context: Context) {
             return resp
         }
         val fixed = d.copy(posterKey = preferredPoster, bannerKey = preferredBanner)
-        AniListMapper.updateSummary(fixed.toSummary())
         return resp.copy(anime = fixed)
     }
 
-    private fun recordDetailImages(animeId: String, detail: AnimeDetail) {
-        if (detail.posterKey.isNotBlank()) {
-            val isPrio = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(detail.posterKey)
-            com.example.ui.components.PosterResolver.recordLastPoster(animeId, detail.malId, detail.posterKey, isPrio)
+    private fun recordDetailImages(animeId: String, detail: AnimeDetail, allowAniZipPriority: Boolean = true) {
+        val isSequel = isSequelOrDerivedCached(animeId, detail.malId, detail.title, detail.type)
+        if (isSequel) {
+            com.example.ui.components.PosterResolver.clearLastImagesForAnime(animeId, detail.malId)
             if (detail.id != animeId) {
-                com.example.ui.components.PosterResolver.recordLastPoster(detail.id, detail.malId, detail.posterKey, isPrio)
+                com.example.ui.components.PosterResolver.clearLastImagesForAnime(detail.id, detail.malId)
+            }
+            return
+        }
+        if (detail.posterKey.isNotBlank()) {
+            val isZip = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(detail.posterKey)
+            if (allowAniZipPriority || !isZip) {
+                com.example.ui.components.PosterResolver.recordLastPoster(animeId, detail.malId, detail.posterKey, isZip)
+                if (detail.id != animeId) {
+                    com.example.ui.components.PosterResolver.recordLastPoster(detail.id, detail.malId, detail.posterKey, isZip)
+                }
             }
         }
         if (detail.bannerKey.isNotBlank()) {
-            val isPrio = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(detail.bannerKey)
-            com.example.ui.components.PosterResolver.recordLastBanner(animeId, detail.malId, detail.bannerKey, isPrio)
-            if (detail.id != animeId) {
-                com.example.ui.components.PosterResolver.recordLastBanner(detail.id, detail.malId, detail.bannerKey, isPrio)
+            val isZip = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(detail.bannerKey)
+            if (allowAniZipPriority || !isZip) {
+                com.example.ui.components.PosterResolver.recordLastBanner(animeId, detail.malId, detail.bannerKey, isZip)
+                if (detail.id != animeId) {
+                    com.example.ui.components.PosterResolver.recordLastBanner(detail.id, detail.malId, detail.bannerKey, isZip)
+                }
             }
         }
     }
@@ -483,48 +506,70 @@ class AniLabRepository(context: Context) {
 
     private fun mergeDetailPreservingCached(
         previous: AnimeDetailResponse?,
-        fresh: AnimeDetailResponse
+        fresh: AnimeDetailResponse,
+        preferMalImages: Boolean = false
     ): AnimeDetailResponse {
         val f = fresh.anime
+        val isSequel = isSequelOrDerivedCached(f.id, f.malId ?: previous?.anime?.malId, f.title, f.type)
+        val allowAniZip = !preferMalImages && !isSequel
+
         if (previous == null) {
-            return applyCachedImagesToDetail(fresh)
+            return applyCachedImagesToDetail(fresh, allowAniZipOverride = allowAniZip)
         }
         val p = previous.anime
 
-        // Preserve priority ani.zip poster/banner over bare AniList/MAL URLs
         val freshPosterIsZip = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(f.posterKey)
         val prevPosterIsZip = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(p.posterKey)
-        val mergedPoster = com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
-            animeId = f.id,
-            malId = f.malId ?: p.malId,
-            candidate = when {
-                freshPosterIsZip -> f.posterKey
-                prevPosterIsZip -> p.posterKey
-                f.posterKey.isNotBlank() -> f.posterKey
-                else -> p.posterKey
-            },
-            isBanner = false
-        )
+        val mergedPoster = when {
+            preferMalImages -> f.posterKey.ifBlank { p.posterKey }
+            isSequel -> f.posterKey.takeIf { it.isNotBlank() && !freshPosterIsZip }
+                ?: p.posterKey.takeIf { it.isNotBlank() && !prevPosterIsZip }
+                ?: f.posterKey.ifBlank { p.posterKey }
+            else -> com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
+                animeId = f.id,
+                malId = f.malId ?: p.malId,
+                candidate = when {
+                    freshPosterIsZip -> f.posterKey
+                    prevPosterIsZip -> p.posterKey
+                    f.posterKey.isNotBlank() -> f.posterKey
+                    else -> p.posterKey
+                },
+                isBanner = false
+            )
+        }
 
         val freshBannerIsZip = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(f.bannerKey)
         val prevBannerIsZip = com.example.ui.components.PosterResolver.isAniZipArtworkUrl(p.bannerKey)
-        val mergedBanner = com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
-            animeId = f.id,
-            malId = f.malId ?: p.malId,
-            candidate = when {
-                freshBannerIsZip -> f.bannerKey
-                prevBannerIsZip -> p.bannerKey
-                f.bannerKey.isNotBlank() -> f.bannerKey
-                else -> p.bannerKey
-            },
-            isBanner = true
-        )
+        val mergedBanner = when {
+            preferMalImages -> f.bannerKey.ifBlank { mergedPoster }
+            isSequel -> f.bannerKey.takeIf { it.isNotBlank() && !freshBannerIsZip }
+                ?: p.bannerKey.takeIf { it.isNotBlank() && !prevBannerIsZip }
+                ?: mergedPoster
+            else -> com.example.ui.components.PosterResolver.resolvePreferredImageUrl(
+                animeId = f.id,
+                malId = f.malId ?: p.malId,
+                candidate = when {
+                    freshBannerIsZip -> f.bannerKey
+                    prevBannerIsZip -> p.bannerKey
+                    f.bannerKey.isNotBlank() -> f.bannerKey
+                    else -> p.bannerKey
+                },
+                isBanner = true
+            )
+        }
 
-        // Merge episodes keeping richer metadata (titles, air dates, durations, filler flags)
+        // Heal previously inflated episode caches (e.g., Re:Zero S1 cached with 66 eps when Completed official count is 25).
+        val officialCap = when {
+            f.status == "Completed" && f.totalEpisodes > 0 -> f.totalEpisodes
+            p.status == "Completed" && p.totalEpisodes > 0 -> p.totalEpisodes
+            else -> 0
+        }
+
         val prevByNum = p.episodes.associateBy { it.number }
-        val mergedEpisodes = when {
+        val rawMergedEpisodes = when {
             f.episodes.isEmpty() -> p.episodes
-            p.episodes.size > f.episodes.size -> {
+            officialCap > 0 && p.episodes.size > officialCap -> f.episodes.take(officialCap)
+            p.episodes.size > f.episodes.size && (officialCap == 0 || p.episodes.size <= officialCap) -> {
                 val freshByNum = f.episodes.associateBy { it.number }
                 p.episodes.map { oldEp ->
                     val newEp = freshByNum[oldEp.number] ?: return@map oldEp
@@ -546,6 +591,11 @@ class AniLabRepository(context: Context) {
                 )
             }
         }
+        val mergedEpisodes = if (officialCap > 0 && rawMergedEpisodes.size > officialCap) {
+            rawMergedEpisodes.take(officialCap)
+        } else {
+            rawMergedEpisodes
+        }
 
         val mergedDetail = f.copy(
             posterKey = mergedPoster,
@@ -563,22 +613,41 @@ class AniLabRepository(context: Context) {
             ),
             isAdult = f.isAdult || p.isAdult,
             malId = f.malId ?: p.malId,
-            subEpisodes = maxOf(f.subEpisodes, p.subEpisodes, mergedEpisodes.size),
+            subEpisodes = if (officialCap > 0) {
+                maxOf(f.subEpisodes, mergedEpisodes.size).coerceAtMost(officialCap)
+            } else {
+                maxOf(f.subEpisodes, p.subEpisodes, mergedEpisodes.size)
+            },
             dubEpisodes = maxOf(f.dubEpisodes, p.dubEpisodes),
-            totalEpisodes = maxOf(f.totalEpisodes, p.totalEpisodes, mergedEpisodes.size),
+            totalEpisodes = if (officialCap > 0) {
+                officialCap
+            } else {
+                maxOf(f.totalEpisodes, p.totalEpisodes, mergedEpisodes.size)
+            },
             episodes = mergedEpisodes
         )
         val mergedRelated = fresh.related.ifEmpty { previous.related }
+            .filter { !AniListMapper.isNonAnimeFormat(it.type) }
         return AnimeDetailResponse(anime = mergedDetail, related = mergedRelated)
     }
 
-    private fun normalizeCachedDetailEntity(animeId: String, entity: CachedAnimeDetailEntity): AnimeDetailResponse? =
+    private fun normalizeCachedDetailEntity(
+        animeId: String,
+        entity: CachedAnimeDetailEntity,
+        preferMalImages: Boolean = false
+    ): AnimeDetailResponse? =
         runCatching {
             detailResponseAdapter.fromJson(entity.responseJson)?.let { resp ->
                 val detail = resp.anime
                 val shouldBeRx = detail.isAdult ||
                     detail.ageRating == "Rx" ||
                     detail.genres.any { it.equals("Hentai", ignoreCase = true) }
+                val officialCap = if (detail.status == "Completed" && detail.totalEpisodes > 0) detail.totalEpisodes else 0
+                val healedEpisodes = if (officialCap > 0 && detail.episodes.size > officialCap) {
+                    detail.episodes.take(officialCap)
+                } else {
+                    detail.episodes
+                }
                 val fixedDetail = detail.copy(
                     ageRating = AniListMapper.resolvePreferredAgeRating(
                         candidate = entity.jikanAgeRating.ifBlank { detail.ageRating },
@@ -587,20 +656,36 @@ class AniLabRepository(context: Context) {
                         genres = detail.genres
                     ),
                     isAdult = shouldBeRx || detail.ageRating == "Rx",
-                    rating = entity.jikanRating.takeIf { it > 0.0 } ?: detail.rating
+                    rating = entity.jikanRating.takeIf { it > 0.0 } ?: detail.rating,
+                    episodes = healedEpisodes,
+                    subEpisodes = if (officialCap > 0) detail.subEpisodes.coerceAtMost(officialCap) else detail.subEpisodes,
+                    dubEpisodes = if (officialCap > 0) detail.dubEpisodes.coerceAtMost(officialCap) else detail.dubEpisodes
                 )
-                recordDetailImages(animeId, fixedDetail)
-                val normalized = applyCachedImagesToDetail(resp.copy(anime = fixedDetail))
+                val filteredRelated = resp.related.filter { !AniListMapper.isNonAnimeFormat(it.type) }
+                val isSequel = isSequelOrDerivedCached(animeId, entity.malId ?: fixedDetail.malId, fixedDetail.title, fixedDetail.type)
+                val allowAniZip = !preferMalImages && !isSequel
+                recordDetailImages(animeId, fixedDetail, allowAniZipPriority = allowAniZip)
+                val normalized = applyCachedImagesToDetail(
+                    resp.copy(anime = fixedDetail, related = filteredRelated),
+                    allowAniZipOverride = allowAniZip
+                )
                 aniListClient.cacheDetail(animeId, normalized)
                 normalized
             }
         }.getOrNull()
 
     suspend fun getCachedAnimeDetailFast(animeId: String): AnimeDetailResponse? {
-        aniListClient.peekCachedDetail(animeId)?.let { return applyCachedImagesToDetail(it) }
+        val preferMalImages = runCatching { prefsRepo.preferencesFlow.first().catalogSource == CatalogSource.MAL }.getOrDefault(false)
+        aniListClient.peekCachedDetail(animeId)?.let { cached ->
+            val isSequel = isSequelOrDerivedCached(animeId, cached.anime.malId, cached.anime.title, cached.anime.type)
+            return applyCachedImagesToDetail(
+                cached.copy(related = cached.related.filter { !AniListMapper.isNonAnimeFormat(it.type) }),
+                allowAniZipOverride = !preferMalImages && !isSequel
+            )
+        }
         return withContext(Dispatchers.IO) {
             val entity = dao.getCachedAnimeDetail(animeId) ?: return@withContext null
-            normalizeCachedDetailEntity(animeId, entity)
+            normalizeCachedDetailEntity(animeId, entity, preferMalImages = preferMalImages)
         }
     }
 
@@ -716,10 +801,11 @@ class AniLabRepository(context: Context) {
             cachedContinueWatching = runCatching { dao.observeWatchProgress().first() }.getOrDefault(emptyList())
             cachedWatchlistIds = runCatching { dao.observeWatchlist().first().map { it.animeId }.toSet() }.getOrDefault(emptySet())
 
+            val preferMalImages = prefs.catalogSource == CatalogSource.MAL
             runCatching {
                 dao.getRecentCachedAnimeDetails().forEach { entity ->
                     if (aniListClient.peekCachedDetail(entity.animeId) == null) {
-                        normalizeCachedDetailEntity(entity.animeId, entity)
+                        normalizeCachedDetailEntity(entity.animeId, entity, preferMalImages = preferMalImages)
                     }
                 }
             }
@@ -1471,16 +1557,20 @@ class AniLabRepository(context: Context) {
             val response = when {
                 isUseTestApiEnabled() -> testApiDataSource.getAnimeDetail(animeId)
                 isLiveNormalMode() -> {
-                    val cached = getCachedAnimeDetailFast(animeId)
+                    val preferMalImages = prefs.catalogSource == CatalogSource.MAL
+                    val isMixedMode = prefs.catalogSource == CatalogSource.MIXED
+                    val cached = getCachedAnimeDetailFast(animeId)?.let {
+                        applyCachedImagesToDetail(it, allowAniZipOverride = !preferMalImages)
+                    }
                     if (!forceRefresh && cached != null) {
                         downloadScope.launch {
                             val enriched = runCatching {
-                                aniListClient.enrichDetailInBackground(animeId, cached)
+                                aniListClient.enrichDetailInBackground(animeId, cached, preferMalImages = preferMalImages)
                             }.getOrNull()
                             if (enriched != null) {
-                                val mergedEnriched = mergeDetailPreservingCached(cached, enriched)
+                                val mergedEnriched = mergeDetailPreservingCached(cached, enriched, preferMalImages = preferMalImages)
                                 if (isAnimeDetailDifferent(cached, mergedEnriched)) {
-                                    persistDetailSafely(animeId, mergedEnriched)
+                                    persistDetailSafely(animeId, mergedEnriched, preferMalImages = preferMalImages)
                                     _liveDetailUpdates.tryEmit(animeId to mergedEnriched)
                                 }
                             }
@@ -1488,29 +1578,39 @@ class AniLabRepository(context: Context) {
                         return@safeApiCall cached
                     }
 
-                    val freshRaw = aniListClient.fetchAnimeDetail(
+                    // Fast MAL-first path in Mixed mode so Details opens immediately with MAL metadata
+                    // and the clicked anime's picture instead of blocking on AniList/ani.zip.
+                    val fastMal = if (isMixedMode && cached == null) {
+                        runCatching {
+                            aniListClient.fetchFastMalDetail(animeId, forceRefresh = forceRefresh)
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val freshRaw = fastMal ?: aniListClient.fetchAnimeDetail(
                         animeId = animeId,
                         forceRefresh = forceRefresh,
-                        preferMalPrimary = prefs.catalogSource == CatalogSource.MAL,
+                        preferMalPrimary = preferMalImages || isMixedMode,
+                        preferMalImages = preferMalImages,
                         skipSlowEnrichment = true
                     )
-                    val merged = mergeDetailPreservingCached(cached, freshRaw)
-                    recordDetailImages(animeId, merged.anime)
+                    val merged = mergeDetailPreservingCached(cached, freshRaw, preferMalImages = preferMalImages)
+                    recordDetailImages(animeId, merged.anime, allowAniZipPriority = !preferMalImages)
                     val changed = cached == null || isAnimeDetailDifferent(cached, merged)
                     if (changed) {
-                        persistDetailSafely(animeId, merged)
+                        persistDetailSafely(animeId, merged, preferMalImages = preferMalImages)
                     } else {
                         aniListClient.cacheDetail(animeId, merged)
                     }
                     downloadScope.launch {
                         val enrichedRaw = runCatching {
-                            aniListClient.enrichDetailInBackground(animeId, merged)
+                            aniListClient.enrichDetailInBackground(animeId, merged, preferMalImages = preferMalImages)
                         }.getOrNull()
                         if (enrichedRaw != null) {
-                            val mergedEnriched = mergeDetailPreservingCached(merged, enrichedRaw)
-                            recordDetailImages(animeId, mergedEnriched.anime)
+                            val mergedEnriched = mergeDetailPreservingCached(merged, enrichedRaw, preferMalImages = preferMalImages)
+                            recordDetailImages(animeId, mergedEnriched.anime, allowAniZipPriority = !preferMalImages)
                             if (isAnimeDetailDifferent(merged, mergedEnriched)) {
-                                persistDetailSafely(animeId, mergedEnriched)
+                                persistDetailSafely(animeId, mergedEnriched, preferMalImages = preferMalImages)
                                 _liveDetailUpdates.tryEmit(animeId to mergedEnriched)
                             }
                         }
@@ -1575,8 +1675,30 @@ class AniLabRepository(context: Context) {
         }
     }
 
+    fun resolveCommentAuthor(prefs: UserPreferences): String =
+        prefs.displayName.takeIf { it.isNotBlank() && !it.equals("Demo", ignoreCase = true) }
+            ?: prefs.anilistUsername.takeIf { it.isNotBlank() }
+            ?: prefs.malUsername.takeIf { it.isNotBlank() }
+            ?: "AniLab Viewer"
+
+    suspend fun ensureCommentUserId(): String = prefsRepo.ensureCommentUserId()
+
+    suspend fun setCommentsBackendUrl(url: String) {
+        prefsRepo.setCommentsBackendUrl(url)
+    }
+
     suspend fun getAnimeComments(animeId: String): Result<CommentsResponse> = safeApiCall {
         try {
+            val prefs = prefsRepo.preferencesFlow.first()
+            if (commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) {
+                val viewerId = prefsRepo.ensureCommentUserId()
+                val remote = commentsBackendClient.fetchComments(
+                    baseUrl = prefs.commentsBackendUrl,
+                    animeId = animeId,
+                    viewerId = viewerId
+                )
+                if (remote.isSuccess) return@safeApiCall remote.getOrThrow()
+            }
             when {
                 isUseTestApiEnabled() -> testApiDataSource.getDefaultComments(animeId)
                 isLiveNormalMode() -> CommentsResponse(animeId = animeId, totalCount = 0, comments = emptyList())
@@ -1585,6 +1707,67 @@ class AniLabRepository(context: Context) {
         } catch (_: Throwable) {
             CommentsResponse(animeId = animeId, totalCount = 0, comments = emptyList())
         }
+    }
+
+    suspend fun postAnimeComment(
+        animeId: String,
+        content: String,
+        gifUrl: String? = null,
+        parentCommentId: String? = null,
+        replyToAuthor: String? = null,
+        episodeTag: String? = null
+    ): Result<com.example.data.model.AnimeComment>? {
+        val prefs = prefsRepo.preferencesFlow.first()
+        if (!commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) return null
+        val userId = prefsRepo.ensureCommentUserId()
+        return commentsBackendClient.postComment(
+            baseUrl = prefs.commentsBackendUrl,
+            animeId = animeId,
+            userId = userId,
+            author = resolveCommentAuthor(prefs),
+            content = content,
+            gifUrl = gifUrl,
+            parentCommentId = parentCommentId,
+            replyToAuthor = replyToAuthor,
+            episodeTag = episodeTag
+        )
+    }
+
+    suspend fun toggleAnimeCommentLike(animeId: String, commentId: String): Result<Pair<Boolean, Int>>? {
+        val prefs = prefsRepo.preferencesFlow.first()
+        if (!commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) return null
+        val userId = prefsRepo.ensureCommentUserId()
+        return commentsBackendClient.toggleLike(prefs.commentsBackendUrl, animeId, commentId, userId)
+    }
+
+    suspend fun deleteAnimeComment(animeId: String, commentId: String): Result<Boolean>? {
+        val prefs = prefsRepo.preferencesFlow.first()
+        if (!commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) return null
+        val userId = prefsRepo.ensureCommentUserId()
+        return commentsBackendClient.deleteComment(prefs.commentsBackendUrl, animeId, commentId, userId)
+    }
+
+    suspend fun reportAnimeComment(animeId: String, commentId: String): Result<Boolean>? {
+        val prefs = prefsRepo.preferencesFlow.first()
+        if (!commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) return null
+        val userId = prefsRepo.ensureCommentUserId()
+        return commentsBackendClient.reportComment(prefs.commentsBackendUrl, animeId, commentId, userId)
+    }
+
+    suspend fun fetchSfwGifs(
+        category: String = "happy",
+        query: String = ""
+    ): com.example.data.remote.comments.GifFetchResult {
+        val prefs = prefsRepo.preferencesFlow.first()
+        return commentsBackendClient.fetchGifs(prefs.commentsBackendUrl, category, query)
+    }
+
+    suspend fun connectGlobalLiveChat(
+        onEvent: (com.example.data.remote.comments.LiveChatEvent) -> Unit
+    ): com.example.data.remote.comments.LiveChatConnection? {
+        val prefs = prefsRepo.preferencesFlow.first()
+        if (!commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) return null
+        return commentsBackendClient.connectLiveChat(prefs.commentsBackendUrl, onEvent)
     }
 
     suspend fun getNotifications(): Result<NotificationsResponse> = safeApiCall {
@@ -1601,26 +1784,32 @@ class AniLabRepository(context: Context) {
         if (!NetworkUtils.isOnline(appContext) || !isLiveNormalMode()) return@withContext null
         val previous = getCachedAnimeDetailFast(animeId)
         val prefs = prefsRepo.preferencesFlow.first()
+        val preferMalImages = prefs.catalogSource == CatalogSource.MAL
         val freshRaw = runCatching {
             aniListClient.fetchAnimeDetail(
                 animeId = animeId,
                 forceRefresh = true,
-                preferMalPrimary = prefs.catalogSource == CatalogSource.MAL,
+                preferMalPrimary = preferMalImages || prefs.catalogSource == CatalogSource.MIXED,
+                preferMalImages = preferMalImages,
                 skipSlowEnrichment = false
             )
         }.getOrNull() ?: return@withContext null
-        val merged = mergeDetailPreservingCached(previous, freshRaw)
+        val merged = mergeDetailPreservingCached(previous, freshRaw, preferMalImages = preferMalImages)
         if (previous == null || isAnimeDetailDifferent(previous, merged)) {
-            persistDetailSafely(animeId, merged)
+            persistDetailSafely(animeId, merged, preferMalImages = preferMalImages)
             _liveDetailUpdates.tryEmit(animeId to merged)
         }
         merged
     }
 
-    private suspend fun persistDetailSafely(animeId: String, detailResp: AnimeDetailResponse) {
+    private suspend fun persistDetailSafely(
+        animeId: String,
+        detailResp: AnimeDetailResponse,
+        preferMalImages: Boolean = false
+    ) {
         runCatching {
-            recordDetailImages(animeId, detailResp.anime)
-            val finalResp = applyCachedImagesToDetail(detailResp)
+            recordDetailImages(animeId, detailResp.anime, allowAniZipPriority = !preferMalImages)
+            val finalResp = applyCachedImagesToDetail(detailResp, allowAniZipOverride = !preferMalImages)
             AniListMapper.updateSummary(finalResp.anime.toSummary())
             aniListClient.cacheDetail(animeId, finalResp)
             streamAggregator.invalidateAnime(animeId)

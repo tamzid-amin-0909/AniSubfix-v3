@@ -7,6 +7,8 @@ import android.os.Build
 import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.intercept.Interceptor
 import coil.memory.MemoryCache
@@ -150,6 +152,11 @@ class AniLabApplication : Application(), ImageLoaderFactory {
             .okHttpClient(imageOkHttp)
             .components {
                 add(AniLabImagePerfInterceptor(this@AniLabApplication))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(ImageDecoderDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
             }
             .bitmapFactoryMaxParallelism(2)
             .fetcherDispatcher(Dispatchers.IO.limitedParallelism(4))
