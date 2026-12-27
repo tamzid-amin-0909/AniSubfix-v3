@@ -6,8 +6,7 @@ compatibility_date = "2025-01-15"
 [[d1_databases]]
 binding = "DB"
 database_name = "anilab_comments"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
-
+database_id = "cd2100f8-1fc2-4f75-9c57-322be13a4c5c"
 # SQLite-backed Durable Object for ultra-low-request WebSocket live chat
 [[durable_objects.bindings]]
 name = "LIVE_CHAT_ROOM"
