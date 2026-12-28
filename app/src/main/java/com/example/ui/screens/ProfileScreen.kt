@@ -100,6 +100,8 @@ fun ProfileScreen(
     ) {
     when (destination) {
         ProfileDestination.EDIT_PROFILE -> {
+            val defaultAvatars by viewModel.defaultAvatars.collectAsStateWithLifecycle()
+            val isLoadingAvatars by viewModel.isLoadingAvatars.collectAsStateWithLifecycle()
             EditProfileSubScreen(
                 prefs = prefs,
                 onBack = { destination = ProfileDestination.MAIN },
@@ -107,7 +109,11 @@ fun ProfileScreen(
                 onDefaultAudioChange = viewModel::setDefaultAudio,
                 onDefaultQualityChange = viewModel::setDefaultQuality,
                 onAutoPlayChange = viewModel::setAutoPlayNext,
-                onSkipIntroChange = viewModel::setSkipIntro
+                onSkipIntroChange = viewModel::setSkipIntro,
+                defaultAvatars = defaultAvatars,
+                isLoadingAvatars = isLoadingAvatars,
+                onLoadDefaultAvatars = viewModel::loadDefaultProfileAvatars,
+                onSelectCharacterAvatar = viewModel::selectCharacterProfileAvatar
             )
             return@LiquidScreenMorphContainer
         }
@@ -282,7 +288,8 @@ fun ProfileScreen(
             ) {
                 ProfileAvatarCircle(
                     avatarIndex = prefs.avatarIndex,
-                    sizeDp = 100
+                    sizeDp = 100,
+                    avatarUrl = prefs.commentAvatarUrl
                 )
                 Spacer(modifier = Modifier.width(24.dp))
                 Column(modifier = Modifier.weight(1f)) {

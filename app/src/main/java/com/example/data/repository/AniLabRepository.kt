@@ -208,6 +208,8 @@ class AniLabRepository(context: Context) {
     private val gateMutex = Mutex()
     private val _remoteGateState = MutableStateFlow<RemoteGateResult?>(null)
     val remoteGateState: StateFlow<RemoteGateResult?> = _remoteGateState.asStateFlow()
+    private val _isGifAllow = MutableStateFlow(true)
+    val isGifAllow: StateFlow<Boolean> = _isGifAllow.asStateFlow()
 
     val commentsBackendClient = com.example.data.remote.comments.CommentsBackendClient()
 
@@ -730,6 +732,7 @@ class AniLabRepository(context: Context) {
                         prefsRepo.applyRemoteRelatedLayoutIfNotUserSet(remoteLayout)
                     }
                 }
+                _isGifAllow.value = cfg.isGifAllow ?: true
             }
             is RemoteGateResult.Blocked -> {
                 cachedNormalHomeFeed = null
@@ -1652,12 +1655,16 @@ class AniLabRepository(context: Context) {
         }
     }
 
-    fun resolveCommentAuthor(prefs: UserPreferences): String =
-        prefs.commentAvatarName.takeIf { it.isNotBlank() }
-            ?: prefs.displayName.takeIf { it.isNotBlank() && !it.equals("Demo", ignoreCase = true) }
+    fun resolveCommentAuthor(prefs: UserPreferences): String {
+        val profileName = prefs.displayName.trim()
+        if (profileName.isNotBlank() && !profileName.equals("Demo", ignoreCase = true)) {
+            return profileName.take(13)
+        }
+        return prefs.commentAvatarName.takeIf { it.isNotBlank() }
             ?: prefs.anilistUsername.takeIf { it.isNotBlank() }
             ?: prefs.malUsername.takeIf { it.isNotBlank() }
-            ?: "AniLab Viewer"
+            ?: profileName.ifBlank { "AniLab Viewer" }
+    }
 
     suspend fun ensureCommentUserId(): String = prefsRepo.ensureCommentUserId()
 
@@ -1669,13 +1676,17 @@ class AniLabRepository(context: Context) {
         prefsRepo.setCommentCharacterAvatar(name, malImageUrl)
     }
 
+    suspend fun fetchDefaultProfileAvatars(): List<com.example.data.model.MalCharacterItem> =
+        commentsBackendClient.fetchDefaultProfileAvatars()
+
     suspend fun fetchMalCharacters(
         malId: Int?,
-        fallbackTitle: String = ""
+        fallbackTitle: String = "",
+        anilistId: Int? = null
     ): List<com.example.data.model.MalCharacterItem> =
-        commentsBackendClient.fetchMalCharacters(malId, fallbackTitle)
+        commentsBackendClient.fetchMalCharacters(malId, fallbackTitle, anilistId)
 
-    suspend fun getAnimeComments(animeId: String): Result<CommentsResponse> = safeApiCall {
+    suspend fun getAnimeComments(animeId: String, forceRefresh: Boolean = false): Result<CommentsResponse> = safeApiCall {
         try {
             val prefs = prefsRepo.preferencesFlow.first()
             if (commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) {
@@ -1683,7 +1694,8 @@ class AniLabRepository(context: Context) {
                 val remote = commentsBackendClient.fetchComments(
                     baseUrl = prefs.commentsBackendUrl,
                     animeId = animeId,
-                    viewerId = viewerId
+                    viewerId = viewerId,
+                    forceRefresh = forceRefresh
                 )
                 if (remote.isSuccess) return@safeApiCall remote.getOrThrow()
             }
@@ -1726,6 +1738,7 @@ class AniLabRepository(context: Context) {
         val prefs = prefsRepo.preferencesFlow.first()
         if (!commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) return null
         val userId = prefsRepo.ensureCommentUserId()
+        commentsBackendClient.invalidateCommentsCache(animeId)
         return commentsBackendClient.toggleLike(prefs.commentsBackendUrl, animeId, commentId, userId)
     }
 
@@ -1733,6 +1746,7 @@ class AniLabRepository(context: Context) {
         val prefs = prefsRepo.preferencesFlow.first()
         if (!commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) return null
         val userId = prefsRepo.ensureCommentUserId()
+        commentsBackendClient.invalidateCommentsCache(animeId)
         return commentsBackendClient.deleteComment(prefs.commentsBackendUrl, animeId, commentId, userId)
     }
 

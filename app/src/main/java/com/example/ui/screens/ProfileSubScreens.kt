@@ -55,13 +55,24 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import coil.compose.AsyncImage
+import com.example.data.local.ProfileNameValidator
+import com.example.data.model.MalCharacterItem
+import com.example.data.remote.comments.ProfanityFilter
+import com.example.data.remote.comments.SafeGifFilter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -139,20 +150,34 @@ val AniLabAvatarKeys = listOf(
 fun ProfileAvatarCircle(
     avatarIndex: Int,
     sizeDp: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    avatarUrl: String = ""
 ) {
-    val key = AniLabAvatarKeys.getOrElse(avatarIndex.coerceIn(0, AniLabAvatarKeys.lastIndex)) { "poster_solo" }
-    AsyncDrawableImage(
-        drawableResId = PosterResolver.resolveDrawable(key),
-        contentDescription = "Profile avatar",
-        modifier = modifier
-            .size(sizeDp.dp)
-            .clip(CircleShape)
-            .background(AniLabDialog),
-        targetWidthPx = 200,
-        targetHeightPx = 200,
-        contentScale = ContentScale.Crop
-    )
+    val safeUrl = avatarUrl.takeIf { SafeGifFilter.isSafeMalAvatarUrl(it) }
+    if (safeUrl != null) {
+        AsyncImage(
+            model = safeUrl,
+            contentDescription = "Profile avatar",
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .size(sizeDp.dp)
+                .clip(CircleShape)
+                .background(AniLabDialog)
+        )
+    } else {
+        val key = AniLabAvatarKeys.getOrElse(avatarIndex.coerceIn(0, AniLabAvatarKeys.lastIndex)) { "poster_solo" }
+        AsyncDrawableImage(
+            drawableResId = PosterResolver.resolveDrawable(key),
+            contentDescription = "Profile avatar",
+            modifier = modifier
+                .size(sizeDp.dp)
+                .clip(CircleShape)
+                .background(AniLabDialog),
+            targetWidthPx = 200,
+            targetHeightPx = 200,
+            contentScale = ContentScale.Crop
+        )
+    }
 }
 
 @Composable
@@ -204,10 +229,18 @@ fun EditProfileSubScreen(
     onDefaultAudioChange: (AudioType) -> Unit,
     onDefaultQualityChange: (VideoQuality) -> Unit,
     onAutoPlayChange: (Boolean) -> Unit,
-    onSkipIntroChange: (Boolean) -> Unit
+    onSkipIntroChange: (Boolean) -> Unit,
+    defaultAvatars: List<MalCharacterItem> = emptyList(),
+    isLoadingAvatars: Boolean = false,
+    onLoadDefaultAvatars: () -> Unit = {},
+    onSelectCharacterAvatar: (MalCharacterItem) -> Unit = {}
 ) {
-    var displayName by remember(prefs.displayName) { mutableStateOf(prefs.displayName) }
+    var displayName by remember(prefs.displayName) {
+        mutableStateOf(ProfileNameValidator.sanitizeInput(prefs.displayName).ifBlank { "Demo" })
+    }
+    var nameError by remember { mutableStateOf<String?>(null) }
     var selectedAvatar by remember(prefs.avatarIndex) { mutableIntStateOf(prefs.avatarIndex) }
+    var selectedAvatarUrl by remember(prefs.commentAvatarUrl) { mutableStateOf(prefs.commentAvatarUrl) }
     var selectingAvatar by remember { mutableStateOf(false) }
 
     BackHandler {
@@ -215,6 +248,17 @@ fun EditProfileSubScreen(
     }
 
     if (selectingAvatar) {
+        LaunchedEffect(Unit) { onLoadDefaultAvatars() }
+        val shimmerTransition = rememberInfiniteTransition(label = "profile_avatar_shimmer")
+        val shimmerAlpha by shimmerTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.78f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(750),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "profile_avatar_shimmer_alpha"
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -226,33 +270,120 @@ fun EditProfileSubScreen(
                 onBack = { selectingAvatar = false },
                 backTestTag = "select_avatar_back"
             )
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                contentPadding = PaddingValues(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                items(AniLabAvatarKeys.size) { index ->
-                    val isSelected = selectedAvatar == index
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clip(CircleShape)
-                            .then(
-                                if (isSelected) Modifier.border(3.dp, AniLabRed, CircleShape)
-                                else Modifier
+            Text(
+                text = "Demon Slayer • One Piece • Jujutsu Kaisen • Naruto",
+                fontSize = 11.sp,
+                color = AniLabTextSecondary,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+            )
+            if (isLoadingAvatars && defaultAvatars.isEmpty()) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(12) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .aspectRatio(1f)
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.14f * shimmerAlpha))
                             )
-                            .clickable {
-                                selectedAvatar = index
-                                selectingAvatar = false
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ProfileAvatarCircle(
-                            avatarIndex = index,
-                            sizeDp = 100,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.75f)
+                                    .height(9.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = 0.12f * shimmerAlpha))
+                            )
+                        }
+                    }
+                }
+            } else if (defaultAvatars.isNotEmpty()) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(defaultAvatars.size) { index ->
+                        val character = defaultAvatars[index]
+                        val isSelected = selectedAvatarUrl == character.imageUrl
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    selectedAvatarUrl = character.imageUrl
+                                    onSelectCharacterAvatar(character)
+                                    selectingAvatar = false
+                                }
+                                .testTag("profile_default_avatar_${character.id}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .aspectRatio(1f)
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (isSelected) Modifier.border(3.dp, AniLabRed, CircleShape)
+                                        else Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                                    )
+                            ) {
+                                AsyncImage(
+                                    model = character.imageUrl,
+                                    contentDescription = character.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = character.name,
+                                fontSize = 11.sp,
+                                color = if (isSelected) Color.White else AniLabTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(AniLabAvatarKeys.size) { index ->
+                        val isSelected = selectedAvatarUrl.isBlank() && selectedAvatar == index
+                        Box(
+                            modifier = Modifier
+                                .aspectRatio(1f)
+                                .clip(CircleShape)
+                                .then(
+                                    if (isSelected) Modifier.border(3.dp, AniLabRed, CircleShape)
+                                    else Modifier
+                                )
+                                .clickable {
+                                    selectedAvatar = index
+                                    selectingAvatar = false
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ProfileAvatarCircle(
+                                avatarIndex = index,
+                                sizeDp = 100,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
             }
@@ -292,6 +423,7 @@ fun EditProfileSubScreen(
                 ProfileAvatarCircle(
                     avatarIndex = selectedAvatar,
                     sizeDp = 140,
+                    avatarUrl = selectedAvatarUrl,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -314,13 +446,17 @@ fun EditProfileSubScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // #editDisplayName (60dp rounded input)
+            // #editDisplayName (60dp rounded input — max 13 chars, A-Z a-z 0-9 -)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(60.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(AniLabCard)
+                    .then(
+                        if (nameError != null) Modifier.border(1.dp, AniLabRed, RoundedCornerShape(14.dp))
+                        else Modifier
+                    )
                     .padding(horizontal = 20.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
@@ -329,7 +465,10 @@ fun EditProfileSubScreen(
                 }
                 BasicTextField(
                     value = displayName,
-                    onValueChange = { displayName = it },
+                    onValueChange = { raw ->
+                        displayName = ProfileNameValidator.sanitizeInput(raw)
+                        nameError = null
+                    },
                     singleLine = true,
                     cursorBrush = SolidColor(AniLabRed),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
@@ -339,6 +478,22 @@ fun EditProfileSubScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("edit_display_name_input")
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = nameError ?: "Letters (A-Z, a-z), numbers & dash (-) only",
+                    fontSize = 11.sp,
+                    color = if (nameError != null) AniLabRed else AniLabTextMuted
+                )
+                Text(
+                    text = "${displayName.length}/${ProfileNameValidator.MAX_LENGTH}",
+                    fontSize = 11.sp,
+                    color = AniLabTextMuted
                 )
             }
 
@@ -456,8 +611,15 @@ fun EditProfileSubScreen(
         // #buttonUpdate 58dp RedButton
         Button(
             onClick = {
-                onSaveProfile(displayName.ifBlank { prefs.displayName }, selectedAvatar)
-                onBack()
+                val cleaned = ProfileNameValidator.sanitizeInput(displayName)
+                when {
+                    cleaned.isBlank() -> nameError = "Enter a valid name (A-Z, a-z, 0-9, -)."
+                    ProfanityFilter.containsProfanity(cleaned) -> nameError = "Please choose a respectful name."
+                    else -> {
+                        onSaveProfile(cleaned, selectedAvatar)
+                        onBack()
+                    }
+                }
             },
             colors = ButtonDefaults.buttonColors(containerColor = AniLabRed, contentColor = Color.White),
             shape = RoundedCornerShape(100.dp),

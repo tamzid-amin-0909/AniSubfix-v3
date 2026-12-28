@@ -30,6 +30,7 @@ data class UpdaterConfigResponse(
     val openForAll: Boolean? = null,
     val testUrl: String? = null,
     val morelikethis: String? = null,
+    val isGifAllow: Boolean? = null,
     val android: UpdaterAndroidConfig? = null
 ) {
     fun hasValidSchema(): Boolean = isTest != null && openForAll != null

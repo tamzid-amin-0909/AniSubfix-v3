@@ -22,8 +22,10 @@ import com.example.data.model.SharedAnimeCard
 import com.example.data.model.StreamDownloadOptions
 import com.example.data.model.VideoQuality
 import com.example.data.model.WatchlistStatus
+import com.example.data.remote.comments.AniListCharacterCache
 import com.example.data.remote.comments.LiveChatConnection
 import com.example.data.remote.comments.LiveChatEvent
+import com.example.data.remote.comments.ProfanityFilter
 import com.example.data.remote.comments.SafeGifFilter
 import com.example.data.repository.AniLabRepository
 import com.example.ui.components.CommentTabMode
@@ -66,7 +68,8 @@ data class CommentsExtrasState(
     val characters: List<MalCharacterItem> = emptyList(),
     val isCharactersLoading: Boolean = false,
     val selectedAvatarUrl: String = "",
-    val selectedAvatarName: String = ""
+    val selectedAvatarName: String = "",
+    val isGifAllow: Boolean = true
 )
 
 @Immutable
@@ -175,6 +178,9 @@ class DetailViewModel(
     private var liveChatConnection: LiveChatConnection? = null
     private var gifFetchJob: Job? = null
     private var charactersLoadedForKey: String? = null
+    private var charactersJob: Job? = null
+    private var animeCommentsLoaded = false
+    private var animeCommentsLoading = false
     private val _downloadOptions = MutableStateFlow(StreamDownloadOptions())
     val downloadOptions: StateFlow<StreamDownloadOptions> = _downloadOptions
 
@@ -327,6 +333,11 @@ class DetailViewModel(
     init {
         loadDetail()
         viewModelScope.launch {
+            repository.isGifAllow.collect { allowed ->
+                commentsExtrasState.update { it.copy(isGifAllow = allowed) }
+            }
+        }
+        viewModelScope.launch {
             repository.liveDetailUpdates.collect { (updatedId, enriched) ->
                 if (updatedId == animeId || enriched.anime.id == animeId) {
                     val currentPayload = detailFetchState.value.result?.getOrNull()
@@ -374,13 +385,6 @@ class DetailViewModel(
                 commentsExtrasState.update {
                     it.copy(isBackendConfigured = configured, currentUserId = uid)
                 }
-                repository.getAnimeComments(animeId).onSuccess { resp ->
-                    commentsState.value = resp.comments
-                    likedCommentIdsState.value = resp.likedCommentIds.toSet()
-                    commentsExtrasState.update {
-                        it.copy(totalCommentsCount = maxOf(resp.totalCount, resp.comments.size))
-                    }
-                }
             }
 
             val detail = repository.getAnimeDetail(
@@ -414,23 +418,61 @@ class DetailViewModel(
         }
     }
 
+    private fun resolveAniListId(): Int? = when {
+        animeId.startsWith("al_") -> animeId.removePrefix("al_").toIntOrNull()
+        animeId.startsWith("anilist_") -> animeId.removePrefix("anilist_").toIntOrNull()
+        animeId.startsWith("mal_") -> null
+        else -> animeId.toIntOrNull()
+    }?.takeIf { it > 0 }
+
     private fun loadMalCharactersIfNeeded(malId: Int?, title: String) {
-        val key = "${malId ?: 0}_${title.trim()}"
+        val anilistId = resolveAniListId()
+        val cached = AniListCharacterCache.peek(malId = malId, anilistId = anilistId, title = title)
+        if (!cached.isNullOrEmpty()) {
+            val key = "${malId ?: 0}_${anilistId ?: 0}_${title.trim()}"
+            charactersLoadedForKey = key
+            commentsExtrasState.update { it.copy(characters = cached, isCharactersLoading = false) }
+            return
+        }
+        val key = "${malId ?: 0}_${anilistId ?: 0}_${title.trim()}"
         if (charactersLoadedForKey == key) return
-        if ((malId == null || malId <= 0) && title.isBlank()) return
+        if ((malId == null || malId <= 0) && anilistId == null && title.isBlank()) return
         charactersLoadedForKey = key
-        viewModelScope.launch {
+        charactersJob?.cancel()
+        charactersJob = viewModelScope.launch {
             commentsExtrasState.update { it.copy(isCharactersLoading = true) }
-            val list = repository.fetchMalCharacters(malId, title)
-            if (list.isEmpty()) {
-                // Allow retry if a better malId arrives or user re-enters Details
-                if (charactersLoadedForKey == key) charactersLoadedForKey = null
+            val list = repository.fetchMalCharacters(
+                malId = malId,
+                fallbackTitle = title,
+                anilistId = anilistId
+            )
+            if (list.isEmpty() && charactersLoadedForKey == key) {
+                charactersLoadedForKey = null
             }
             commentsExtrasState.update {
                 it.copy(
                     characters = list.ifEmpty { it.characters },
                     isCharactersLoading = false
                 )
+            }
+        }
+    }
+
+    private fun loadAnimeCommentsIfNeeded() {
+        if (animeCommentsLoaded || animeCommentsLoading) return
+        animeCommentsLoading = true
+        viewModelScope.launch {
+            try {
+                repository.getAnimeComments(animeId).onSuccess { resp ->
+                    animeCommentsLoaded = true
+                    commentsState.value = resp.comments
+                    likedCommentIdsState.value = resp.likedCommentIds.toSet()
+                    commentsExtrasState.update {
+                        it.copy(totalCommentsCount = maxOf(resp.totalCount, resp.comments.size))
+                    }
+                }
+            } finally {
+                animeCommentsLoading = false
             }
         }
     }
@@ -451,12 +493,16 @@ class DetailViewModel(
         commentsExtrasState.update { it.copy(commentMode = mode, statusError = null) }
         if (mode == CommentTabMode.LIVE) {
             ensureLiveChatConnected()
+        } else {
+            loadAnimeCommentsIfNeeded()
         }
     }
 
     fun onCommentsTabOpened() {
         if (commentsExtrasState.value.commentMode == CommentTabMode.LIVE) {
             ensureLiveChatConnected()
+        } else {
+            loadAnimeCommentsIfNeeded()
         }
     }
 
@@ -507,9 +553,12 @@ class DetailViewModel(
                         }
                     }
                     is LiveChatEvent.Deleted -> {
+                        val toRemove = (event.deletedIds + event.messageId).toSet()
                         commentsExtrasState.update { state ->
                             state.copy(
-                                liveMessages = state.liveMessages.filterNot { it.id == event.messageId }
+                                liveMessages = state.liveMessages.filterNot { it.id in toRemove },
+                                ownLiveIds = state.ownLiveIds - toRemove,
+                                likedLiveIds = state.likedLiveIds - toRemove
                             )
                         }
                     }
@@ -535,6 +584,10 @@ class DetailViewModel(
         val safeGif = gifUrl?.takeIf { SafeGifFilter.isSafeGifUrl(it) }
         if (!gifUrl.isNullOrBlank() && safeGif == null) {
             commentsExtrasState.update { it.copy(statusError = "Only SFW GIFs from approved providers are allowed.") }
+            return
+        }
+        if (clean.isNotEmpty() && ProfanityFilter.containsProfanity(clean)) {
+            commentsExtrasState.update { it.copy(statusError = "Please keep chat respectful — profanity is not allowed.") }
             return
         }
         if (clean.isEmpty() && safeGif == null) return
@@ -619,16 +672,32 @@ class DetailViewModel(
 
     fun deleteLiveMessage(messageId: String) {
         commentsExtrasState.update { state ->
+            val toRemove = collectLiveDescendantIds(state.liveMessages, messageId)
             state.copy(
-                liveMessages = state.liveMessages.filterNot { it.id == messageId },
-                ownLiveIds = state.ownLiveIds - messageId,
-                likedLiveIds = state.likedLiveIds - messageId
+                liveMessages = state.liveMessages.filterNot { it.id in toRemove },
+                ownLiveIds = state.ownLiveIds - toRemove,
+                likedLiveIds = state.likedLiveIds - toRemove
             )
         }
         viewModelScope.launch {
             val uid = repository.ensureCommentUserId()
             liveChatConnection?.deleteMessage(uid, messageId)
         }
+    }
+
+    private fun collectLiveDescendantIds(messages: List<LiveChatMessage>, rootId: String): Set<String> {
+        val toDelete = linkedSetOf(rootId)
+        val queue = ArrayDeque<String>()
+        queue.add(rootId)
+        while (queue.isNotEmpty()) {
+            val parentId = queue.removeFirst()
+            for (msg in messages) {
+                if (msg.replyToId == parentId && toDelete.add(msg.id)) {
+                    queue.add(msg.id)
+                }
+            }
+        }
+        return toDelete
     }
 
     fun loadGifs(category: String = commentsExtrasState.value.gifPicker.selectedCategory, query: String = "") {
@@ -667,6 +736,10 @@ class DetailViewModel(
         val safeGif = gifUrl?.takeIf { SafeGifFilter.isSafeGifUrl(it) }
         if (!gifUrl.isNullOrBlank() && safeGif == null) {
             commentsExtrasState.update { it.copy(statusError = "Only SFW GIFs from approved providers are allowed.") }
+            return
+        }
+        if (clean.isNotEmpty() && ProfanityFilter.containsProfanity(clean)) {
+            commentsExtrasState.update { it.copy(statusError = "Please keep chat respectful — profanity is not allowed.") }
             return
         }
         if (clean.isEmpty() && safeGif == null) return
@@ -829,9 +902,18 @@ class DetailViewModel(
             target.author == "You" ||
             (uid.isNotBlank() && target.userId == uid)
         if (!isOwn) return
+        val replyIds = target.replies.map { it.id }.toSet()
+        val removedCount = 1 + replyIds.size
         commentsState.update { list -> list.filterNot { it.id == commentId } }
         ownCommentIdsState.update { it - commentId }
         likedCommentIdsState.update { it - commentId }
+        commentsExtrasState.update {
+            it.copy(
+                ownReplyIds = it.ownReplyIds - replyIds,
+                likedReplyIds = it.likedReplyIds - replyIds,
+                totalCommentsCount = (it.totalCommentsCount - removedCount).coerceAtLeast(0)
+            )
+        }
         viewModelScope.launch {
             repository.deleteAnimeComment(animeId, commentId)
         }
@@ -846,7 +928,11 @@ class DetailViewModel(
             }
         }
         commentsExtrasState.update {
-            it.copy(ownReplyIds = it.ownReplyIds - replyId, likedReplyIds = it.likedReplyIds - replyId)
+            it.copy(
+                ownReplyIds = it.ownReplyIds - replyId,
+                likedReplyIds = it.likedReplyIds - replyId,
+                totalCommentsCount = (it.totalCommentsCount - 1).coerceAtLeast(0)
+            )
         }
         viewModelScope.launch {
             repository.deleteAnimeComment(animeId, replyId)

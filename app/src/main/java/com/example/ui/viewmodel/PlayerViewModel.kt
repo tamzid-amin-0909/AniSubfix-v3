@@ -17,6 +17,7 @@ import com.example.data.model.VideoAspectMode
 import com.example.data.model.VideoQuality
 import com.example.data.remote.comments.LiveChatConnection
 import com.example.data.remote.comments.LiveChatEvent
+import com.example.data.remote.comments.ProfanityFilter
 import com.example.data.remote.comments.SafeGifFilter
 import com.example.data.repository.AniLabRepository
 import com.example.ui.components.CommentTabMode
@@ -788,6 +789,8 @@ class PlayerViewModel(
     private var subtitleValidationJob: Job? = null
     private var liveChatConnection: LiveChatConnection? = null
     private var gifFetchJob: Job? = null
+    private var animeCommentsLoaded = false
+    private var animeCommentsLoading = false
     private var validatedEpisodeNum: Int = -1
     private var validatedCandidateUrls: Set<String> = emptySet()
     private var lastSavedPosition = -1
@@ -798,6 +801,13 @@ class PlayerViewModel(
     private var preferredSessionAudio: AudioType? = null
 
     init {
+        viewModelScope.launch {
+            repository.isGifAllow.collect { allowed ->
+                _uiState.update {
+                    it.copy(commentsExtras = it.commentsExtras.copy(isGifAllow = allowed))
+                }
+            }
+        }
         viewModelScope.launch {
             repository.preferencesFlow.collect { prefs ->
                 _uiState.update {
@@ -1092,25 +1102,6 @@ class PlayerViewModel(
                                         currentUserId = uid,
                                         selectedAvatarUrl = commentPrefs.commentAvatarUrl,
                                         selectedAvatarName = commentPrefs.commentAvatarName
-                                    )
-                                )
-                            }
-                            val resp = repository.getAnimeComments(animeId).getOrNull()
-                            val loadedComments = resp?.comments.orEmpty()
-                            _uiState.update { cur ->
-                                cur.copy(
-                                    comments = if (cur.comments.isEmpty()) loadedComments else cur.comments,
-                                    likedCommentIds = if (cur.likedCommentIds.isEmpty()) {
-                                        resp?.likedCommentIds?.toSet().orEmpty()
-                                    } else {
-                                        cur.likedCommentIds
-                                    },
-                                    commentsExtras = cur.commentsExtras.copy(
-                                        totalCommentsCount = maxOf(
-                                            resp?.totalCount ?: 0,
-                                            loadedComments.size,
-                                            cur.comments.size
-                                        )
                                     )
                                 )
                             }
@@ -2304,12 +2295,43 @@ class PlayerViewModel(
         }
     }
 
+    private fun loadAnimeCommentsIfNeeded() {
+        if (animeCommentsLoaded || animeCommentsLoading) return
+        animeCommentsLoading = true
+        viewModelScope.launch {
+            try {
+                val resp = repository.getAnimeComments(animeId).getOrNull()
+                if (resp != null) {
+                    animeCommentsLoaded = true
+                    val loadedComments = resp.comments
+                    _uiState.update { cur ->
+                        cur.copy(
+                            comments = if (cur.comments.isEmpty()) loadedComments else cur.comments,
+                            likedCommentIds = if (cur.likedCommentIds.isEmpty()) {
+                                resp.likedCommentIds.toSet()
+                            } else {
+                                cur.likedCommentIds
+                            },
+                            commentsExtras = cur.commentsExtras.copy(
+                                totalCommentsCount = maxOf(resp.totalCount, loadedComments.size, cur.comments.size)
+                            )
+                        )
+                    }
+                }
+            } finally {
+                animeCommentsLoading = false
+            }
+        }
+    }
+
     fun switchCommentMode(mode: CommentTabMode) {
         _uiState.update {
             it.copy(commentsExtras = it.commentsExtras.copy(commentMode = mode, statusError = null))
         }
         if (mode == CommentTabMode.LIVE) {
             ensureLiveChatConnected()
+        } else {
+            loadAnimeCommentsIfNeeded()
         }
     }
 
@@ -2330,6 +2352,8 @@ class PlayerViewModel(
             }
             if (_uiState.value.commentsExtras.commentMode == CommentTabMode.LIVE) {
                 ensureLiveChatConnected()
+            } else {
+                loadAnimeCommentsIfNeeded()
             }
         }
     }
@@ -2398,10 +2422,13 @@ class PlayerViewModel(
                         }
                     }
                     is LiveChatEvent.Deleted -> {
+                        val toRemove = (event.deletedIds + event.messageId).toSet()
                         _uiState.update { cur ->
                             cur.copy(
                                 commentsExtras = cur.commentsExtras.copy(
-                                    liveMessages = cur.commentsExtras.liveMessages.filterNot { it.id == event.messageId }
+                                    liveMessages = cur.commentsExtras.liveMessages.filterNot { it.id in toRemove },
+                                    ownLiveIds = cur.commentsExtras.ownLiveIds - toRemove,
+                                    likedLiveIds = cur.commentsExtras.likedLiveIds - toRemove
                                 )
                             )
                         }
@@ -2433,6 +2460,12 @@ class PlayerViewModel(
         if (!gifUrl.isNullOrBlank() && safeGif == null) {
             _uiState.update {
                 it.copy(commentsExtras = it.commentsExtras.copy(statusError = "Only safe GIFs are allowed."))
+            }
+            return
+        }
+        if (clean.isNotEmpty() && ProfanityFilter.containsProfanity(clean)) {
+            _uiState.update {
+                it.copy(commentsExtras = it.commentsExtras.copy(statusError = "Please keep chat respectful — profanity is not allowed."))
             }
             return
         }
@@ -2526,11 +2559,12 @@ class PlayerViewModel(
     fun deleteLiveMessage(messageId: String) {
         _uiState.update { cur ->
             val extras = cur.commentsExtras
+            val toRemove = collectLiveDescendantIds(extras.liveMessages, messageId)
             cur.copy(
                 commentsExtras = extras.copy(
-                    liveMessages = extras.liveMessages.filterNot { it.id == messageId },
-                    ownLiveIds = extras.ownLiveIds - messageId,
-                    likedLiveIds = extras.likedLiveIds - messageId
+                    liveMessages = extras.liveMessages.filterNot { it.id in toRemove },
+                    ownLiveIds = extras.ownLiveIds - toRemove,
+                    likedLiveIds = extras.likedLiveIds - toRemove
                 )
             )
         }
@@ -2538,6 +2572,21 @@ class PlayerViewModel(
             val uid = repository.ensureCommentUserId()
             liveChatConnection?.deleteMessage(uid, messageId)
         }
+    }
+
+    private fun collectLiveDescendantIds(messages: List<LiveChatMessage>, rootId: String): Set<String> {
+        val toDelete = linkedSetOf(rootId)
+        val queue = ArrayDeque<String>()
+        queue.add(rootId)
+        while (queue.isNotEmpty()) {
+            val parentId = queue.removeFirst()
+            for (msg in messages) {
+                if (msg.replyToId == parentId && toDelete.add(msg.id)) {
+                    queue.add(msg.id)
+                }
+            }
+        }
+        return toDelete
     }
 
     fun loadGifs(query: String = "") {
@@ -2580,6 +2629,12 @@ class PlayerViewModel(
             }
             return
         }
+        if (clean.isNotEmpty() && ProfanityFilter.containsProfanity(clean)) {
+            _uiState.update {
+                it.copy(commentsExtras = it.commentsExtras.copy(statusError = "Please keep chat respectful — profanity is not allowed."))
+            }
+            return
+        }
         if (clean.isEmpty() && safeGif == null) return
         val episodeTag = "Ep ${_uiState.value.currentEpisodeNumber}"
         viewModelScope.launch {
@@ -2596,42 +2651,52 @@ class PlayerViewModel(
                 replyToAuthor = replyToAuthor,
                 episodeTag = episodeTag
             )
-            if (remote != null && remote.isSuccess) {
-                val posted = remote.getOrThrow()
-                if (parentCommentId == null) {
-                    _uiState.update { cur ->
-                        cur.copy(
-                            comments = listOf(posted) + cur.comments,
-                            ownCommentIds = cur.ownCommentIds + posted.id,
-                            commentsExtras = cur.commentsExtras.copy(
-                                statusError = null,
-                                totalCommentsCount = cur.commentsExtras.totalCommentsCount + 1
+            if (remote != null) {
+                if (remote.isSuccess) {
+                    val posted = remote.getOrThrow()
+                    if (parentCommentId == null) {
+                        _uiState.update { cur ->
+                            cur.copy(
+                                comments = listOf(posted) + cur.comments,
+                                ownCommentIds = cur.ownCommentIds + posted.id,
+                                commentsExtras = cur.commentsExtras.copy(
+                                    statusError = null,
+                                    totalCommentsCount = cur.commentsExtras.totalCommentsCount + 1
+                                )
                             )
+                        }
+                    } else {
+                        val replyObj = CommentReply(
+                            id = posted.id,
+                            author = posted.author,
+                            avatarInitials = posted.avatarInitials,
+                            content = posted.content,
+                            timeAgo = posted.timeAgo,
+                            likes = 0,
+                            gifUrl = posted.gifUrl,
+                            replyToAuthor = replyToAuthor,
+                            userId = posted.userId,
+                            createdAtMs = posted.createdAtMs,
+                            avatarUrl = posted.avatarUrl
                         )
+                        _uiState.update { cur ->
+                            cur.copy(
+                                ownReplyIds = cur.ownReplyIds + replyObj.id,
+                                comments = cur.comments.map { c ->
+                                    if (c.id == parentCommentId) c.copy(replies = c.replies + replyObj) else c
+                                },
+                                commentsExtras = cur.commentsExtras.copy(
+                                    statusError = null,
+                                    totalCommentsCount = cur.commentsExtras.totalCommentsCount + 1
+                                )
+                            )
+                        }
                     }
                 } else {
-                    val replyObj = CommentReply(
-                        id = posted.id,
-                        author = posted.author,
-                        avatarInitials = posted.avatarInitials,
-                        content = posted.content,
-                        timeAgo = posted.timeAgo,
-                        likes = 0,
-                        gifUrl = posted.gifUrl,
-                        replyToAuthor = replyToAuthor,
-                        userId = posted.userId,
-                        createdAtMs = posted.createdAtMs,
-                        avatarUrl = posted.avatarUrl
-                    )
                     _uiState.update { cur ->
                         cur.copy(
-                            ownReplyIds = cur.ownReplyIds + replyObj.id,
-                            comments = cur.comments.map { c ->
-                                if (c.id == parentCommentId) c.copy(replies = c.replies + replyObj) else c
-                            },
                             commentsExtras = cur.commentsExtras.copy(
-                                statusError = null,
-                                totalCommentsCount = cur.commentsExtras.totalCommentsCount + 1
+                                statusError = remote.exceptionOrNull()?.message ?: "Could not post comment"
                             )
                         )
                     }
@@ -2724,11 +2789,18 @@ class PlayerViewModel(
             target.author == "You" ||
             (uid.isNotBlank() && target.userId == uid)
         if (!isOwn) return
+        val replyIds = target.replies.map { it.id }.toSet()
+        val removedCount = 1 + replyIds.size
         _uiState.update { cur ->
             cur.copy(
                 comments = cur.comments.filterNot { it.id == commentId },
                 ownCommentIds = cur.ownCommentIds - commentId,
-                likedCommentIds = cur.likedCommentIds - commentId
+                likedCommentIds = cur.likedCommentIds - commentId,
+                ownReplyIds = cur.ownReplyIds - replyIds,
+                likedReplyIds = cur.likedReplyIds - replyIds,
+                commentsExtras = cur.commentsExtras.copy(
+                    totalCommentsCount = (cur.commentsExtras.totalCommentsCount - removedCount).coerceAtLeast(0)
+                )
             )
         }
         viewModelScope.launch {
@@ -2798,7 +2870,10 @@ class PlayerViewModel(
                     if (comment.id == parentCommentId) {
                         comment.copy(replies = comment.replies.filterNot { it.id == replyId })
                     } else comment
-                }
+                },
+                commentsExtras = cur.commentsExtras.copy(
+                    totalCommentsCount = (cur.commentsExtras.totalCommentsCount - 1).coerceAtLeast(0)
+                )
             )
         }
         viewModelScope.launch {

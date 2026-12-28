@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -70,8 +71,10 @@ import com.example.ui.components.AsyncPosterImage
 import com.example.ui.components.CommentModeSwitcher
 import com.example.ui.components.CommentTabMode
 import com.example.ui.components.EnhancedCommentComposer
-import com.example.ui.components.LiveChatMessageRow
+import com.example.ui.components.LiveChatThreadItem
 import com.example.ui.components.SfwGifPickerSheet
+import com.example.ui.components.groupLiveChatThreads
+import com.example.data.remote.comments.ProfanityFilter
 import com.example.ui.viewmodel.CommentsExtrasState
 import com.example.util.NetworkUtils
 import com.example.ui.theme.AniLabBorder
@@ -969,11 +972,19 @@ fun PlayerCommentsOverlay(
             .toSet()
     }
 
+    androidx.compose.runtime.LaunchedEffect(commentsExtras.isGifAllow) {
+        if (!commentsExtras.isGifAllow) {
+            selectedGifUrl = null
+            showGifPicker = false
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(AniLabSurface)
             .navigationBarsPadding()
+            .imePadding()
             .testTag("player_comments_panel")
     ) {
         // Header: back + title + close
@@ -1070,20 +1081,19 @@ fun PlayerCommentsOverlay(
                         )
                     }
                 } else {
+                    val liveThreads = groupLiveChatThreads(commentsExtras.liveMessages)
                     itemsIndexed(
-                        commentsExtras.liveMessages,
-                        key = { index, msg -> "plive_${msg.id}_$index" }
-                    ) { _, msg ->
-                        val isLiked = msg.id in commentsExtras.likedLiveIds
-                        val isOwn = msg.id in commentsExtras.ownLiveIds ||
-                            (commentsExtras.currentUserId.isNotBlank() && msg.userId == commentsExtras.currentUserId)
-                        LiveChatMessageRow(
-                            message = msg,
-                            isLiked = isLiked,
-                            isOwn = isOwn,
-                            onToggleLike = { onToggleLiveLike(msg.id) },
-                            onReply = { replyToLive = msg },
-                            onDelete = { onDeleteLiveMessage(msg.id) },
+                        liveThreads,
+                        key = { index, thread -> "plive_${thread.root.id}_$index" }
+                    ) { _, thread ->
+                        LiveChatThreadItem(
+                            thread = thread,
+                            likedIds = commentsExtras.likedLiveIds,
+                            ownIds = commentsExtras.ownLiveIds,
+                            currentUserId = commentsExtras.currentUserId,
+                            onToggleLike = onToggleLiveLike,
+                            onReply = { replyToLive = it },
+                            onDelete = onDeleteLiveMessage,
                             onAnimeCardClick = onAnimeCardClick
                         )
                     }
@@ -1150,43 +1160,43 @@ fun PlayerCommentsOverlay(
                     }
                 },
                 replyingToAuthor = if (isLive) replyToLive?.author else replyToAnime?.second,
-                replyingToPreview = if (isLive) {
-                    replyToLive?.content?.ifBlank { "[GIF]" }?.take(60)
-                } else {
-                    null
-                },
+                replyingToPreview = null,
                 onCancelReply = {
                     replyToLive = null
                     replyToAnime = null
                 },
                 statusError = commentsExtras.statusError,
+                isGifAllow = commentsExtras.isGifAllow,
                 onSend = {
+                    val hasProfanity = draft.trim().isNotEmpty() && ProfanityFilter.containsProfanity(draft)
                     if (isLive) {
                         onSendLiveMessage(
                             draft,
-                            selectedGifUrl,
+                            if (commentsExtras.isGifAllow) selectedGifUrl else null,
                             replyToLive,
                             if (attachAnimeEnabled) currentAnimeCard else null
                         )
-                        replyToLive = null
+                        if (!hasProfanity) replyToLive = null
                     } else {
                         onSendComment(
                             draft,
-                            selectedGifUrl,
+                            if (commentsExtras.isGifAllow) selectedGifUrl else null,
                             replyToAnime?.first,
                             replyToAnime?.second
                         )
-                        replyToAnime = null
+                        if (!hasProfanity) replyToAnime = null
                     }
-                    draft = ""
-                    selectedGifUrl = null
+                    if (!hasProfanity) {
+                        draft = ""
+                        selectedGifUrl = null
+                    }
                 },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
             )
         }
     }
 
-    if (showGifPicker) {
+    if (showGifPicker && commentsExtras.isGifAllow) {
         SfwGifPickerSheet(
             gifs = commentsExtras.gifPicker.gifs,
             isLoading = commentsExtras.gifPicker.isLoading,

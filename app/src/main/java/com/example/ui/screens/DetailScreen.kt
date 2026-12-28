@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,8 +97,9 @@ import com.example.ui.components.CommentModeSwitcher
 import com.example.ui.components.CommentTabMode
 import com.example.ui.components.DetailRarityAmbientOverlay
 import com.example.ui.components.EnhancedCommentComposer
-import com.example.ui.components.LiveChatMessageRow
+import com.example.ui.components.LiveChatThreadItem
 import com.example.ui.components.LocalReduceAnimations
+import com.example.ui.components.groupLiveChatThreads
 import com.example.ui.components.PosterResolver
 import com.example.ui.components.RarityBadgePill
 import com.example.ui.components.SfwGifPickerSheet
@@ -111,8 +114,10 @@ import com.example.ui.theme.AniLabSurface
 import com.example.ui.theme.AniLabTextBody
 import com.example.ui.theme.AniLabTextMuted
 import com.example.ui.theme.AniLabTextSecondary
+import com.example.data.remote.comments.ProfanityFilter
 import com.example.ui.viewmodel.DetailUiState
 import com.example.ui.viewmodel.DetailViewModel
+import kotlinx.coroutines.launch
 
 private val DetailEpisodeCardShape = RoundedCornerShape(12.dp)
 private val DetailFillerBadgeShape = RoundedCornerShape(6.dp)
@@ -213,13 +218,22 @@ fun DetailScreen(
 
             val detailListState = rememberLazyListState()
             val episodesRowState = rememberLazyListState()
+            val coroutineScope = rememberCoroutineScope()
             val nextEpisodeToPlay = current.watchProgress?.episodeNumber ?: 1
+
+            androidx.compose.runtime.LaunchedEffect(commentsExtras.isGifAllow) {
+                if (!commentsExtras.isGifAllow) {
+                    selectedGifUrl = null
+                    showGifPicker = false
+                }
+            }
 
             LazyColumn(
                 state = detailListState,
                 modifier = modifier
                     .fillMaxSize()
                     .background(AniLabSurface)
+                    .imePadding()
                     .testTag("detail_list"),
                 contentPadding = PaddingValues(bottom = 32.dp)
             ) {
@@ -897,11 +911,11 @@ fun DetailScreen(
                                 commentsExtras.commentMode == CommentTabMode.LIVE && commentsExtras.isBackendConfigured ->
                                     "Connecting to global live chat..."
                                 commentsExtras.commentMode == CommentTabMode.LIVE ->
-                                    "Local preview • Add Cloudflare URL in Profile to go live"
+                                    "Live chat across all animes"
                                 commentsExtras.isBackendConfigured ->
                                     "Top 5 most-loved pinned • Keeps 200 comments (full count saved)"
                                 else ->
-                                    "Local preview • Add Cloudflare URL in Profile to sync comments"
+                                    "Comments for ${anime.title}"
                             }
                             Text(
                                 text = modeHint,
@@ -935,36 +949,47 @@ fun DetailScreen(
                                 }
                             },
                             replyingToAuthor = if (isLive) replyToLive?.author else replyToAnime?.second,
-                            replyingToPreview = if (isLive) {
-                                replyToLive?.content?.ifBlank { "[GIF]" }?.take(60)
-                            } else {
-                                null
-                            },
+                            replyingToPreview = null,
                             onCancelReply = {
                                 replyToLive = null
                                 replyToAnime = null
                             },
                             statusError = commentsExtras.statusError,
+                            isGifAllow = commentsExtras.isGifAllow,
+                            onInputFocusChanged = { focused ->
+                                if (focused) {
+                                    val composerIndex = if (commentsExtras.isCharactersLoading || commentsExtras.characters.isNotEmpty()) 6 else 5
+                                    coroutineScope.launch {
+                                        kotlinx.coroutines.delay(180L)
+                                        runCatching {
+                                            detailListState.animateScrollToItem(composerIndex)
+                                        }
+                                    }
+                                }
+                            },
                             onSend = {
+                                val hasProfanity = commentDraft.trim().isNotEmpty() && ProfanityFilter.containsProfanity(commentDraft)
                                 if (isLive) {
                                     viewModel.sendLiveMessage(
                                         content = commentDraft,
-                                        gifUrl = selectedGifUrl,
+                                        gifUrl = if (commentsExtras.isGifAllow) selectedGifUrl else null,
                                         replyTo = replyToLive,
                                         attachAnimeCard = if (attachAnimeEnabled) currentAnimeShareCard else null
                                     )
-                                    replyToLive = null
+                                    if (!hasProfanity) replyToLive = null
                                 } else {
                                     viewModel.addComment(
                                         content = commentDraft,
-                                        gifUrl = selectedGifUrl,
+                                        gifUrl = if (commentsExtras.isGifAllow) selectedGifUrl else null,
                                         parentCommentId = replyToAnime?.first,
                                         replyToAuthor = replyToAnime?.second
                                     )
-                                    replyToAnime = null
+                                    if (!hasProfanity) replyToAnime = null
                                 }
-                                commentDraft = ""
-                                selectedGifUrl = null
+                                if (!hasProfanity) {
+                                    commentDraft = ""
+                                    selectedGifUrl = null
+                                }
                             },
                             modifier = Modifier.padding(horizontal = 24.dp)
                         )
@@ -982,20 +1007,19 @@ fun DetailScreen(
                                 )
                             }
                         } else {
+                            val liveThreads = groupLiveChatThreads(commentsExtras.liveMessages)
                             itemsIndexed(
-                                commentsExtras.liveMessages,
-                                key = { index, msg -> "live_${msg.id}_$index" }
-                            ) { _, msg ->
-                                val isLiked = msg.id in commentsExtras.likedLiveIds
-                                val isOwn = msg.id in commentsExtras.ownLiveIds ||
-                                    (commentsExtras.currentUserId.isNotBlank() && msg.userId == commentsExtras.currentUserId)
-                                LiveChatMessageRow(
-                                    message = msg,
-                                    isLiked = isLiked,
-                                    isOwn = isOwn,
-                                    onToggleLike = { viewModel.toggleLiveLike(msg.id) },
-                                    onReply = { replyToLive = msg },
-                                    onDelete = { viewModel.deleteLiveMessage(msg.id) },
+                                liveThreads,
+                                key = { index, thread -> "live_${thread.root.id}_$index" }
+                            ) { _, thread ->
+                                LiveChatThreadItem(
+                                    thread = thread,
+                                    likedIds = commentsExtras.likedLiveIds,
+                                    ownIds = commentsExtras.ownLiveIds,
+                                    currentUserId = commentsExtras.currentUserId,
+                                    onToggleLike = { viewModel.toggleLiveLike(it) },
+                                    onReply = { replyToLive = it },
+                                    onDelete = { viewModel.deleteLiveMessage(it) },
                                     onAnimeCardClick = onRelatedAnimeClick,
                                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                                 )
@@ -1050,7 +1074,7 @@ fun DetailScreen(
 
             val downloadOptions by viewModel.downloadOptions.collectAsStateWithLifecycle()
 
-            if (showGifPicker) {
+            if (showGifPicker && commentsExtras.isGifAllow) {
                 SfwGifPickerSheet(
                     gifs = commentsExtras.gifPicker.gifs,
                     isLoading = commentsExtras.gifPicker.isLoading,

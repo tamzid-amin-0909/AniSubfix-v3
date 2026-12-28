@@ -105,7 +105,11 @@ object SafeGifFilter {
         val clean = raw?.trim().orEmpty()
         if (clean.isEmpty() || clean.length > 400) return false
         val lower = clean.lowercase()
-        if (lower.contains("questionmark") || lower.contains("apple-touch-icon") || lower.contains("/na.")) {
+        if (lower.contains("questionmark") ||
+            lower.contains("apple-touch-icon") ||
+            lower.contains("/na.") ||
+            lower.contains("/default.")
+        ) {
             return false
         }
         val uri = runCatching { URI(clean) }.getOrNull() ?: return false
@@ -113,7 +117,9 @@ object SafeGifFilter {
         val host = uri.host?.lowercase().orEmpty()
         return host == "cdn.myanimelist.net" ||
             host == "myanimelist.net" ||
-            host.endsWith(".myanimelist.net")
+            host.endsWith(".myanimelist.net") ||
+            host == "s4.anilist.co" ||
+            host.endsWith(".anilist.co")
     }
 
     private val SEARCH_ALIASES = mapOf(
@@ -136,12 +142,133 @@ object SafeGifFilter {
     }
 }
 
+object ProfanityFilter {
+    private val BANNED_PATTERNS: List<Regex> = listOf(
+        """\bf[\W_]*u[\W_]*c[\W_]*k(?:ing|er|ers|ed|s|tard)?\b""",
+        """\bm[\W_]*o[\W_]*t[\W_]*h[\W_]*e[\W_]*r[\W_]*f[\W_]*u[\W_]*c[\W_]*k""",
+        """\bs[\W_]*h[\W_]*[i1!][\W_]*t(?:ty|head|s|ting|ted)?\b""",
+        """\bb[\W_]*[i1!][\W_]*t[\W_]*c[\W_]*h(?:es|ing|ed|y)?\b""",
+        """\ba[\W_]*s[\W_]*s[\W_]*h[\W_]*o[\W_]*l[\W_]*e(?:s)?\b""",
+        """\bd[\W_]*[i1!][\W_]*c[\W_]*k(?:head|s)?\b""",
+        """\bp[\W_]*u[\W_]*s[\W_]*s[\W_]*y\b""",
+        """\bc[\W_]*u[\W_]*n[\W_]*t(?:s)?\b""",
+        """\bn[\W_]*[i1!][\W_]*g[\W_]*g(?:a|er|ers|as)\b""",
+        """\bf[\W_]*a[\W_]*g(?:g[\W_]*o[\W_]*t|s)?\b""",
+        """\br[\W_]*e[\W_]*t[\W_]*a[\W_]*r[\W_]*d(?:ed|s)?\b""",
+        """\bw[\W_]*h[\W_]*o[\W_]*r[\W_]*e(?:s)?\b""",
+        """\bs[\W_]*l[\W_]*u[\W_]*t(?:s|ty)?\b""",
+        """\bb[\W_]*a[\W_]*s[\W_]*t[\W_]*a[\W_]*r[\W_]*d(?:s)?\b""",
+        """\bc[\W_]*o[\W_]*c[\W_]*k(?:sucker|s)?\b""",
+        """\bp[\W_]*o[\W_]*r[\W_]*n(?:o|ography)?\b""",
+        """\bs[\W_]*t[\W_]*f[\W_]*u\b""",
+        """\bk[\W_]*y[\W_]*s\b"""
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
+    fun containsProfanity(text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        return BANNED_PATTERNS.any { it.containsMatchIn(clean) }
+    }
+}
+
+object AniListCharacterCache {
+    private val cache = ConcurrentHashMap<String, List<MalCharacterItem>>()
+    @Volatile
+    private var defaultAvatars: List<MalCharacterItem> = emptyList()
+
+    fun peek(malId: Int?, anilistId: Int?, title: String): List<MalCharacterItem>? {
+        if (anilistId != null && anilistId > 0) {
+            cache["al:$anilistId"]?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        if (malId != null && malId > 0) {
+            cache["mal:$malId"]?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        val cleanTitle = title.replace(Regex("""\s*\([^)]*\)\s*"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .lowercase()
+        if (cleanTitle.length >= 2) {
+            cache["title:$cleanTitle"]?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return null
+    }
+
+    fun store(
+        characters: List<MalCharacterItem>,
+        malId: Int? = null,
+        anilistId: Int? = null,
+        titles: List<String> = emptyList()
+    ) {
+        if (characters.isEmpty()) return
+        if (anilistId != null && anilistId > 0) cache["al:$anilistId"] = characters
+        if (malId != null && malId > 0) cache["mal:$malId"] = characters
+        for (t in titles) {
+            val clean = t.replace(Regex("""\s*\([^)]*\)\s*"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .lowercase()
+            if (clean.length >= 2) cache["title:$clean"] = characters
+        }
+    }
+
+    fun parseCharactersFromMedia(mediaObj: JSONObject?): List<MalCharacterItem> {
+        val edges = mediaObj?.optJSONObject("characters")?.optJSONArray("edges") ?: return emptyList()
+        return buildList {
+            for (i in 0 until edges.length()) {
+                val edge = edges.optJSONObject(i) ?: continue
+                val node = edge.optJSONObject("node") ?: continue
+                val id = node.optInt("id", 0)
+                val name = node.optJSONObject("name")?.optString("full")?.trim().orEmpty()
+                val imgObj = node.optJSONObject("image")
+                val imgUrl = imgObj?.optString("large")
+                    ?.takeIf { it.isNotBlank() && SafeGifFilter.isSafeMalAvatarUrl(it) }
+                    ?: imgObj?.optString("medium")
+                        ?.takeIf { it.isNotBlank() && SafeGifFilter.isSafeMalAvatarUrl(it) }
+                    ?: ""
+                if (id > 0 && name.isNotBlank() && imgUrl.isNotBlank()) {
+                    add(
+                        MalCharacterItem(
+                            id = 1_000_000_000 + id,
+                            name = name,
+                            role = edge.optString("role"),
+                            imageUrl = imgUrl
+                        )
+                    )
+                }
+                if (size >= 24) break
+            }
+        }
+    }
+
+    fun parseAndCacheFromMedia(mediaObj: JSONObject?, extraTitles: List<String> = emptyList()): List<MalCharacterItem> {
+        if (mediaObj == null) return emptyList()
+        val parsed = parseCharactersFromMedia(mediaObj)
+        if (parsed.isEmpty()) return emptyList()
+        val alId = mediaObj.optInt("id", 0).takeIf { it > 0 }
+        val malId = mediaObj.optInt("idMal", 0).takeIf { it > 0 }
+        val titleObj = mediaObj.optJSONObject("title")
+        val titles = buildList {
+            addAll(extraTitles)
+            titleObj?.optString("english")?.takeIf { it.isNotBlank() }?.let(::add)
+            titleObj?.optString("romaji")?.takeIf { it.isNotBlank() }?.let(::add)
+            titleObj?.optString("userPreferred")?.takeIf { it.isNotBlank() }?.let(::add)
+        }
+        store(parsed, malId = malId, anilistId = alId, titles = titles)
+        return parsed
+    }
+
+    fun peekDefaultAvatars(): List<MalCharacterItem> = defaultAvatars
+    fun storeDefaultAvatars(list: List<MalCharacterItem>) {
+        if (list.isNotEmpty()) defaultAvatars = list
+    }
+}
+
 sealed interface LiveChatEvent {
     data object Connected : LiveChatEvent
     data class History(val messages: List<LiveChatMessage>, val onlineCount: Int) : LiveChatEvent
     data class NewMessage(val message: LiveChatMessage, val onlineCount: Int) : LiveChatEvent
     data class LikeUpdated(val messageId: String, val likes: Int) : LiveChatEvent
-    data class Deleted(val messageId: String) : LiveChatEvent
+    data class Deleted(val messageId: String, val deletedIds: List<String> = listOf(messageId)) : LiveChatEvent
     data class Error(val message: String) : LiveChatEvent
     data object Disconnected : LiveChatEvent
 }
@@ -238,7 +365,18 @@ class CommentsBackendClient {
 
     private fun encode(v: String): String = URLEncoder.encode(v, "UTF-8")
 
-    private val malCharactersCache = ConcurrentHashMap<String, List<MalCharacterItem>>()
+    private val characterClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(9, TimeUnit.SECONDS)
+        .build()
+
+    private val commentsCache = ConcurrentHashMap<String, Pair<Long, CommentsResponse>>()
+    private val commentsCacheTtlMs = 90_000L
+
+    fun invalidateCommentsCache(animeId: String) {
+        commentsCache.remove(animeId)
+    }
 
     private fun configuredKlipyKey(): String? {
         val raw = runCatching { BuildConfig.KLIPY_API_KEY }.getOrNull()?.trim().orEmpty()
@@ -430,181 +568,188 @@ class CommentsBackendClient {
         GifFetchResult(gifs = items, keywordSearchEnabled = true)
     }
 
-    private fun formatMalCharacterName(raw: String): String {
-        val decoded = raw
-            .replace("&amp;", "&")
-            .replace("&#039;", "'")
-            .replace("&quot;", "\"")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .trim()
-        return if (decoded.contains(",")) {
-            val last = decoded.substringBefore(",").trim()
-            val first = decoded.substringAfter(",").trim()
-            "$first $last".trim()
-        } else {
-            decoded
-        }
-    }
-
-    private fun normalizeTitleForMalSearch(title: String): String =
+    private fun normalizeTitleForSearch(title: String): String =
         title
             .replace(Regex("""\s*\([^)]*\)\s*"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
 
-    private fun fetchJikanWithRetry(url: String): String? {
-        repeat(2) { attempt ->
-            val result = runCatching {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("Accept", "application/json")
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 AniLab/1.0")
-                    .get()
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    when {
-                        resp.isSuccessful -> return@use 200 to resp.body?.string().orEmpty()
-                        resp.code == 429 || resp.code >= 500 -> return@use resp.code to null
-                        else -> return@use resp.code to null
+    /**
+     * Fetches anime CHARACTERS ONLY (never staff) strictly from AniList GraphQL.
+     * Staff is excluded at the query level.
+     */
+    private fun fetchAniListCharacters(
+        malId: Int?,
+        anilistId: Int?,
+        searchTitle: String
+    ): List<MalCharacterItem> {
+        val cleanTitle = searchTitle.trim()
+        val hasId = (malId != null && malId > 0) || (anilistId != null && anilistId > 0)
+        if (!hasId && cleanTitle.length < 2) return emptyList()
+
+        val query = """
+            query (${'$'}id: Int, ${'$'}idMal: Int, ${'$'}search: String) {
+              Media(id: ${'$'}id, idMal: ${'$'}idMal, search: ${'$'}search, type: ANIME) {
+                id
+                idMal
+                title { english romaji userPreferred }
+                characters(sort: [ROLE, FAVOURITES_DESC], perPage: 24) {
+                  edges {
+                    role
+                    node {
+                      id
+                      name { full }
+                      image { large medium }
                     }
+                  }
                 }
-            }.getOrNull()
-            if (result?.second != null) return result.second
-            if (attempt == 0 && (result == null || result.first == 429 || result.first >= 500)) {
-                runCatching { Thread.sleep(650L) }
+              }
+            }
+        """.trimIndent()
+
+        val vars = JSONObject().apply {
+            if (anilistId != null && anilistId > 0) {
+                put("id", anilistId)
+            } else if (malId != null && malId > 0) {
+                put("idMal", malId)
             } else {
-                return null
+                put("search", cleanTitle)
             }
         }
-        return null
-    }
+        val payload = JSONObject().apply {
+            put("query", query)
+            put("variables", vars)
+        }.toString()
 
-    private fun parseJikanCharactersJson(body: String): List<MalCharacterItem> {
-        val obj = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
-        val arr = obj.optJSONArray("data") ?: JSONArray()
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val row = arr.optJSONObject(i) ?: continue
-                val ch = row.optJSONObject("character") ?: continue
-                val id = ch.optInt("mal_id", 0)
-                val name = ch.optString("name").trim()
-                val images = ch.optJSONObject("images")
-                val imgUrl = images?.optJSONObject("jpg")?.optString("image_url")
-                    ?.takeIf { it.isNotBlank() && SafeGifFilter.isSafeMalAvatarUrl(it) }
-                    ?: images?.optJSONObject("webp")?.optString("image_url")
-                        ?.takeIf { it.isNotBlank() && SafeGifFilter.isSafeMalAvatarUrl(it) }
-                    ?: ""
-                if (id > 0 && name.isNotBlank() && imgUrl.isNotBlank()) {
-                    add(
-                        MalCharacterItem(
-                            id = id,
-                            name = formatMalCharacterName(name),
-                            role = row.optString("role"),
-                            imageUrl = imgUrl
-                        )
-                    )
-                }
-                if (size >= 30) break
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://graphql.anilist.co")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("Referer", "https://anilist.co/")
+                .header("Origin", "https://anilist.co")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 AniLab/1.0")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            characterClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val root = JSONObject(resp.body?.string().orEmpty())
+                val mediaObj = root.optJSONObject("data")?.optJSONObject("Media") ?: return@use emptyList()
+                AniListCharacterCache.parseAndCacheFromMedia(
+                    mediaObj,
+                    extraTitles = if (cleanTitle.length >= 2) listOf(cleanTitle) else emptyList()
+                )
             }
-        }
+        }.getOrDefault(emptyList())
     }
-
-    private fun fetchMalCharactersFromHtml(malId: Int): List<MalCharacterItem> = runCatching {
-        val req = Request.Builder()
-            .url("https://myanimelist.net/anime/$malId/_/characters")
-            .header(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-            )
-            .header("Accept", "text/html,application/xhtml+xml")
-            .get()
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@use emptyList()
-            val fullHtml = resp.body?.string().orEmpty()
-            // Strictly slice BEFORE the Staff heading so staff members are NEVER included
-            val staffIdx = Regex("""<h2[^>]*>\s*(?:<[^>]+>\s*)*Staff\b""", RegexOption.IGNORE_CASE)
-                .find(fullHtml)?.range?.first ?: fullHtml.length
-            val charsSection = fullHtml.substring(0, staffIdx)
-            val entryRegex = Regex(
-                """/character/(\d+)/[^"']+["'][^>]*>[\s\S]{0,600}?data-src="(https://cdn\.myanimelist\.net/(?:r/\d+x\d+/)?images/characters/[^"]+?)"[\s\S]{0,900}?<h3[^>]*class="[^"]*h3_character_name[^"]*"[^>]*>([^<]+)</h3>""",
-                RegexOption.IGNORE_CASE
-            )
-            val seen = LinkedHashMap<Int, MalCharacterItem>()
-            for (match in entryRegex.findAll(charsSection)) {
-                val id = match.groupValues[1].toIntOrNull() ?: continue
-                if (id in seen) continue
-                val rawImg = match.groupValues[2]
-                    .substringBefore("?")
-                    .replace(Regex("""/r/\d+x\d+/"""), "/")
-                val name = formatMalCharacterName(match.groupValues[3])
-                if (name.isNotBlank() && SafeGifFilter.isSafeMalAvatarUrl(rawImg)) {
-                    seen[id] = MalCharacterItem(
-                        id = id,
-                        name = name,
-                        role = "",
-                        imageUrl = rawImg
-                    )
-                }
-                if (seen.size >= 30) break
-            }
-            seen.values.toList()
-        }
-    }.getOrDefault(emptyList())
 
     /**
-     * Fetches anime CHARACTERS only (never staff!) from MAL via Jikan v4 API,
-     * with a direct MAL Characters-only HTML fallback if Jikan is rate-limited or unavailable.
-     * Used inside Details so users can pick a character image + name as their chat avatar.
+     * Fetches default Profile avatar characters strictly from AniList in exact order:
+     * 1. Demon Slayer, 2. One Piece, 3. Jujutsu Kaisen, 4. Naruto
+     */
+    suspend fun fetchDefaultProfileAvatars(): List<MalCharacterItem> = withContext(Dispatchers.IO) {
+        AniListCharacterCache.peekDefaultAvatars().takeIf { it.isNotEmpty() }?.let { return@withContext it }
+
+        val query = """
+            query {
+              ds: Media(id: 101922, type: ANIME) {
+                id
+                characters(sort: [ROLE, FAVOURITES_DESC], perPage: 9) {
+                  edges { role node { id name { full } image { large medium } } }
+                }
+              }
+              op: Media(id: 21, type: ANIME) {
+                id
+                characters(sort: [ROLE, FAVOURITES_DESC], perPage: 9) {
+                  edges { role node { id name { full } image { large medium } } }
+                }
+              }
+              jjk: Media(id: 113415, type: ANIME) {
+                id
+                characters(sort: [ROLE, FAVOURITES_DESC], perPage: 9) {
+                  edges { role node { id name { full } image { large medium } } }
+                }
+              }
+              naruto: Media(id: 20, type: ANIME) {
+                id
+                characters(sort: [ROLE, FAVOURITES_DESC], perPage: 9) {
+                  edges { role node { id name { full } image { large medium } } }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val payload = JSONObject().put("query", query).toString()
+        val fetched = runCatching {
+            val req = Request.Builder()
+                .url("https://graphql.anilist.co")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("Referer", "https://anilist.co/")
+                .header("Origin", "https://anilist.co")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 AniLab/1.0")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            characterClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
+                    ?: return@use emptyList()
+                val ordered = listOf("ds", "op", "jjk", "naruto")
+                ordered.flatMap { alias ->
+                    AniListCharacterCache.parseCharactersFromMedia(data.optJSONObject(alias))
+                }.distinctBy { it.id }
+            }
+        }.getOrDefault(emptyList())
+
+        if (fetched.isNotEmpty()) {
+            AniListCharacterCache.storeDefaultAvatars(fetched)
+        }
+        fetched
+    }
+
+    /**
+     * Always fetches anime CHARACTERS only (never staff) from AniList GraphQL.
+     * Returns immediately from AniListCharacterCache when already fetched with anime details.
      */
     suspend fun fetchMalCharacters(
         malId: Int?,
-        fallbackTitle: String = ""
+        fallbackTitle: String = "",
+        anilistId: Int? = null
     ): List<MalCharacterItem> = withContext(Dispatchers.IO) {
-        val cleanTitle = normalizeTitleForMalSearch(fallbackTitle)
-        if (malId != null && malId > 0) {
-            malCharactersCache["mal:$malId"]?.let { if (it.isNotEmpty()) return@withContext it }
-        } else if (cleanTitle.length >= 2) {
-            malCharactersCache["title:${cleanTitle.lowercase()}"]?.let { if (it.isNotEmpty()) return@withContext it }
+        val cleanTitle = normalizeTitleForSearch(fallbackTitle)
+        AniListCharacterCache.peek(malId, anilistId, cleanTitle)?.let { return@withContext it }
+
+        var chars = fetchAniListCharacters(malId, anilistId, cleanTitle)
+        if (chars.isEmpty() && cleanTitle.length >= 2 &&
+            ((malId != null && malId > 0) || (anilistId != null && anilistId > 0))
+        ) {
+            chars = fetchAniListCharacters(null, null, cleanTitle)
         }
-
-        val resolvedMalId = malId?.takeIf { it > 0 } ?: run {
-            if (cleanTitle.length < 2) return@withContext emptyList()
-            val searchBody = fetchJikanWithRetry("https://api.jikan.moe/v4/anime?q=${encode(cleanTitle)}&limit=1")
-                ?: return@withContext emptyList()
-            runCatching {
-                val data = JSONObject(searchBody).optJSONArray("data")
-                data?.optJSONObject(0)?.optInt("mal_id")?.takeIf { it > 0 }
-            }.getOrNull()
-        } ?: return@withContext emptyList()
-
-        malCharactersCache["mal:$resolvedMalId"]?.let { if (it.isNotEmpty()) return@withContext it }
-
-        val jikanChars = fetchJikanWithRetry("https://api.jikan.moe/v4/anime/$resolvedMalId/characters")
-            ?.let(::parseJikanCharactersJson)
-            .orEmpty()
-        val finalChars = if (jikanChars.isNotEmpty()) {
-            jikanChars
-        } else {
-            delay(150L)
-            fetchMalCharactersFromHtml(resolvedMalId)
+        if (chars.isNotEmpty()) {
+            AniListCharacterCache.store(
+                chars,
+                malId = malId,
+                anilistId = anilistId,
+                titles = if (cleanTitle.length >= 2) listOf(cleanTitle) else emptyList()
+            )
         }
-
-        if (finalChars.isNotEmpty()) {
-            malCharactersCache["mal:$resolvedMalId"] = finalChars
-            if (cleanTitle.length >= 2) {
-                malCharactersCache["title:${cleanTitle.lowercase()}"] = finalChars
-            }
-        }
-        finalChars
+        chars
     }
 
     suspend fun fetchComments(
         baseUrl: String,
         animeId: String,
-        viewerId: String
+        viewerId: String,
+        forceRefresh: Boolean = false
     ): Result<CommentsResponse> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            commentsCache[animeId]?.let { (ts, cached) ->
+                if (now - ts < commentsCacheTtlMs) {
+                    return@withContext Result.success(cached)
+                }
+            }
+        }
         runCatching {
             val url = "${normalizeBase(baseUrl)}/api/comments/${encode(animeId)}?viewerId=${encode(viewerId)}"
             val req = Request.Builder()
@@ -630,12 +775,14 @@ class CommentsBackendClient {
                         likedArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
                     }
                 }
-                CommentsResponse(
+                val result = CommentsResponse(
                     animeId = obj.optString("animeId", animeId),
                     totalCount = obj.optInt("totalCount", comments.size),
                     comments = comments,
                     likedCommentIds = likedIds
                 )
+                commentsCache[animeId] = System.currentTimeMillis() to result
+                result
             }
         }
     }
@@ -653,6 +800,9 @@ class CommentsBackendClient {
         episodeTag: String? = null
     ): Result<AnimeComment> = withContext(Dispatchers.IO) {
         runCatching {
+            if (ProfanityFilter.containsProfanity(content) || ProfanityFilter.containsProfanity(author)) {
+                error("Please keep chat respectful — profanity is not allowed.")
+            }
             if (!gifUrl.isNullOrBlank() && !SafeGifFilter.isSafeGifUrl(gifUrl)) {
                 error("Only SFW GIFs from approved providers are allowed.")
             }
@@ -679,6 +829,7 @@ class CommentsBackendClient {
                 if (!resp.isSuccessful) {
                     error(parseErrorMessage(text, "Could not post comment"))
                 }
+                invalidateCommentsCache(animeId)
                 parseComment(JSONObject(text))
             }
         }
@@ -790,7 +941,18 @@ class CommentsBackendClient {
                                 )
                             }
                             "delete" -> {
-                                onEvent(LiveChatEvent.Deleted(obj.optString("messageId")))
+                                val messageId = obj.optString("messageId")
+                                val idsArr = obj.optJSONArray("deletedIds")
+                                val deletedIds = if (idsArr != null && idsArr.length() > 0) {
+                                    buildList {
+                                        for (i in 0 until idsArr.length()) {
+                                            idsArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                                        }
+                                    }
+                                } else {
+                                    listOfNotNull(messageId.takeIf { it.isNotBlank() })
+                                }
+                                onEvent(LiveChatEvent.Deleted(messageId, deletedIds))
                             }
                             "error" -> {
                                 onEvent(LiveChatEvent.Error(obj.optString("message", "Live chat error")))

@@ -94,6 +94,33 @@ function errorJson(message: string, status = 400): Response {
   return json({ error: message }, status);
 }
 
+const PROFANITY_PATTERNS: RegExp[] = [
+  /\bf[\W_]*u[\W_]*c[\W_]*k(?:ing|er|ers|ed|s|tard)?\b/i,
+  /\bm[\W_]*o[\W_]*t[\W_]*h[\W_]*e[\W_]*r[\W_]*f[\W_]*u[\W_]*c[\W_]*k/i,
+  /\bs[\W_]*h[\W_]*[i1!][\W_]*t(?:ty|head|s|ting|ted)?\b/i,
+  /\bb[\W_]*[i1!][\W_]*t[\W_]*c[\W_]*h(?:es|ing|ed|y)?\b/i,
+  /\ba[\W_]*s[\W_]*s[\W_]*h[\W_]*o[\W_]*l[\W_]*e(?:s)?\b/i,
+  /\bd[\W_]*[i1!][\W_]*c[\W_]*k(?:head|s)?\b/i,
+  /\bp[\W_]*u[\W_]*s[\W_]*s[\W_]*y\b/i,
+  /\bc[\W_]*u[\W_]*n[\W_]*t(?:s)?\b/i,
+  /\bn[\W_]*[i1!][\W_]*g[\W_]*g(?:a|er|ers|as)\b/i,
+  /\bf[\W_]*a[\W_]*g(?:g[\W_]*o[\W_]*t|s)?\b/i,
+  /\br[\W_]*e[\W_]*t[\W_]*a[\W_]*r[\W_]*d(?:ed|s)?\b/i,
+  /\bw[\W_]*h[\W_]*o[\W_]*r[\W_]*e(?:s)?\b/i,
+  /\bs[\W_]*l[\W_]*u[\W_]*t(?:s|ty)?\b/i,
+  /\bb[\W_]*a[\W_]*s[\W_]*t[\W_]*a[\W_]*r[\W_]*d(?:s)?\b/i,
+  /\bc[\W_]*o[\W_]*c[\W_]*k(?:sucker|s)?\b/i,
+  /\bp[\W_]*o[\W_]*r[\W_]*n(?:o|ography)?\b/i,
+  /\bs[\W_]*t[\W_]*f[\W_]*u\b/i,
+  /\bk[\W_]*y[\W_]*s\b/i
+];
+
+function containsProfanity(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  return PROFANITY_PATTERNS.some((re) => re.test(clean));
+}
+
 function containsNsfwTerm(text: string): boolean {
   const lower = text.toLowerCase();
   return NSFW_BLOCK_TERMS.some((term) => lower.includes(term));
@@ -109,7 +136,8 @@ function sanitizeText(raw: unknown, maxLen: number): string {
 
 const ALLOWED_MAL_AVATAR_HOSTS = new Set([
   "cdn.myanimelist.net",
-  "myanimelist.net"
+  "myanimelist.net",
+  "s4.anilist.co"
 ]);
 
 function validateMalAvatarUrl(raw: unknown): string | null {
@@ -117,6 +145,15 @@ function validateMalAvatarUrl(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 400) return null;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes("questionmark") ||
+    lower.includes("apple-touch-icon") ||
+    lower.includes("/na.") ||
+    lower.includes("/default.")
+  ) {
+    return null;
+  }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
@@ -125,7 +162,11 @@ function validateMalAvatarUrl(raw: unknown): string | null {
   }
   if (parsed.protocol !== "https:") return null;
   const host = parsed.hostname.toLowerCase();
-  if (!ALLOWED_MAL_AVATAR_HOSTS.has(host)) return null;
+  const allowed =
+    ALLOWED_MAL_AVATAR_HOSTS.has(host) ||
+    host.endsWith(".myanimelist.net") ||
+    host.endsWith(".anilist.co");
+  if (!allowed) return null;
   return parsed.toString();
 }
 
@@ -418,6 +459,9 @@ async function handlePostComment(request: Request, env: Env, animeId: string): P
   const author = sanitizeText(body.author, MAX_AUTHOR_LEN) || "AniLab Viewer";
   const avatarUrl = validateMalAvatarUrl(body.avatarUrl);
   const content = sanitizeText(body.content, MAX_CONTENT_LEN);
+  if (containsProfanity(content) || containsProfanity(author)) {
+    return errorJson("Please keep chat respectful — profanity is not allowed.", 400);
+  }
   const rawGifUrl = body.gifUrl;
   const gifUrl = validateSafeGifUrl(rawGifUrl);
   if (rawGifUrl != null && rawGifUrl !== "" && !gifUrl) {
@@ -532,14 +576,38 @@ async function handleDeleteComment(request: Request, env: Env, animeId: string, 
   const userId = sanitizeText(request.headers.get("x-user-id"), 64);
   if (!USER_ID_REGEX.test(userId)) return errorJson("Invalid userId", 401);
 
-  const result = await env.DB
-    .prepare("DELETE FROM comments WHERE id = ? AND anime_id = ? AND user_id = ?")
+  const owner = await env.DB
+    .prepare("SELECT id, parent_comment_id FROM comments WHERE id = ? AND anime_id = ? AND user_id = ?")
     .bind(commentId, animeId, userId)
-    .run();
-  if (!result.meta.changes || result.meta.changes === 0) {
+    .first<{ id: string; parent_comment_id: string | null }>();
+  if (!owner) {
     return errorJson("Comment not found or not owned by user", 403);
   }
-  return json({ deleted: true, commentId });
+
+  const deletedIds: string[] = [commentId];
+  if (!owner.parent_comment_id) {
+    const repliesRes = await env.DB
+      .prepare("SELECT id FROM comments WHERE parent_comment_id = ? AND anime_id = ?")
+      .bind(commentId, animeId)
+      .all<{ id: string }>();
+    for (const r of repliesRes.results ?? []) {
+      deletedIds.push(r.id);
+    }
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE id = ? OR parent_comment_id = ?)").bind(commentId, commentId),
+      env.DB.prepare("DELETE FROM comment_reports WHERE comment_id IN (SELECT id FROM comments WHERE id = ? OR parent_comment_id = ?)").bind(commentId, commentId),
+      env.DB.prepare("DELETE FROM comments WHERE parent_comment_id = ? AND anime_id = ?").bind(commentId, animeId),
+      env.DB.prepare("DELETE FROM comments WHERE id = ? AND anime_id = ? AND user_id = ?").bind(commentId, animeId, userId)
+    ]);
+  } else {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM comment_likes WHERE comment_id = ?").bind(commentId),
+      env.DB.prepare("DELETE FROM comment_reports WHERE comment_id = ?").bind(commentId),
+      env.DB.prepare("DELETE FROM comments WHERE id = ? AND anime_id = ? AND user_id = ?").bind(commentId, animeId, userId)
+    ]);
+  }
+
+  return json({ deleted: true, commentId, deletedIds });
 }
 
 async function handleReportComment(request: Request, env: Env, animeId: string, commentId: string): Promise<Response> {
@@ -859,6 +927,10 @@ export class LiveChatRoom extends DurableObject<Env> {
       const author = sanitizeText(data.author, MAX_AUTHOR_LEN) || "AniLab Viewer";
       const avatarUrl = validateMalAvatarUrl(data.avatarUrl);
       const content = sanitizeText(data.content, MAX_CONTENT_LEN);
+      if (containsProfanity(content) || containsProfanity(author)) {
+        ws.send(JSON.stringify({ type: "error", message: "Please keep chat respectful — profanity is not allowed." }));
+        return;
+      }
       const rawGif = data.gifUrl;
       const gifUrl = validateSafeGifUrl(rawGif);
       if (rawGif != null && rawGif !== "" && !gifUrl) {
@@ -939,9 +1011,27 @@ export class LiveChatRoom extends DurableObject<Env> {
         .exec<{ id: string }>("SELECT id FROM live_messages WHERE id = ? AND user_id = ?", msgId, userId)
         .toArray();
       if (target.length > 0) {
-        this.ctx.storage.sql.exec("DELETE FROM live_messages WHERE id = ?", msgId);
-        this.ctx.storage.sql.exec("DELETE FROM live_likes WHERE message_id = ?", msgId);
-        this.broadcast({ type: "delete", messageId: msgId });
+        // Cascade collect all descendant reply IDs
+        const toDelete = new Set<string>([msgId]);
+        const queue: string[] = [msgId];
+        while (queue.length > 0) {
+          const parentId = queue.shift()!;
+          const children = this.ctx.storage.sql
+            .exec<{ id: string }>("SELECT id FROM live_messages WHERE reply_to_id = ?", parentId)
+            .toArray();
+          for (const child of children) {
+            if (!toDelete.has(child.id)) {
+              toDelete.add(child.id);
+              queue.push(child.id);
+            }
+          }
+        }
+        const deletedIds = Array.from(toDelete);
+        for (const id of deletedIds) {
+          this.ctx.storage.sql.exec("DELETE FROM live_messages WHERE id = ?", id);
+          this.ctx.storage.sql.exec("DELETE FROM live_likes WHERE message_id = ?", id);
+        }
+        this.broadcast({ type: "delete", messageId: msgId, deletedIds });
       }
     }
   }

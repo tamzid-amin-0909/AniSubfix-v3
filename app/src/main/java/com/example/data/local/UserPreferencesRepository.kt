@@ -226,6 +226,17 @@ data class UserPreferences(
     }
 }
 
+object ProfileNameValidator {
+    const val MAX_LENGTH = 13
+    private val VALID_REGEX = Regex("^[A-Za-z0-9-]{1,$MAX_LENGTH}$")
+
+    fun sanitizeInput(raw: String): String =
+        raw.filter { (it in 'A'..'Z') || (it in 'a'..'z') || (it in '0'..'9') || it == '-' }
+            .take(MAX_LENGTH)
+
+    fun isValid(raw: String): Boolean = VALID_REGEX.matches(raw.trim())
+}
+
 class UserPreferencesRepository(private val context: Context) {
 
     private object Keys {
@@ -468,18 +479,24 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setSignedIn(signedIn: Boolean, displayName: String? = null, email: String? = null) {
         context.dataStore.edit { prefs ->
             prefs[Keys.IS_SIGNED_IN] = signedIn
-            if (signedIn) {
+            val sanitized = displayName?.let(ProfileNameValidator::sanitizeInput).orEmpty()
+            if (sanitized.isNotBlank() && !com.example.data.remote.comments.ProfanityFilter.containsProfanity(sanitized)) {
+                prefs[Keys.DISPLAY_NAME] = sanitized
+            } else if (signedIn && prefs[Keys.DISPLAY_NAME].isNullOrBlank()) {
                 prefs[Keys.DISPLAY_NAME] = "Demo"
-            } else if (!displayName.isNullOrBlank()) {
-                prefs[Keys.DISPLAY_NAME] = displayName.trim()
             }
             if (!email.isNullOrBlank()) prefs[Keys.EMAIL] = email.trim()
         }
     }
 
     suspend fun updateProfile(displayName: String, avatarIndex: Int) {
+        val sanitized = ProfileNameValidator.sanitizeInput(displayName)
         context.dataStore.edit { prefs ->
-            if (displayName.isNotBlank()) prefs[Keys.DISPLAY_NAME] = displayName.trim()
+            if (sanitized.isNotBlank() &&
+                !com.example.data.remote.comments.ProfanityFilter.containsProfanity(sanitized)
+            ) {
+                prefs[Keys.DISPLAY_NAME] = sanitized
+            }
             prefs[Keys.AVATAR_INDEX] = avatarIndex
         }
     }

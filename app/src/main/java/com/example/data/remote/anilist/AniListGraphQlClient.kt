@@ -820,6 +820,10 @@ class AniListGraphQlClient(
 
         val rich = AniListMapper.parseFullDetail(mediaObj, aniZip, fillers)
         var detail = AniListMapper.toAnimeDetail(rich)
+        com.example.data.remote.comments.AniListCharacterCache.parseAndCacheFromMedia(
+            mediaObj,
+            extraTitles = listOfNotNull(detail.title.takeIf { it.isNotBlank() }, animeId.takeIf { it.isNotBlank() })
+        )
         val effectiveIsAdult = detail.isAdult ||
             malMeta?.ageRating == "Rx" ||
             priorAgeRating == "Rx" ||
@@ -1079,6 +1083,10 @@ class AniListGraphQlClient(
         val fillers = fillerDeferred.await().orEmpty()
         val malMeta = malMetaDeferred.await()
         val mediaObj = aniListMetaDeferred.await()
+        com.example.data.remote.comments.AniListCharacterCache.parseAndCacheFromMedia(
+            mediaObj,
+            extraTitles = listOfNotNull(base.anime.title.takeIf { it.isNotBlank() }, animeId.takeIf { it.isNotBlank() })
+        )
 
         val cachedMalFull = malId?.let { malApiClient.peekFullDetailCache(it) }
         val isSequel = (cachedMalFull?.isSequelOrDerived == true) ||
@@ -1966,6 +1974,16 @@ class AniListGraphQlClient(
                 mediaRecommendation {
                   type
                   $MEDIA_LIST_FIELDS
+                }
+              }
+            }
+            characters(sort: [ROLE, FAVOURITES_DESC], perPage: 20) {
+              edges {
+                role
+                node {
+                  id
+                  name { full }
+                  image { large medium }
                 }
               }
             }

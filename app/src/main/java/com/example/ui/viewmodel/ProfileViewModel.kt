@@ -15,12 +15,15 @@ import com.example.data.local.ScreenTransitionStyle
 import com.example.data.local.UserPreferences
 import com.example.data.local.WatchlistEntity
 import com.example.data.model.AudioType
+import com.example.data.model.MalCharacterItem
 import com.example.data.model.ServerMode
 import com.example.data.model.VideoQuality
 import com.example.data.model.WatchlistStatus
 import com.example.data.repository.AniLabRepository
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -325,6 +328,27 @@ class ProfileViewModel(
 
     fun clearSearchHistory() {
         viewModelScope.launch { repository.clearSearchHistory() }
+    }
+
+    private val _defaultAvatars = MutableStateFlow<List<MalCharacterItem>>(emptyList())
+    val defaultAvatars: StateFlow<List<MalCharacterItem>> = _defaultAvatars.asStateFlow()
+
+    private val _isLoadingAvatars = MutableStateFlow(false)
+    val isLoadingAvatars: StateFlow<Boolean> = _isLoadingAvatars.asStateFlow()
+
+    fun loadDefaultProfileAvatars() {
+        if (_defaultAvatars.value.isNotEmpty() || _isLoadingAvatars.value) return
+        viewModelScope.launch {
+            _isLoadingAvatars.value = true
+            _defaultAvatars.value = repository.fetchDefaultProfileAvatars()
+            _isLoadingAvatars.value = false
+        }
+    }
+
+    fun selectCharacterProfileAvatar(character: MalCharacterItem) {
+        viewModelScope.launch {
+            repository.setCommentCharacterAvatar(character.name, character.imageUrl)
+        }
     }
 
     fun setCommentsBackendUrl(url: String) {
