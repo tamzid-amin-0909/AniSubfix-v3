@@ -8,12 +8,18 @@ import com.example.data.model.AnimeComment
 import com.example.data.model.AudioType
 import com.example.data.model.CommentReply
 import com.example.data.model.EpisodeStreamResponse
+import com.example.data.model.LiveChatMessage
 import com.example.data.model.ServerMode
+import com.example.data.model.SharedAnimeCard
 import com.example.data.model.StreamServer
 import com.example.data.model.SubtitleTrack
 import com.example.data.model.VideoAspectMode
 import com.example.data.model.VideoQuality
+import com.example.data.remote.comments.LiveChatConnection
+import com.example.data.remote.comments.LiveChatEvent
+import com.example.data.remote.comments.SafeGifFilter
 import com.example.data.repository.AniLabRepository
+import com.example.ui.components.CommentTabMode
 import com.example.util.AniLabDiagnosticLogger
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -91,6 +97,7 @@ data class PlayerUiState(
     val likedReplyIds: Set<String> = emptySet(),
     val ownCommentIds: Set<String> = emptySet(),
     val ownReplyIds: Set<String> = emptySet(),
+    val commentsExtras: CommentsExtrasState = CommentsExtrasState(),
     val isPlaying: Boolean = true,
     val playbackSpeed: Float = 1.0f,
     val speedOverride: Float? = null,
@@ -779,6 +786,8 @@ class PlayerViewModel(
     private var loadJob: Job? = null
     private var resolveServerJob: Job? = null
     private var subtitleValidationJob: Job? = null
+    private var liveChatConnection: LiveChatConnection? = null
+    private var gifFetchJob: Job? = null
     private var validatedEpisodeNum: Int = -1
     private var validatedCandidateUrls: Set<String> = emptySet()
     private var lastSavedPosition = -1
@@ -1073,11 +1082,37 @@ class PlayerViewModel(
                     val cachedComments = _uiState.value.comments
                     if (cachedComments.isEmpty()) {
                         viewModelScope.launch {
-                            val loadedComments = repository.getAnimeComments(animeId).getOrNull()?.comments.orEmpty()
-                            if (loadedComments.isNotEmpty()) {
-                                _uiState.update { cur ->
-                                    if (cur.comments.isEmpty()) cur.copy(comments = loadedComments) else cur
-                                }
+                            val commentPrefs = repository.preferencesFlow.first()
+                            val uid = repository.ensureCommentUserId()
+                            val configured = repository.commentsBackendClient.isConfigured(commentPrefs.commentsBackendUrl)
+                            _uiState.update { cur ->
+                                cur.copy(
+                                    commentsExtras = cur.commentsExtras.copy(
+                                        isBackendConfigured = configured,
+                                        currentUserId = uid,
+                                        selectedAvatarUrl = commentPrefs.commentAvatarUrl,
+                                        selectedAvatarName = commentPrefs.commentAvatarName
+                                    )
+                                )
+                            }
+                            val resp = repository.getAnimeComments(animeId).getOrNull()
+                            val loadedComments = resp?.comments.orEmpty()
+                            _uiState.update { cur ->
+                                cur.copy(
+                                    comments = if (cur.comments.isEmpty()) loadedComments else cur.comments,
+                                    likedCommentIds = if (cur.likedCommentIds.isEmpty()) {
+                                        resp?.likedCommentIds?.toSet().orEmpty()
+                                    } else {
+                                        cur.likedCommentIds
+                                    },
+                                    commentsExtras = cur.commentsExtras.copy(
+                                        totalCommentsCount = maxOf(
+                                            resp?.totalCount ?: 0,
+                                            loadedComments.size,
+                                            cur.comments.size
+                                        )
+                                    )
+                                )
                             }
                         }
                     }
@@ -2269,95 +2304,446 @@ class PlayerViewModel(
         }
     }
 
-    fun addComment(content: String) {
-        val clean = content.trim()
-        if (clean.isEmpty()) return
-        val newId = "player_${System.currentTimeMillis()}"
-        val newComment = AnimeComment(
-            id = newId,
-            author = "You",
-            avatarInitials = "AL",
-            content = clean,
-            timeAgo = "Just now",
-            likes = 0,
-            episodeTag = "Ep ${_uiState.value.currentEpisodeNumber}"
-        )
+    fun switchCommentMode(mode: CommentTabMode) {
         _uiState.update {
-            it.copy(
-                comments = listOf(newComment) + it.comments,
-                ownCommentIds = it.ownCommentIds + newId
+            it.copy(commentsExtras = it.commentsExtras.copy(commentMode = mode, statusError = null))
+        }
+        if (mode == CommentTabMode.LIVE) {
+            ensureLiveChatConnected()
+        }
+    }
+
+    fun onCommentsPanelOpened() {
+        viewModelScope.launch {
+            val prefs = repository.preferencesFlow.first()
+            val uid = repository.ensureCommentUserId()
+            val configured = repository.commentsBackendClient.isConfigured(prefs.commentsBackendUrl)
+            _uiState.update { cur ->
+                cur.copy(
+                    commentsExtras = cur.commentsExtras.copy(
+                        isBackendConfigured = configured,
+                        currentUserId = uid,
+                        selectedAvatarUrl = prefs.commentAvatarUrl,
+                        selectedAvatarName = prefs.commentAvatarName
+                    )
+                )
+            }
+            if (_uiState.value.commentsExtras.commentMode == CommentTabMode.LIVE) {
+                ensureLiveChatConnected()
+            }
+        }
+    }
+
+    fun clearCommentError() {
+        _uiState.update { it.copy(commentsExtras = it.commentsExtras.copy(statusError = null)) }
+    }
+
+    fun ensureLiveChatConnected() {
+        if (liveChatConnection != null) return
+        viewModelScope.launch {
+            val prefs = repository.preferencesFlow.first()
+            val configured = repository.commentsBackendClient.isConfigured(prefs.commentsBackendUrl)
+            val uid = repository.ensureCommentUserId()
+            _uiState.update { cur ->
+                cur.copy(
+                    commentsExtras = cur.commentsExtras.copy(
+                        isBackendConfigured = configured,
+                        currentUserId = uid,
+                        selectedAvatarUrl = prefs.commentAvatarUrl,
+                        selectedAvatarName = prefs.commentAvatarName
+                    )
+                )
+            }
+            if (!configured) return@launch
+            liveChatConnection = repository.connectGlobalLiveChat { event ->
+                when (event) {
+                    is LiveChatEvent.Connected -> {
+                        _uiState.update { cur ->
+                            cur.copy(commentsExtras = cur.commentsExtras.copy(isLiveConnected = true, statusError = null))
+                        }
+                    }
+                    is LiveChatEvent.History -> {
+                        _uiState.update { cur ->
+                            cur.copy(
+                                commentsExtras = cur.commentsExtras.copy(
+                                    isLiveConnected = true,
+                                    liveMessages = event.messages.take(300),
+                                    liveOnlineCount = event.onlineCount
+                                )
+                            )
+                        }
+                    }
+                    is LiveChatEvent.NewMessage -> {
+                        _uiState.update { cur ->
+                            val updated = (listOf(event.message) + cur.commentsExtras.liveMessages)
+                                .distinctBy { it.id }
+                                .take(300)
+                            cur.copy(
+                                commentsExtras = cur.commentsExtras.copy(
+                                    liveMessages = updated,
+                                    liveOnlineCount = event.onlineCount
+                                )
+                            )
+                        }
+                    }
+                    is LiveChatEvent.LikeUpdated -> {
+                        _uiState.update { cur ->
+                            cur.copy(
+                                commentsExtras = cur.commentsExtras.copy(
+                                    liveMessages = cur.commentsExtras.liveMessages.map { m ->
+                                        if (m.id == event.messageId) m.copy(likes = event.likes) else m
+                                    }
+                                )
+                            )
+                        }
+                    }
+                    is LiveChatEvent.Deleted -> {
+                        _uiState.update { cur ->
+                            cur.copy(
+                                commentsExtras = cur.commentsExtras.copy(
+                                    liveMessages = cur.commentsExtras.liveMessages.filterNot { it.id == event.messageId }
+                                )
+                            )
+                        }
+                    }
+                    is LiveChatEvent.Error -> {
+                        _uiState.update { cur ->
+                            cur.copy(commentsExtras = cur.commentsExtras.copy(statusError = event.message))
+                        }
+                    }
+                    is LiveChatEvent.Disconnected -> {
+                        liveChatConnection = null
+                        _uiState.update { cur ->
+                            cur.copy(commentsExtras = cur.commentsExtras.copy(isLiveConnected = false))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun sendLiveMessage(
+        content: String,
+        gifUrl: String? = null,
+        replyTo: LiveChatMessage? = null,
+        attachAnimeCard: SharedAnimeCard? = null
+    ) {
+        val clean = content.trim()
+        val safeGif = gifUrl?.takeIf { SafeGifFilter.isSafeGifUrl(it) }
+        if (!gifUrl.isNullOrBlank() && safeGif == null) {
+            _uiState.update {
+                it.copy(commentsExtras = it.commentsExtras.copy(statusError = "Only safe GIFs are allowed."))
+            }
+            return
+        }
+        if (clean.isEmpty() && safeGif == null) return
+
+        viewModelScope.launch {
+            val prefs = repository.preferencesFlow.first()
+            val uid = repository.ensureCommentUserId()
+            val author = repository.resolveCommentAuthor(prefs)
+            val avatarUrl = prefs.commentAvatarUrl.takeIf { SafeGifFilter.isSafeMalAvatarUrl(it) }
+            val initials = author.split(" ").filter { it.isNotBlank() }.take(2)
+                .joinToString("") { it.first().uppercase() }.ifBlank { "AL" }
+            val replyPreview = replyTo?.let {
+                it.content.ifBlank { if (!it.gifUrl.isNullOrBlank()) "[GIF]" else "" }.take(80)
+            }
+            val conn = liveChatConnection
+            if (conn != null && repository.commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) {
+                val sent = conn.sendMessage(
+                    userId = uid,
+                    author = author,
+                    avatarUrl = avatarUrl,
+                    content = clean,
+                    gifUrl = safeGif,
+                    replyToId = replyTo?.id,
+                    replyToAuthor = replyTo?.author,
+                    replyToPreview = replyPreview,
+                    attachedAnime = attachAnimeCard
+                )
+                if (!sent) {
+                    _uiState.update {
+                        it.copy(commentsExtras = it.commentsExtras.copy(statusError = "Reconnecting to Live Chat..."))
+                    }
+                    liveChatConnection = null
+                    ensureLiveChatConnected()
+                } else {
+                    _uiState.update {
+                        it.copy(commentsExtras = it.commentsExtras.copy(statusError = null))
+                    }
+                }
+                return@launch
+            }
+            val localMsg = LiveChatMessage(
+                id = "live_local_${System.currentTimeMillis()}",
+                userId = uid,
+                author = author,
+                avatarInitials = initials,
+                content = clean,
+                timeAgo = "Just now",
+                likes = 0,
+                gifUrl = safeGif,
+                replyToId = replyTo?.id,
+                replyToAuthor = replyTo?.author,
+                replyToPreview = replyPreview,
+                attachedAnime = attachAnimeCard,
+                createdAtMs = System.currentTimeMillis(),
+                avatarUrl = avatarUrl
             )
+            _uiState.update { cur ->
+                cur.copy(
+                    commentsExtras = cur.commentsExtras.copy(
+                        statusError = null,
+                        ownLiveIds = cur.commentsExtras.ownLiveIds + localMsg.id,
+                        liveMessages = (listOf(localMsg) + cur.commentsExtras.liveMessages).take(300)
+                    )
+                )
+            }
+        }
+    }
+
+    fun toggleLiveLike(messageId: String) {
+        val alreadyLiked = messageId in _uiState.value.commentsExtras.likedLiveIds
+        _uiState.update { cur ->
+            val extras = cur.commentsExtras
+            cur.copy(
+                commentsExtras = extras.copy(
+                    likedLiveIds = if (alreadyLiked) extras.likedLiveIds - messageId else extras.likedLiveIds + messageId,
+                    liveMessages = extras.liveMessages.map { m ->
+                        if (m.id == messageId) {
+                            m.copy(likes = if (alreadyLiked) (m.likes - 1).coerceAtLeast(0) else m.likes + 1)
+                        } else m
+                    }
+                )
+            )
+        }
+        viewModelScope.launch {
+            val uid = repository.ensureCommentUserId()
+            liveChatConnection?.toggleLike(uid, messageId)
+        }
+    }
+
+    fun deleteLiveMessage(messageId: String) {
+        _uiState.update { cur ->
+            val extras = cur.commentsExtras
+            cur.copy(
+                commentsExtras = extras.copy(
+                    liveMessages = extras.liveMessages.filterNot { it.id == messageId },
+                    ownLiveIds = extras.ownLiveIds - messageId,
+                    likedLiveIds = extras.likedLiveIds - messageId
+                )
+            )
+        }
+        viewModelScope.launch {
+            val uid = repository.ensureCommentUserId()
+            liveChatConnection?.deleteMessage(uid, messageId)
+        }
+    }
+
+    fun loadGifs(query: String = "") {
+        gifFetchJob?.cancel()
+        gifFetchJob = viewModelScope.launch {
+            _uiState.update { cur ->
+                cur.copy(
+                    commentsExtras = cur.commentsExtras.copy(
+                        gifPicker = cur.commentsExtras.gifPicker.copy(isLoading = true, blockedNsfw = false)
+                    )
+                )
+            }
+            val result = repository.fetchSfwGifs(category = "happy", query = query)
+            _uiState.update { cur ->
+                cur.copy(
+                    commentsExtras = cur.commentsExtras.copy(
+                        gifPicker = cur.commentsExtras.gifPicker.copy(
+                            isLoading = false,
+                            gifs = result.gifs,
+                            keywordSearchEnabled = result.keywordSearchEnabled,
+                            blockedNsfw = result.blockedNsfw
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    fun addComment(
+        content: String,
+        gifUrl: String? = null,
+        parentCommentId: String? = null,
+        replyToAuthor: String? = null
+    ) {
+        val clean = content.trim()
+        val safeGif = gifUrl?.takeIf { SafeGifFilter.isSafeGifUrl(it) }
+        if (!gifUrl.isNullOrBlank() && safeGif == null) {
+            _uiState.update {
+                it.copy(commentsExtras = it.commentsExtras.copy(statusError = "Only safe GIFs are allowed."))
+            }
+            return
+        }
+        if (clean.isEmpty() && safeGif == null) return
+        val episodeTag = "Ep ${_uiState.value.currentEpisodeNumber}"
+        viewModelScope.launch {
+            val prefs = repository.preferencesFlow.first()
+            val author = repository.resolveCommentAuthor(prefs)
+            val avatarUrl = prefs.commentAvatarUrl.takeIf { SafeGifFilter.isSafeMalAvatarUrl(it) }
+            val initials = author.split(" ").filter { it.isNotBlank() }.take(2)
+                .joinToString("") { it.first().uppercase() }.ifBlank { "AL" }
+            val remote = repository.postAnimeComment(
+                animeId = animeId,
+                content = clean,
+                gifUrl = safeGif,
+                parentCommentId = parentCommentId,
+                replyToAuthor = replyToAuthor,
+                episodeTag = episodeTag
+            )
+            if (remote != null && remote.isSuccess) {
+                val posted = remote.getOrThrow()
+                if (parentCommentId == null) {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            comments = listOf(posted) + cur.comments,
+                            ownCommentIds = cur.ownCommentIds + posted.id,
+                            commentsExtras = cur.commentsExtras.copy(
+                                statusError = null,
+                                totalCommentsCount = cur.commentsExtras.totalCommentsCount + 1
+                            )
+                        )
+                    }
+                } else {
+                    val replyObj = CommentReply(
+                        id = posted.id,
+                        author = posted.author,
+                        avatarInitials = posted.avatarInitials,
+                        content = posted.content,
+                        timeAgo = posted.timeAgo,
+                        likes = 0,
+                        gifUrl = posted.gifUrl,
+                        replyToAuthor = replyToAuthor,
+                        userId = posted.userId,
+                        createdAtMs = posted.createdAtMs,
+                        avatarUrl = posted.avatarUrl
+                    )
+                    _uiState.update { cur ->
+                        cur.copy(
+                            ownReplyIds = cur.ownReplyIds + replyObj.id,
+                            comments = cur.comments.map { c ->
+                                if (c.id == parentCommentId) c.copy(replies = c.replies + replyObj) else c
+                            },
+                            commentsExtras = cur.commentsExtras.copy(
+                                statusError = null,
+                                totalCommentsCount = cur.commentsExtras.totalCommentsCount + 1
+                            )
+                        )
+                    }
+                }
+                return@launch
+            }
+            val newId = "player_${System.currentTimeMillis()}"
+            if (parentCommentId == null) {
+                val newComment = AnimeComment(
+                    id = newId,
+                    author = author,
+                    avatarInitials = initials,
+                    content = clean,
+                    timeAgo = "Just now",
+                    likes = 0,
+                    episodeTag = episodeTag,
+                    gifUrl = safeGif,
+                    createdAtMs = System.currentTimeMillis(),
+                    avatarUrl = avatarUrl
+                )
+                _uiState.update {
+                    it.copy(
+                        comments = listOf(newComment) + it.comments,
+                        ownCommentIds = it.ownCommentIds + newId,
+                        commentsExtras = it.commentsExtras.copy(
+                            statusError = null,
+                            totalCommentsCount = maxOf(it.commentsExtras.totalCommentsCount + 1, it.comments.size + 1)
+                        )
+                    )
+                }
+            } else {
+                val reply = CommentReply(
+                    id = newId,
+                    author = author,
+                    avatarInitials = initials,
+                    content = clean,
+                    timeAgo = "Just now",
+                    likes = 0,
+                    gifUrl = safeGif,
+                    replyToAuthor = replyToAuthor,
+                    createdAtMs = System.currentTimeMillis(),
+                    avatarUrl = avatarUrl
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        ownReplyIds = state.ownReplyIds + newId,
+                        comments = state.comments.map { c ->
+                            if (c.id == parentCommentId) c.copy(replies = c.replies + reply) else c
+                        },
+                        commentsExtras = state.commentsExtras.copy(
+                            statusError = null,
+                            totalCommentsCount = state.commentsExtras.totalCommentsCount + 1
+                        )
+                    )
+                }
+            }
         }
     }
 
     fun toggleCommentLike(commentId: String) {
+        val alreadyLiked = commentId in _uiState.value.likedCommentIds
         _uiState.update { state ->
-            val alreadyLiked = commentId in state.likedCommentIds
-            val nextLiked = if (alreadyLiked) {
-                state.likedCommentIds - commentId
-            } else {
-                state.likedCommentIds + commentId
-            }
+            val nextLiked = if (alreadyLiked) state.likedCommentIds - commentId else state.likedCommentIds + commentId
             state.copy(
                 likedCommentIds = nextLiked,
                 comments = state.comments.map { c ->
                     if (c.id == commentId) {
                         c.copy(likes = if (alreadyLiked) (c.likes - 1).coerceAtLeast(0) else c.likes + 1)
-                    } else {
-                        c
-                    }
+                    } else c
                 }
             )
+        }
+        viewModelScope.launch {
+            repository.toggleAnimeCommentLike(animeId, commentId)?.onSuccess { (liked, count) ->
+                _uiState.update { state ->
+                    state.copy(
+                        likedCommentIds = if (liked) state.likedCommentIds + commentId else state.likedCommentIds - commentId,
+                        comments = state.comments.map { c -> if (c.id == commentId) c.copy(likes = count) else c }
+                    )
+                }
+            }
         }
     }
 
     fun deleteComment(commentId: String) {
-        _uiState.update { state ->
-            val target = state.comments.firstOrNull { it.id == commentId }
-            val isOwn = target != null && (commentId in state.ownCommentIds || target.author == "You")
-            if (!isOwn) return@update state
-            state.copy(
-                comments = state.comments.filterNot { it.id == commentId },
-                ownCommentIds = state.ownCommentIds - commentId,
-                likedCommentIds = state.likedCommentIds - commentId
+        val state = _uiState.value
+        val target = state.comments.firstOrNull { it.id == commentId } ?: return
+        val uid = state.commentsExtras.currentUserId
+        val isOwn = commentId in state.ownCommentIds ||
+            target.author == "You" ||
+            (uid.isNotBlank() && target.userId == uid)
+        if (!isOwn) return
+        _uiState.update { cur ->
+            cur.copy(
+                comments = cur.comments.filterNot { it.id == commentId },
+                ownCommentIds = cur.ownCommentIds - commentId,
+                likedCommentIds = cur.likedCommentIds - commentId
             )
+        }
+        viewModelScope.launch {
+            repository.deleteAnimeComment(animeId, commentId)
         }
     }
 
     fun replyToComment(parentCommentId: String, content: String) {
-        val clean = content.trim()
-        if (clean.isEmpty()) return
-        val replyId = "reply_${System.currentTimeMillis()}"
-        val reply = CommentReply(
-            id = replyId,
-            author = "You",
-            avatarInitials = "AL",
-            content = clean,
-            timeAgo = "Just now",
-            likes = 0
-        )
-        _uiState.update { state ->
-            state.copy(
-                ownReplyIds = state.ownReplyIds + replyId,
-                comments = state.comments.map { comment ->
-                    if (comment.id == parentCommentId) {
-                        comment.copy(replies = comment.replies + reply)
-                    } else {
-                        comment
-                    }
-                }
-            )
-        }
+        addComment(content = content, parentCommentId = parentCommentId)
     }
 
     fun toggleReplyLike(parentCommentId: String, replyId: String) {
+        val alreadyLiked = replyId in _uiState.value.likedReplyIds
         _uiState.update { state ->
-            val alreadyLiked = replyId in state.likedReplyIds
-            val nextLiked = if (alreadyLiked) {
-                state.likedReplyIds - replyId
-            } else {
-                state.likedReplyIds + replyId
-            }
+            val nextLiked = if (alreadyLiked) state.likedReplyIds - replyId else state.likedReplyIds + replyId
             state.copy(
                 likedReplyIds = nextLiked,
                 comments = state.comments.map { comment ->
@@ -2366,42 +2752,74 @@ class PlayerViewModel(
                             replies = comment.replies.map { reply ->
                                 if (reply.id == replyId) {
                                     reply.copy(
-                                        likes = if (alreadyLiked) {
-                                            (reply.likes - 1).coerceAtLeast(0)
-                                        } else {
-                                            reply.likes + 1
-                                        }
+                                        likes = if (alreadyLiked) (reply.likes - 1).coerceAtLeast(0) else reply.likes + 1
                                     )
-                                } else {
-                                    reply
-                                }
+                                } else reply
                             }
                         )
-                    } else {
-                        comment
-                    }
+                    } else comment
                 }
             )
+        }
+        viewModelScope.launch {
+            repository.toggleAnimeCommentLike(animeId, replyId)?.onSuccess { (liked, count) ->
+                _uiState.update { state ->
+                    state.copy(
+                        likedReplyIds = if (liked) state.likedReplyIds + replyId else state.likedReplyIds - replyId,
+                        comments = state.comments.map { comment ->
+                            if (comment.id == parentCommentId) {
+                                comment.copy(
+                                    replies = comment.replies.map { reply ->
+                                        if (reply.id == replyId) reply.copy(likes = count) else reply
+                                    }
+                                )
+                            } else comment
+                        }
+                    )
+                }
+            }
         }
     }
 
     fun deleteReply(parentCommentId: String, replyId: String) {
-        _uiState.update { state ->
-            val parent = state.comments.firstOrNull { it.id == parentCommentId }
-            val targetReply = parent?.replies?.firstOrNull { it.id == replyId }
-            val isOwn = targetReply != null && (replyId in state.ownReplyIds || targetReply.author == "You")
-            if (!isOwn) return@update state
-            state.copy(
-                ownReplyIds = state.ownReplyIds - replyId,
-                likedReplyIds = state.likedReplyIds - replyId,
-                comments = state.comments.map { comment ->
+        val state = _uiState.value
+        val parent = state.comments.firstOrNull { it.id == parentCommentId }
+        val targetReply = parent?.replies?.firstOrNull { it.id == replyId } ?: return
+        val uid = state.commentsExtras.currentUserId
+        val isOwn = replyId in state.ownReplyIds ||
+            targetReply.author == "You" ||
+            (uid.isNotBlank() && targetReply.userId == uid)
+        if (!isOwn) return
+        _uiState.update { cur ->
+            cur.copy(
+                ownReplyIds = cur.ownReplyIds - replyId,
+                likedReplyIds = cur.likedReplyIds - replyId,
+                comments = cur.comments.map { comment ->
                     if (comment.id == parentCommentId) {
                         comment.copy(replies = comment.replies.filterNot { it.id == replyId })
-                    } else {
-                        comment
-                    }
+                    } else comment
                 }
             )
+        }
+        viewModelScope.launch {
+            repository.deleteAnimeComment(animeId, replyId)
+        }
+    }
+
+    fun reportComment(commentId: String) {
+        viewModelScope.launch {
+            val res = repository.reportAnimeComment(animeId, commentId)
+            _uiState.update { cur ->
+                cur.copy(
+                    commentsExtras = cur.commentsExtras.copy(
+                        statusError = if (res == null || res.isSuccess) {
+                            "Comment reported. Thank you for helping keep chat safe."
+                        } else {
+                            "Could not report comment right now."
+                        }
+                    )
+                )
+            }
         }
     }
 
@@ -2537,6 +2955,8 @@ class PlayerViewModel(
     }
 
     override fun onCleared() {
+        liveChatConnection?.close()
+        liveChatConnection = null
         persistProgressNow()
         super.onCleared()
     }

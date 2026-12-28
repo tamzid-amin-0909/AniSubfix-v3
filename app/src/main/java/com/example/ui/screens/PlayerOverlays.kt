@@ -62,8 +62,17 @@ import com.example.R
 import com.example.data.model.AnimeComment
 import com.example.data.model.CommentReply
 import com.example.data.model.EpisodeStreamResponse
+import com.example.data.model.LiveChatMessage
+import com.example.data.model.SharedAnimeCard
 import com.example.data.model.StreamServer
+import com.example.ui.components.AnimeCommentThreadItem
 import com.example.ui.components.AsyncPosterImage
+import com.example.ui.components.CommentModeSwitcher
+import com.example.ui.components.CommentTabMode
+import com.example.ui.components.EnhancedCommentComposer
+import com.example.ui.components.LiveChatMessageRow
+import com.example.ui.components.SfwGifPickerSheet
+import com.example.ui.viewmodel.CommentsExtrasState
 import com.example.util.NetworkUtils
 import com.example.ui.theme.AniLabBorder
 import com.example.ui.theme.AniLabButtonGray
@@ -925,21 +934,40 @@ fun PlayerCommentsOverlay(
     likedReplyIds: Set<String>,
     ownCommentIds: Set<String>,
     ownReplyIds: Set<String>,
+    commentsExtras: CommentsExtrasState,
+    currentAnimeCard: SharedAnimeCard,
     onClose: () -> Unit,
-    onSendComment: (String) -> Unit,
-    onReplyComment: (parentCommentId: String, content: String) -> Unit,
+    onSelectMode: (CommentTabMode) -> Unit,
+    onSendComment: (content: String, gifUrl: String?, parentCommentId: String?, replyToAuthor: String?) -> Unit,
+    onSendLiveMessage: (content: String, gifUrl: String?, replyTo: LiveChatMessage?, attachAnimeCard: SharedAnimeCard?) -> Unit,
     onLikeComment: (String) -> Unit,
     onLikeReply: (parentCommentId: String, replyId: String) -> Unit,
     onDeleteComment: (String) -> Unit,
     onDeleteReply: (parentCommentId: String, replyId: String) -> Unit,
+    onReportComment: (String) -> Unit,
+    onToggleLiveLike: (String) -> Unit,
+    onDeleteLiveMessage: (String) -> Unit,
+    onLoadGifs: (String) -> Unit,
+    onClearError: () -> Unit,
+    onAnimeCardClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var draft by remember { mutableStateOf("") }
-    var replyingTo by remember { mutableStateOf<AnimeComment?>(null) }
-    var replyingToAuthor by remember { mutableStateOf<String?>(null) }
-    var expandedReplyIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var pendingDeleteComment by remember { mutableStateOf<AnimeComment?>(null) }
-    var pendingDeleteReply by remember { mutableStateOf<Pair<String, CommentReply>?>(null) }
+    var selectedGifUrl by remember { mutableStateOf<String?>(null) }
+    var attachAnimeEnabled by remember { mutableStateOf(false) }
+    var replyToLive by remember { mutableStateOf<LiveChatMessage?>(null) }
+    var replyToAnime by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showGifPicker by remember { mutableStateOf(false) }
+    val isLive = commentsExtras.commentMode == CommentTabMode.LIVE
+
+    val top5CommentIds = remember(comments) {
+        comments
+            .filter { it.likes > 0 }
+            .sortedWith(compareByDescending<AnimeComment> { it.likes }.thenByDescending { it.createdAtMs })
+            .take(5)
+            .map { it.id }
+            .toSet()
+    }
 
     Column(
         modifier = modifier
@@ -948,30 +976,28 @@ fun PlayerCommentsOverlay(
             .navigationBarsPadding()
             .testTag("player_comments_panel")
     ) {
-        // Header: buttonBack + "Comments (N)" + buttonClose (fragment_comment.xml)
+        // Header: back + title + close
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
                 onClick = onClose,
-                modifier = Modifier
-                    .size(44.dp)
-                    .testTag("player_comments_back")
+                modifier = Modifier.testTag("player_comments_back")
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_back),
                     contentDescription = "Back",
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "Comments (${comments.size})",
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 24.sp,
+                text = if (isLive) "Live Chat" else "Comments (${maxOf(commentsExtras.totalCommentsCount, comments.size)})",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = Color.White,
@@ -979,493 +1005,198 @@ fun PlayerCommentsOverlay(
             )
             IconButton(
                 onClick = onClose,
-                modifier = Modifier
-                    .size(44.dp)
-                    .testTag("player_comments_close")
+                modifier = Modifier.testTag("player_comments_close")
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_clear),
                     contentDescription = "Close comments",
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                     colorFilter = ColorFilter.tint(Color.White)
                 )
             }
         }
 
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            CommentModeSwitcher(
+                selectedMode = commentsExtras.commentMode,
+                totalAnimeComments = maxOf(commentsExtras.totalCommentsCount, comments.size),
+                liveCount = commentsExtras.liveMessages.size,
+                isLiveConnected = commentsExtras.isLiveConnected,
+                onSelectMode = { mode ->
+                    replyToLive = null
+                    replyToAnime = null
+                    onSelectMode(mode)
+                }
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            val modeHint = when {
+                isLive && commentsExtras.isLiveConnected ->
+                    "Global live chat • ${commentsExtras.liveOnlineCount.coerceAtLeast(1)} online • Last 300 messages"
+                isLive && commentsExtras.isBackendConfigured ->
+                    "Connecting to global live chat..."
+                isLive ->
+                    "Live chat across all animes"
+                commentsExtras.isBackendConfigured ->
+                    "Top 5 most-loved pinned • Keeps 200 comments"
+                else ->
+                    "Comments for ${currentAnimeCard.title}"
+            }
+            Text(
+                text = modeHint,
+                fontSize = 10.sp,
+                color = AniLabTextMuted,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            itemsIndexed(comments, key = { index, comment -> "${comment.id}_$index" }) { _, comment ->
-                val isLiked = comment.id in likedCommentIds
-                val isOwnComment = comment.id in ownCommentIds || comment.author == "You"
-                val repliesExpanded = comment.id in expandedReplyIds
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 10.dp)
-                ) {
-                    // item_comment.xml top row: 48dp Circle Avatar + textUserName + own-only buttonMoreOption
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(AniLabChipInactive),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = comment.avatarInitials,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AniLabRed
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = comment.author,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = Color.White
-                            )
-                            if (!comment.episodeTag.isNullOrBlank()) {
-                                Text(
-                                    text = comment.episodeTag,
-                                    fontSize = 11.sp,
-                                    color = AniLabTextSecondary
-                                )
-                            }
-                        }
-                        if (isOwnComment) {
-                            IconButton(
-                                onClick = { pendingDeleteComment = comment },
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("comment_more_${comment.id}")
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_more_option),
-                                    contentDescription = "Delete your comment",
-                                    modifier = Modifier.size(20.dp),
-                                    colorFilter = ColorFilter.tint(Color.White)
-                                )
-                            }
-                        }
-                    }
-
-                    if (comment.content.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(12.dp))
+            if (isLive) {
+                if (commentsExtras.liveMessages.isEmpty()) {
+                    item(key = "player_live_empty") {
                         Text(
-                            text = comment.content,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp
-                            ),
-                            color = Color.White
+                            text = "No live messages yet. Say hi or share what you're watching!",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AniLabTextMuted,
+                            modifier = Modifier.padding(vertical = 18.dp, horizontal = 8.dp)
                         )
                     }
-                    if (!comment.gifUrl.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        com.example.ui.components.CommentGifPreview(gifUrl = comment.gifUrl)
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // item_comment.xml action row: toggleable love button + reply + timeAgo
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onLikeComment(comment.id) }
-                                .padding(horizontal = 4.dp, vertical = 4.dp)
-                                .testTag("comment_like_${comment.id}"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Image(
-                                painter = painterResource(
-                                    id = if (isLiked) R.drawable.ic_liked else R.drawable.ic_unlike
-                                ),
-                                contentDescription = if (isLiked) "Unlike comment" else "Like comment",
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "${comment.likes}",
-                                fontSize = 12.sp,
-                                color = if (isLiked) AniLabRed else Color.White
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(20.dp))
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable {
-                                    replyingTo = comment
-                                    replyingToAuthor = comment.author
-                                }
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                                .testTag("comment_reply_btn_${comment.id}"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.reply_share_left),
-                                contentDescription = "Reply",
-                                modifier = Modifier.size(18.dp),
-                                colorFilter = ColorFilter.tint(Color.White)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Reply",
-                                fontSize = 12.sp,
-                                color = Color.White
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(18.dp))
-                        Text(
-                            text = comment.timeAgo,
-                            fontSize = 12.sp,
-                            color = AniLabTextSecondary
+                } else {
+                    itemsIndexed(
+                        commentsExtras.liveMessages,
+                        key = { index, msg -> "plive_${msg.id}_$index" }
+                    ) { _, msg ->
+                        val isLiked = msg.id in commentsExtras.likedLiveIds
+                        val isOwn = msg.id in commentsExtras.ownLiveIds ||
+                            (commentsExtras.currentUserId.isNotBlank() && msg.userId == commentsExtras.currentUserId)
+                        LiveChatMessageRow(
+                            message = msg,
+                            isLiked = isLiked,
+                            isOwn = isOwn,
+                            onToggleLike = { onToggleLiveLike(msg.id) },
+                            onReply = { replyToLive = msg },
+                            onDelete = { onDeleteLiveMessage(msg.id) },
+                            onAnimeCardClick = onAnimeCardClick
                         )
                     }
-
-                    // buttonNumberReply (red 14sp + ic_arrow_down)
-                    if (comment.replies.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier
-                                .padding(start = 36.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    expandedReplyIds = if (repliesExpanded) {
-                                        expandedReplyIds - comment.id
-                                    } else {
-                                        expandedReplyIds + comment.id
-                                    }
-                                }
-                                .padding(horizontal = 6.dp, vertical = 6.dp)
-                                .testTag("comment_view_replies_${comment.id}"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (repliesExpanded) {
-                                    "Hide replies"
-                                } else {
-                                    "View ${comment.replies.size} ${if (comment.replies.size == 1) "reply" else "replies"}"
-                                },
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AniLabRed
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_arrow_down),
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                colorFilter = ColorFilter.tint(AniLabRed)
-                            )
-                        }
-
-                        if (repliesExpanded) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                comment.replies.forEach { reply ->
-                                    val isReplyLiked = reply.id in likedReplyIds
-                                    val isOwnReply = reply.id in ownReplyIds || reply.author == "You"
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.ic_reply_comment),
-                                            contentDescription = null,
-                                            modifier = Modifier
-                                                .padding(start = 10.dp)
-                                                .width(24.dp)
-                                                .height(28.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(top = 6.dp)
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(40.dp)
-                                                        .clip(CircleShape)
-                                                        .background(AniLabChipInactive),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = reply.avatarInitials,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = AniLabRed
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(12.dp))
-                                                Text(
-                                                    text = reply.author,
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                if (isOwnReply) {
-                                                    IconButton(
-                                                        onClick = { pendingDeleteReply = comment.id to reply },
-                                                        modifier = Modifier.size(36.dp)
-                                                    ) {
-                                                        Image(
-                                                            painter = painterResource(id = R.drawable.ic_more_option),
-                                                            contentDescription = "Delete your reply",
-                                                            modifier = Modifier.size(18.dp),
-                                                            colorFilter = ColorFilter.tint(Color.White)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            if (reply.content.isNotBlank()) {
-                                                Spacer(modifier = Modifier.height(8.dp))
-                                                Text(
-                                                    text = reply.content,
-                                                    fontSize = 14.sp,
-                                                    lineHeight = 19.sp,
-                                                    color = Color.White
-                                                )
-                                            }
-                                            if (!reply.gifUrl.isNullOrBlank()) {
-                                                Spacer(modifier = Modifier.height(6.dp))
-                                                com.example.ui.components.CommentGifPreview(gifUrl = reply.gifUrl)
-                                            }
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .clickable { onLikeReply(comment.id, reply.id) }
-                                                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                                                        .testTag("reply_like_${reply.id}"),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Image(
-                                                        painter = painterResource(
-                                                            id = if (isReplyLiked) R.drawable.ic_liked else R.drawable.ic_unlike
-                                                        ),
-                                                        contentDescription = if (isReplyLiked) "Unlike reply" else "Like reply",
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(
-                                                        text = "${reply.likes}",
-                                                        fontSize = 12.sp,
-                                                        color = if (isReplyLiked) AniLabRed else Color.White
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(14.dp))
-                                                Row(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .clickable {
-                                                            replyingTo = comment
-                                                            replyingToAuthor = reply.author
-                                                        }
-                                                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Image(
-                                                        painter = painterResource(id = R.drawable.reply_share_left),
-                                                        contentDescription = "Reply",
-                                                        modifier = Modifier.size(15.dp),
-                                                        colorFilter = ColorFilter.tint(Color.White)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text(
-                                                        text = "Reply",
-                                                        fontSize = 12.sp,
-                                                        color = Color.White
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(14.dp))
-                                                Text(
-                                                    text = reply.timeAgo,
-                                                    fontSize = 12.sp,
-                                                    color = AniLabTextSecondary
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                }
+            } else {
+                if (comments.isEmpty()) {
+                    item(key = "player_comments_empty") {
+                        Text(
+                            text = "Be the first to comment on ${currentAnimeCard.title}.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AniLabTextMuted,
+                            modifier = Modifier.padding(vertical = 18.dp, horizontal = 8.dp)
+                        )
+                    }
+                } else {
+                    itemsIndexed(
+                        comments,
+                        key = { index, comment -> "pcmt_${comment.id}_$index" }
+                    ) { _, comment ->
+                        val isLiked = comment.id in likedCommentIds
+                        val isOwn = comment.id in ownCommentIds ||
+                            comment.author == "You" ||
+                            (commentsExtras.currentUserId.isNotBlank() && comment.userId == commentsExtras.currentUserId)
+                        AnimeCommentThreadItem(
+                            comment = comment,
+                            isLiked = isLiked,
+                            isOwn = isOwn,
+                            likedReplyIds = likedReplyIds,
+                            ownReplyIds = ownReplyIds,
+                            isTopPinned = comment.id in top5CommentIds,
+                            onToggleLike = { onLikeComment(comment.id) },
+                            onReply = { parentId, author -> replyToAnime = parentId to author },
+                            onDelete = { onDeleteComment(comment.id) },
+                            onReport = { onReportComment(comment.id) },
+                            onToggleReplyLike = { replyId -> onLikeReply(comment.id, replyId) },
+                            onDeleteReply = { replyId -> onDeleteReply(comment.id, replyId) }
+                        )
                     }
                 }
             }
         }
 
-        // Bottom #1F222A comment composer matching fragment_comment.xml #layoutInput
         Surface(
-            color = AniLabCard,
+            color = AniLabSurface,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (replyingTo != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(AniLabChipInactive)
-                            .padding(horizontal = 24.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Replying to @${replyingToAuthor ?: replyingTo?.author}",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AniLabRed
-                        )
-                        Text(
-                            text = "Cancel",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AniLabTextSecondary,
-                            modifier = Modifier.clickable {
-                                replyingTo = null
-                                replyingToAuthor = null
-                            }
-                        )
+            EnhancedCommentComposer(
+                draft = draft,
+                onDraftChange = {
+                    draft = it
+                    if (commentsExtras.statusError != null) onClearError()
+                },
+                placeholder = if (isLive) "Chat live with everyone..." else "Add a comment...",
+                isLiveMode = isLive,
+                attachAnimeEnabled = attachAnimeEnabled,
+                onToggleAttachAnime = { attachAnimeEnabled = !attachAnimeEnabled },
+                currentAnimeCard = currentAnimeCard,
+                selectedGifUrl = selectedGifUrl,
+                onClearGif = { selectedGifUrl = null },
+                onOpenGifPicker = {
+                    showGifPicker = true
+                    if (commentsExtras.gifPicker.gifs.isEmpty()) {
+                        onLoadGifs("")
                     }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(56.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(AniLabChipInactive)
-                            .padding(horizontal = 20.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (draft.isEmpty()) {
-                            Text(
-                                text = if (replyingTo != null) "Write a reply…" else "Add comment…",
-                                fontSize = 14.sp,
-                                color = AniLabTextMuted
-                            )
-                        }
-                        BasicTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
-                            singleLine = true,
-                            cursorBrush = SolidColor(AniLabRed),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = Color.White,
-                                fontSize = 14.sp
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("player_comment_input")
+                },
+                replyingToAuthor = if (isLive) replyToLive?.author else replyToAnime?.second,
+                replyingToPreview = if (isLive) {
+                    replyToLive?.content?.ifBlank { "[GIF]" }?.take(60)
+                } else {
+                    null
+                },
+                onCancelReply = {
+                    replyToLive = null
+                    replyToAnime = null
+                },
+                statusError = commentsExtras.statusError,
+                onSend = {
+                    if (isLive) {
+                        onSendLiveMessage(
+                            draft,
+                            selectedGifUrl,
+                            replyToLive,
+                            if (attachAnimeEnabled) currentAnimeCard else null
                         )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                if (draft.isNotBlank()) {
-                                    val target = replyingTo
-                                    if (target != null) {
-                                        val clean = draft.trim()
-                                        val finalReply = if (replyingToAuthor != null && replyingToAuthor != target.author) {
-                                            "@${replyingToAuthor} $clean"
-                                        } else {
-                                            clean
-                                        }
-                                        onReplyComment(target.id, finalReply)
-                                        expandedReplyIds = expandedReplyIds + target.id
-                                        replyingTo = null
-                                        replyingToAuthor = null
-                                    } else {
-                                        onSendComment(draft)
-                                    }
-                                    draft = ""
-                                }
-                            }
-                            .testTag("player_comment_send"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_send_comment),
-                            contentDescription = "Send comment",
-                            modifier = Modifier.size(56.dp)
+                        replyToLive = null
+                    } else {
+                        onSendComment(
+                            draft,
+                            selectedGifUrl,
+                            replyToAnime?.first,
+                            replyToAnime?.second
                         )
+                        replyToAnime = null
                     }
-                }
-            }
+                    draft = ""
+                    selectedGifUrl = null
+                },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
         }
     }
 
-    // Matches bottom_sheet_action_comment.xml / fragment_comment.xml #layoutActionComment
-    if (pendingDeleteComment != null || pendingDeleteReply != null) {
-        ModalBottomSheet(
-            onDismissRequest = {
-                pendingDeleteComment = null
-                pendingDeleteReply = null
+    if (showGifPicker) {
+        SfwGifPickerSheet(
+            gifs = commentsExtras.gifPicker.gifs,
+            isLoading = commentsExtras.gifPicker.isLoading,
+            blockedNsfw = commentsExtras.gifPicker.blockedNsfw,
+            onSearch = { q -> onLoadGifs(q) },
+            onPickGif = { url ->
+                selectedGifUrl = url
+                showGifPicker = false
             },
-            containerColor = AniLabCard,
-            contentColor = Color.White,
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 8.dp, bottom = 6.dp)
-                        .width(38.dp)
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .background(AniLabButtonGray)
-                )
-            }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        pendingDeleteComment?.let { onDeleteComment(it.id) }
-                        pendingDeleteReply?.let { (parentId, reply) -> onDeleteReply(parentId, reply.id) }
-                        pendingDeleteComment = null
-                        pendingDeleteReply = null
-                    }
-                    .padding(horizontal = 24.dp, vertical = 20.dp)
-                    .testTag("comment_delete_confirm"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_delete),
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(16.dp))
-                Text(
-                    text = "Delete comment",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-            }
-            HorizontalDivider(color = AniLabBorder, thickness = 1.dp)
-            Spacer(modifier = Modifier.height(28.dp))
-        }
+            onDismiss = { showGifPicker = false }
+        )
     }
 }

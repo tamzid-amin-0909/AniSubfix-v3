@@ -19,6 +19,7 @@ interface LiveMessageRow {
   user_id: string;
   author: string;
   avatar_initials: string;
+  avatar_url: string | null;
   content: string;
   gif_url: string | null;
   reply_to_id: string | null;
@@ -104,6 +105,28 @@ function sanitizeText(raw: unknown, maxLen: number): string {
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
     .trim()
     .slice(0, maxLen);
+}
+
+const ALLOWED_MAL_AVATAR_HOSTS = new Set([
+  "cdn.myanimelist.net",
+  "myanimelist.net"
+]);
+
+function validateMalAvatarUrl(raw: unknown): string | null {
+  if (raw == null || raw === "") return null;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 400) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_MAL_AVATAR_HOSTS.has(host)) return null;
+  return parsed.toString();
 }
 
 function makeInitials(author: string): string {
@@ -279,7 +302,7 @@ async function handleGetComments(env: Env, animeId: string, viewerId: string | n
 
   const topLevelRes = await env.DB
     .prepare(
-      `SELECT id, user_id, author, avatar_initials, content, gif_url, episode_tag, likes, created_at
+      `SELECT id, user_id, author, avatar_initials, avatar_url, content, gif_url, episode_tag, likes, created_at
        FROM comments
        WHERE anime_id = ? AND parent_comment_id IS NULL AND is_hidden = 0
        ORDER BY created_at DESC
@@ -291,6 +314,7 @@ async function handleGetComments(env: Env, animeId: string, viewerId: string | n
       user_id: string;
       author: string;
       avatar_initials: string;
+      avatar_url: string | null;
       content: string;
       gif_url: string | null;
       episode_tag: string | null;
@@ -300,7 +324,7 @@ async function handleGetComments(env: Env, animeId: string, viewerId: string | n
 
   const replyRes = await env.DB
     .prepare(
-      `SELECT id, parent_comment_id, reply_to_author, user_id, author, avatar_initials, content, gif_url, likes, created_at
+      `SELECT id, parent_comment_id, reply_to_author, user_id, author, avatar_initials, avatar_url, content, gif_url, likes, created_at
        FROM comments
        WHERE anime_id = ? AND parent_comment_id IS NOT NULL AND is_hidden = 0
        ORDER BY created_at ASC
@@ -314,6 +338,7 @@ async function handleGetComments(env: Env, animeId: string, viewerId: string | n
       user_id: string;
       author: string;
       avatar_initials: string;
+      avatar_url: string | null;
       content: string;
       gif_url: string | null;
       likes: number;
@@ -343,6 +368,7 @@ async function handleGetComments(env: Env, animeId: string, viewerId: string | n
       userId: r.user_id,
       author: r.author,
       avatarInitials: r.avatar_initials,
+      avatarUrl: r.avatar_url,
       content: r.content,
       gifUrl: r.gif_url,
       replyToAuthor: r.reply_to_author,
@@ -358,6 +384,7 @@ async function handleGetComments(env: Env, animeId: string, viewerId: string | n
     userId: c.user_id,
     author: c.author,
     avatarInitials: c.avatar_initials,
+    avatarUrl: c.avatar_url,
     content: c.content,
     gifUrl: c.gif_url,
     episodeTag: c.episode_tag,
@@ -389,6 +416,7 @@ async function handlePostComment(request: Request, env: Env, animeId: string): P
   if (!USER_ID_REGEX.test(userId)) return errorJson("Invalid userId", 401);
 
   const author = sanitizeText(body.author, MAX_AUTHOR_LEN) || "AniLab Viewer";
+  const avatarUrl = validateMalAvatarUrl(body.avatarUrl);
   const content = sanitizeText(body.content, MAX_CONTENT_LEN);
   const rawGifUrl = body.gifUrl;
   const gifUrl = validateSafeGifUrl(rawGifUrl);
@@ -428,9 +456,9 @@ async function handlePostComment(request: Request, env: Env, animeId: string): P
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO comments
-       (id, anime_id, parent_comment_id, reply_to_author, user_id, author, avatar_initials, content, gif_url, episode_tag, likes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
-    ).bind(id, animeId, parentCommentId, replyToAuthor, userId, author, initials, content, gifUrl, episodeTag, now),
+       (id, anime_id, parent_comment_id, reply_to_author, user_id, author, avatar_initials, avatar_url, content, gif_url, episode_tag, likes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+    ).bind(id, animeId, parentCommentId, replyToAuthor, userId, author, initials, avatarUrl, content, gifUrl, episodeTag, now),
     env.DB.prepare(
       `INSERT INTO anime_stats (anime_id, total_comments, updated_at)
        VALUES (?, 1, ?)
@@ -447,6 +475,7 @@ async function handlePostComment(request: Request, env: Env, animeId: string): P
     userId,
     author,
     avatarInitials: initials,
+    avatarUrl,
     content,
     gifUrl,
     episodeTag,
@@ -552,38 +581,84 @@ async function handleGetGifs(request: Request, env: Env): Promise<Response> {
     return errorJson("NSFW GIF searches are blocked", 400);
   }
 
-  // Optional KLIPY keyword search if the owner configured KLIPY_API_KEY as a Worker secret
-  if (query && env.KLIPY_API_KEY) {
-    const klipyUrl = new URL(`https://api.klipy.com/api/v1/${encodeURIComponent(env.KLIPY_API_KEY)}/gifs/search`);
-    klipyUrl.searchParams.set("q", query);
-    klipyUrl.searchParams.set("per_page", "18");
+  // Optional KLIPY keyword search & trending if the owner configured KLIPY_API_KEY as a Worker secret
+  if (env.KLIPY_API_KEY) {
+    const endpoint = query ? "search" : "trending";
+    const klipyUrl = new URL(`https://api.klipy.com/api/v1/${encodeURIComponent(env.KLIPY_API_KEY)}/gifs/${endpoint}`);
+    if (query) klipyUrl.searchParams.set("q", query);
+    klipyUrl.searchParams.set("per_page", "24");
+    klipyUrl.searchParams.set("limit", "24");
     klipyUrl.searchParams.set("content_filter", "high");
-    const resp = await fetch(klipyUrl.toString());
-    if (resp.ok) {
-      const payload = (await resp.json()) as { data?: { data?: Array<Record<string, unknown>> } };
-      const items = (payload.data?.data ?? [])
-        .map((item) => {
-          const title = sanitizeText(item.title, 80);
-          if (containsNsfwTerm(title)) return null;
-          const file = item.file as Record<string, Record<string, { url?: string }>> | undefined;
-          const rawUrl = file?.sm?.gif?.url ?? file?.hd?.gif?.url ?? file?.sm?.webp?.url;
-          const safeUrl = validateSafeGifUrl(rawUrl);
-          if (!safeUrl) return null;
-          return { url: safeUrl, label: title || query, source: "klipy" };
-        })
-        .filter(Boolean);
-      return json({ source: "klipy", keywordSearchEnabled: true, gifs: items });
+    klipyUrl.searchParams.set("customer_id", "anilab");
+    try {
+      const resp = await fetch(klipyUrl.toString(), {
+        headers: { Accept: "application/json", "User-Agent": "AniLab-Comments-Worker/1.0" }
+      });
+      if (resp.ok) {
+        const payload = (await resp.json()) as {
+          data?: { data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>;
+          results?: Array<Record<string, unknown>>;
+        };
+        const rawList = Array.isArray(payload.data)
+          ? payload.data
+          : Array.isArray(payload.data?.data)
+            ? payload.data.data
+            : Array.isArray(payload.results)
+              ? payload.results
+              : [];
+        const items = rawList
+          .map((item) => {
+            const title = sanitizeText(item.title ?? item.content_description, 80);
+            if (containsNsfwTerm(title)) return null;
+            const file = item.file as Record<string, Record<string, { url?: string }>> | undefined;
+            const mediaFormats = item.media_formats as Record<string, { url?: string }> | undefined;
+            const rawUrl =
+              file?.sm?.gif?.url ??
+              file?.xs?.gif?.url ??
+              file?.md?.gif?.url ??
+              file?.hd?.gif?.url ??
+              file?.sm?.webp?.url ??
+              mediaFormats?.tinygif?.url ??
+              mediaFormats?.gif?.url ??
+              mediaFormats?.nanogif?.url;
+            const safeUrl = validateSafeGifUrl(rawUrl);
+            if (!safeUrl) return null;
+            return { url: safeUrl, label: title || query || "GIF", source: "klipy" };
+          })
+          .filter(Boolean);
+        if (items.length > 0) {
+          return json({ source: "klipy", keywordSearchEnabled: true, gifs: items });
+        }
+      }
+    } catch {
+      // Fall through to keyless SFW anime GIF providers
     }
   }
 
-  // Keyless SFW anime reactions from nekos.best + otakugifs.xyz
-  const chosenCat = category || "happy";
-  const nekosCat = SAFE_NEKOS_CATEGORIES.has(chosenCat) ? chosenCat : null;
-  const otakuCat = SAFE_OTAKU_REACTIONS.has(chosenCat) ? chosenCat : null;
+  // Keyless SFW anime GIF search (smart-maps keywords to nekos.best + otakugifs.xyz reactions)
+  const SEARCH_ALIASES: Record<string, string> = {
+    lol: "laugh", funny: "laugh", haha: "laugh", meme: "smug",
+    sad: "cry", tear: "cry", hi: "wave", hello: "wave", hey: "wave",
+    bye: "wave", love: "hug", cute: "pat", shy: "blush", angry: "mad",
+    mad: "angry", wow: "surprised", shock: "shock", ok: "thumbsup",
+    nice: "thumbsup", cool: "cool", good: "thumbsup", yes: "yes",
+    no: "nope", nah: "nope", sleepy: "sleep", tired: "yawn",
+    run: "run", panic: "panic", scary: "scared", party: "dance",
+    yay: "celebrate", hype: "excited", cringe: "facepalm", idiot: "baka",
+    thinking: "think", idk: "shrug", bravo: "clap", gg: "salute"
+  };
+
+  const mappedQuery = query
+    .split(/\s+/)
+    .map((w) => SEARCH_ALIASES[w] ?? w)
+    .find((w) => SAFE_NEKOS_CATEGORIES.has(w) || SAFE_OTAKU_REACTIONS.has(w));
+  const chosenCat = mappedQuery || (SAFE_NEKOS_CATEGORIES.has(category) || SAFE_OTAKU_REACTIONS.has(category) ? category : "laugh");
+  const nekosCat = SAFE_NEKOS_CATEGORIES.has(chosenCat) ? chosenCat : "happy";
+  const otakuCat = SAFE_OTAKU_REACTIONS.has(chosenCat) ? chosenCat : "smile";
 
   const gifs: Array<{ url: string; label: string; source: string }> = [];
   if (nekosCat) {
-    const res = await fetch(`https://nekos.best/api/v2/${encodeURIComponent(nekosCat)}?amount=8`);
+    const res = await fetch(`https://nekos.best/api/v2/${encodeURIComponent(nekosCat)}?amount=10`);
     if (res.ok) {
       const data = (await res.json()) as { results?: Array<{ url?: string; anime_name?: string }> };
       for (const r of data.results ?? []) {
@@ -599,8 +674,8 @@ async function handleGetGifs(request: Request, env: Env): Promise<Response> {
     }
   }
 
-  if (otakuCat && gifs.length < 10) {
-    const calls = Array.from({ length: 4 }, () =>
+  if (otakuCat && gifs.length < 15) {
+    const calls = Array.from({ length: 6 }, () =>
       fetch(`https://api.otakugifs.xyz/gif?reaction=${encodeURIComponent(otakuCat)}&format=gif`)
         .then((r) => (r.ok ? (r.json() as Promise<{ url?: string }>) : null))
         .catch(() => null)
@@ -618,7 +693,7 @@ async function handleGetGifs(request: Request, env: Env): Promise<Response> {
 
   return json({
     source: "keyless",
-    keywordSearchEnabled: Boolean(env.KLIPY_API_KEY),
+    keywordSearchEnabled: true,
     gifs
   });
 }
@@ -640,6 +715,7 @@ export class LiveChatRoom extends DurableObject<Env> {
           user_id TEXT NOT NULL,
           author TEXT NOT NULL,
           avatar_initials TEXT NOT NULL,
+          avatar_url TEXT,
           content TEXT NOT NULL,
           gif_url TEXT,
           reply_to_id TEXT,
@@ -656,6 +732,11 @@ export class LiveChatRoom extends DurableObject<Env> {
           PRIMARY KEY (message_id, user_id)
         );
       `);
+      try {
+        this.ctx.storage.sql.exec("ALTER TABLE live_messages ADD COLUMN avatar_url TEXT");
+      } catch {
+        // Column already exists
+      }
     });
   }
 
@@ -673,6 +754,7 @@ export class LiveChatRoom extends DurableObject<Env> {
       userId: r.user_id,
       author: r.author,
       avatarInitials: r.avatar_initials,
+      avatarUrl: r.avatar_url ?? null,
       content: r.content,
       gifUrl: r.gif_url,
       replyToId: r.reply_to_id,
@@ -775,6 +857,7 @@ export class LiveChatRoom extends DurableObject<Env> {
       }
 
       const author = sanitizeText(data.author, MAX_AUTHOR_LEN) || "AniLab Viewer";
+      const avatarUrl = validateMalAvatarUrl(data.avatarUrl);
       const content = sanitizeText(data.content, MAX_CONTENT_LEN);
       const rawGif = data.gifUrl;
       const gifUrl = validateSafeGifUrl(rawGif);
@@ -797,9 +880,9 @@ export class LiveChatRoom extends DurableObject<Env> {
       this.lastPostByUser.set(userId, now);
       this.ctx.storage.sql.exec(
         `INSERT INTO live_messages
-         (id, user_id, author, avatar_initials, content, gif_url, reply_to_id, reply_to_author, reply_to_preview, attached_anime_json, likes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-        id, userId, author, initials, content, gifUrl, replyToId, replyToAuthor, replyToPreview,
+         (id, user_id, author, avatar_initials, avatar_url, content, gif_url, reply_to_id, reply_to_author, reply_to_preview, attached_anime_json, likes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+        id, userId, author, initials, avatarUrl, content, gifUrl, replyToId, replyToAuthor, replyToPreview,
         attachedAnime ? JSON.stringify(attachedAnime) : null, now
       );
       this.pruneOldMessages();
@@ -809,6 +892,7 @@ export class LiveChatRoom extends DurableObject<Env> {
         userId,
         author,
         avatarInitials: initials,
+        avatarUrl,
         content,
         gifUrl,
         replyToId,

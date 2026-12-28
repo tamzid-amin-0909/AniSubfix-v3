@@ -213,13 +213,16 @@ data class UserPreferences(
     val showRatingBadge: Boolean = true,
     val showHdBadge: Boolean = true,
     val summonRarityTitles: Map<String, String> = emptyMap(),
-    val commentsBackendUrl: String = "",
-    val commentUserId: String = ""
+    val commentsBackendUrl: String = DEFAULT_COMMENTS_BACKEND_URL,
+    val commentUserId: String = "",
+    val commentAvatarUrl: String = "",
+    val commentAvatarName: String = ""
 ) {
     companion object {
         const val MIN_HOME_CARD_SCALE = 0.75f
         const val MAX_HOME_CARD_SCALE = 1.35f
         const val DEFAULT_HOME_CARD_SCALE = 1.0f
+        const val DEFAULT_COMMENTS_BACKEND_URL = "https://anilabcomments.teambd144.workers.dev"
     }
 }
 
@@ -288,6 +291,8 @@ class UserPreferencesRepository(private val context: Context) {
         val MIGRATED_DECODE_THREAD_1 = booleanPreferencesKey("migrated_decode_thread_1")
         val COMMENTS_BACKEND_URL = stringPreferencesKey("comments_backend_url")
         val COMMENT_USER_ID = stringPreferencesKey("comment_user_id")
+        val COMMENT_AVATAR_URL = stringPreferencesKey("comment_avatar_url")
+        val COMMENT_AVATAR_NAME = stringPreferencesKey("comment_avatar_name")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -409,8 +414,12 @@ class UserPreferencesRepository(private val context: Context) {
             showRatingBadge = prefs[Keys.SHOW_RATING_BADGE] ?: true,
             showHdBadge = prefs[Keys.SHOW_HD_BADGE] ?: true,
             summonRarityTitles = parseSummonRarities(prefs[Keys.SUMMON_RARITY_TITLES]),
-            commentsBackendUrl = prefs[Keys.COMMENTS_BACKEND_URL].orEmpty().trim(),
-            commentUserId = prefs[Keys.COMMENT_USER_ID].orEmpty().trim()
+            commentsBackendUrl = prefs[Keys.COMMENTS_BACKEND_URL]?.trim()
+                ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: UserPreferences.DEFAULT_COMMENTS_BACKEND_URL,
+            commentUserId = prefs[Keys.COMMENT_USER_ID].orEmpty().trim(),
+            commentAvatarUrl = prefs[Keys.COMMENT_AVATAR_URL].orEmpty().trim(),
+            commentAvatarName = prefs[Keys.COMMENT_AVATAR_NAME].orEmpty().trim()
         )
     }
 
@@ -801,12 +810,24 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setCommentsBackendUrl(url: String) {
         val cleaned = url.trim().trimEnd('/')
-        val safeUrl = if (cleaned.isEmpty() || cleaned.startsWith("https://", ignoreCase = true)) {
+        val safeUrl = if (cleaned.isEmpty()) {
+            UserPreferences.DEFAULT_COMMENTS_BACKEND_URL
+        } else if (cleaned.startsWith("https://", ignoreCase = true)) {
             cleaned
         } else {
             return
         }
         context.dataStore.edit { it[Keys.COMMENTS_BACKEND_URL] = safeUrl }
+    }
+
+    suspend fun setCommentCharacterAvatar(name: String, malImageUrl: String) {
+        val cleanName = name.trim().take(32)
+        val cleanUrl = malImageUrl.trim()
+        if (!com.example.data.remote.comments.SafeGifFilter.isSafeMalAvatarUrl(cleanUrl) || cleanName.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.COMMENT_AVATAR_NAME] = cleanName
+            prefs[Keys.COMMENT_AVATAR_URL] = cleanUrl
+        }
     }
 
     suspend fun ensureCommentUserId(): String {

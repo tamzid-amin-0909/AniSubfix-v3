@@ -906,7 +906,10 @@ fun AniLabApp(
                             )
                             PlayerScreen(
                                 viewModel = vm,
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onAnimeCardClick = { targetId ->
+                                    navController.navigate(AniLabRoutes.detail(targetId))
+                                }
                             )
                         }
                     }

@@ -16,6 +16,7 @@ import com.example.data.model.DownloadSubtitleRequest
 import com.example.data.model.EpisodeItem
 import com.example.data.model.GifItem
 import com.example.data.model.LiveChatMessage
+import com.example.data.model.MalCharacterItem
 import com.example.data.model.ServerMode
 import com.example.data.model.SharedAnimeCard
 import com.example.data.model.StreamDownloadOptions
@@ -61,7 +62,11 @@ data class CommentsExtrasState(
     val isBackendConfigured: Boolean = false,
     val currentUserId: String = "",
     val statusError: String? = null,
-    val gifPicker: GifPickerUiState = GifPickerUiState()
+    val gifPicker: GifPickerUiState = GifPickerUiState(),
+    val characters: List<MalCharacterItem> = emptyList(),
+    val isCharactersLoading: Boolean = false,
+    val selectedAvatarUrl: String = "",
+    val selectedAvatarName: String = ""
 )
 
 @Immutable
@@ -169,6 +174,7 @@ class DetailViewModel(
     private var downloadProbeJob: Job? = null
     private var liveChatConnection: LiveChatConnection? = null
     private var gifFetchJob: Job? = null
+    private var charactersLoadedForKey: String? = null
     private val _downloadOptions = MutableStateFlow(StreamDownloadOptions())
     val downloadOptions: StateFlow<StreamDownloadOptions> = _downloadOptions
 
@@ -242,7 +248,10 @@ class DetailViewModel(
         val downloads = values[7] as List<DownloadEntity>
         val prefs = values[8] as com.example.data.local.UserPreferences
         val audioChoice = values[9] as AudioType?
-        val extras = values[10] as CommentsExtrasState
+        val extras = (values[10] as CommentsExtrasState).copy(
+            selectedAvatarUrl = prefs.commentAvatarUrl,
+            selectedAvatarName = prefs.commentAvatarName
+        )
 
         repository.syncInterceptorMode(prefs.serverMode)
 
@@ -327,6 +336,9 @@ class DetailViewModel(
                             isEpisodesLoading = false
                         )
                     }
+                    if (commentsExtrasState.value.characters.isEmpty()) {
+                        loadMalCharactersIfNeeded(enriched.anime.malId, enriched.anime.title)
+                    }
                     isLoading.value = false
                 }
             }
@@ -349,6 +361,10 @@ class DetailViewModel(
                 } else {
                     isLoading.value = true
                 }
+            }
+
+            (initialCachedDetail?.anime ?: initialPreviewDetail)?.let { early ->
+                loadMalCharactersIfNeeded(early.malId, early.title)
             }
 
             launch {
@@ -384,6 +400,7 @@ class DetailViewModel(
                 } else {
                     detailFetchState.update { it.copy(isEpisodesLoading = false) }
                 }
+                loadMalCharactersIfNeeded(freshPayload.anime.malId, freshPayload.anime.title)
             } else if (!shownCachedSnapshot) {
                 detailFetchState.value = DetailFetchState(
                     result = detail,
@@ -391,8 +408,42 @@ class DetailViewModel(
                 )
             } else {
                 detailFetchState.update { it.copy(isEpisodesLoading = false) }
+                currentPayload?.let { loadMalCharactersIfNeeded(it.anime.malId, it.anime.title) }
             }
             isLoading.value = false
+        }
+    }
+
+    private fun loadMalCharactersIfNeeded(malId: Int?, title: String) {
+        val key = "${malId ?: 0}_${title.trim()}"
+        if (charactersLoadedForKey == key) return
+        if ((malId == null || malId <= 0) && title.isBlank()) return
+        charactersLoadedForKey = key
+        viewModelScope.launch {
+            commentsExtrasState.update { it.copy(isCharactersLoading = true) }
+            val list = repository.fetchMalCharacters(malId, title)
+            if (list.isEmpty()) {
+                // Allow retry if a better malId arrives or user re-enters Details
+                if (charactersLoadedForKey == key) charactersLoadedForKey = null
+            }
+            commentsExtrasState.update {
+                it.copy(
+                    characters = list.ifEmpty { it.characters },
+                    isCharactersLoading = false
+                )
+            }
+        }
+    }
+
+    fun setChatCharacterAvatar(character: MalCharacterItem) {
+        viewModelScope.launch {
+            repository.setCommentCharacterAvatar(character.name, character.imageUrl)
+            commentsExtrasState.update {
+                it.copy(
+                    selectedAvatarUrl = character.imageUrl,
+                    selectedAvatarName = character.name
+                )
+            }
         }
     }
 
@@ -498,10 +549,12 @@ class DetailViewModel(
                 it.content.ifBlank { if (!it.gifUrl.isNullOrBlank()) "[GIF]" else "" }.take(80)
             }
             val conn = liveChatConnection
+            val avatarUrl = prefs.commentAvatarUrl.takeIf { SafeGifFilter.isSafeMalAvatarUrl(it) }
             if (conn != null && repository.commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) {
                 val sent = conn.sendMessage(
                     userId = uid,
                     author = author,
+                    avatarUrl = avatarUrl,
                     content = clean,
                     gifUrl = safeGif,
                     replyToId = replyTo?.id,
@@ -533,7 +586,8 @@ class DetailViewModel(
                 replyToAuthor = replyTo?.author,
                 replyToPreview = replyPreview,
                 attachedAnime = attachAnimeCard,
-                createdAtMs = System.currentTimeMillis()
+                createdAtMs = System.currentTimeMillis(),
+                avatarUrl = avatarUrl
             )
             commentsExtrasState.update { state ->
                 state.copy(
@@ -647,7 +701,8 @@ class DetailViewModel(
                             gifUrl = posted.gifUrl,
                             replyToAuthor = replyToAuthor,
                             userId = posted.userId,
-                            createdAtMs = posted.createdAtMs
+                            createdAtMs = posted.createdAtMs,
+                            avatarUrl = posted.avatarUrl
                         )
                         commentsExtrasState.update { it.copy(ownReplyIds = it.ownReplyIds + replyObj.id) }
                         commentsState.update { list ->
@@ -666,6 +721,7 @@ class DetailViewModel(
             }
 
             // Local fallback when Cloudflare Worker isn't configured yet
+            val avatarUrl = prefs.commentAvatarUrl.takeIf { SafeGifFilter.isSafeMalAvatarUrl(it) }
             val newId = "local_${System.currentTimeMillis()}"
             if (parentCommentId == null) {
                 val newComment = AnimeComment(
@@ -677,7 +733,8 @@ class DetailViewModel(
                     likes = 0,
                     episodeTag = null,
                     gifUrl = safeGif,
-                    createdAtMs = System.currentTimeMillis()
+                    createdAtMs = System.currentTimeMillis(),
+                    avatarUrl = avatarUrl
                 )
                 ownCommentIdsState.update { it + newId }
                 commentsState.update { listOf(newComment) + it }
@@ -691,7 +748,8 @@ class DetailViewModel(
                     likes = 0,
                     gifUrl = safeGif,
                     replyToAuthor = replyToAuthor,
-                    createdAtMs = System.currentTimeMillis()
+                    createdAtMs = System.currentTimeMillis(),
+                    avatarUrl = avatarUrl
                 )
                 commentsExtrasState.update { it.copy(ownReplyIds = it.ownReplyIds + newId) }
                 commentsState.update { list ->

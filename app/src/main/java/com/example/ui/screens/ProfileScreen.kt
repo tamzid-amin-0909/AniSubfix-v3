@@ -76,7 +76,6 @@ fun ProfileScreen(
     val prefs = state.preferences
     var destination by remember { mutableStateOf(ProfileDestination.MAIN) }
     var showLogoutSheet by remember { mutableStateOf(false) }
-    var showCommentsBackendDialog by remember { mutableStateOf(false) }
 
     val isInSubScreen = destination != ProfileDestination.MAIN
     LaunchedEffect(isInSubScreen) {
@@ -368,19 +367,6 @@ fun ProfileScreen(
                 testTag = "profile_genres_button"
             )
             AniLabButtonSettingsRow(
-                iconRes = R.drawable.ic_send_comment,
-                title = if (prefs.commentsBackendUrl.isNotBlank()) {
-                    "Live Chat & Comments (Connected)"
-                } else {
-                    "Live Chat & Comments Setup"
-                },
-                textColor = Color.White,
-                iconTint = if (prefs.commentsBackendUrl.isNotBlank()) Color(0xFF4ADE80) else Color.White,
-                showArrow = true,
-                onClick = { showCommentsBackendDialog = true },
-                testTag = "profile_comments_backend_button"
-            )
-            AniLabButtonSettingsRow(
                 iconRes = R.drawable.ic_help_center,
                 title = "Help center",
                 textColor = Color.White,
@@ -488,19 +474,6 @@ fun ProfileScreen(
                 testTag = "profile_genres_button"
             )
             AniLabButtonSettingsRow(
-                iconRes = R.drawable.ic_send_comment,
-                title = if (prefs.commentsBackendUrl.isNotBlank()) {
-                    "Live Chat & Comments (Connected)"
-                } else {
-                    "Live Chat & Comments Setup"
-                },
-                textColor = Color.White,
-                iconTint = if (prefs.commentsBackendUrl.isNotBlank()) Color(0xFF4ADE80) else Color.White,
-                showArrow = true,
-                onClick = { showCommentsBackendDialog = true },
-                testTag = "profile_comments_backend_button"
-            )
-            AniLabButtonSettingsRow(
                 iconRes = R.drawable.ic_help_center,
                 title = "Help center",
                 textColor = Color.White,
@@ -520,75 +493,6 @@ fun ProfileScreen(
             onConfirmLogout = {
                 showLogoutSheet = false
                 viewModel.logOut()
-            }
-        )
-    }
-
-    if (showCommentsBackendDialog) {
-        var urlDraft by remember(prefs.commentsBackendUrl) { mutableStateOf(prefs.commentsBackendUrl) }
-        var urlError by remember { mutableStateOf<String?>(null) }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showCommentsBackendDialog = false },
-            containerColor = AniLabDialog,
-            title = {
-                Text(
-                    text = "Live Chat & Comments Backend",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Paste your deployed Cloudflare Worker HTTPS URL (from cloudflare-comments/) to enable global live chat and synced anime comments.",
-                        fontSize = 13.sp,
-                        color = Color(0xFFD0D4DC)
-                    )
-                    androidx.compose.material3.OutlinedTextField(
-                        value = urlDraft,
-                        onValueChange = {
-                            urlDraft = it
-                            urlError = null
-                        },
-                        singleLine = true,
-                        placeholder = { Text("https://anilab-comments.your-name.workers.dev", fontSize = 12.sp) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("profile_comments_url_input")
-                    )
-                    if (!urlError.isNullOrBlank()) {
-                        Text(urlError.orEmpty(), fontSize = 11.sp, color = AniLabRed)
-                    }
-                    Text(
-                        text = "SFW anime GIFs work automatically with no API key.",
-                        fontSize = 11.sp,
-                        color = Color(0xFF9EA5B4)
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val clean = urlDraft.trim().trimEnd('/')
-                        if (clean.isNotEmpty() && !clean.startsWith("https://", ignoreCase = true)) {
-                            urlError = "URL must start with https://"
-                        } else {
-                            viewModel.setCommentsBackendUrl(clean)
-                            showCommentsBackendDialog = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AniLabRed, contentColor = Color.White),
-                    modifier = Modifier.testTag("profile_comments_url_save")
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = { showCommentsBackendDialog = false }
-                ) {
-                    Text("Cancel", color = Color.White)
-                }
             }
         )
     }

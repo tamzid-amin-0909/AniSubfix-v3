@@ -124,7 +124,8 @@ fun LiquidMorphPosterImage(
     intensity: Float = LocalMorphIntensity.current,
     morphStyle: MorphStyle = LocalMorphStyle.current,
     showEdgeGlow: Boolean = LocalMorphEdgeGlowEnabled.current,
-    fallbackKeyOrUrl: String? = null
+    fallbackKeyOrUrl: String? = null,
+    preMorphDelayMs: Long = 1000L
 ) {
     val context = LocalContext.current
     val perfSignature = LocalPerfSignature.current
@@ -236,8 +237,9 @@ fun LiquidMorphPosterImage(
                 previousFrame = existing
                 currentFrame = LoadedPosterFrame(finalKey, nextBitmap)
                 morphActive = true
-                // Wait 1 second holding the previous image before transforming
-                kotlinx.coroutines.delay(1000L)
+                if (preMorphDelayMs > 0L) {
+                    kotlinx.coroutines.delay(preMorphDelayMs)
+                }
                 morphProgress.animateTo(
                     targetValue = 1f,
                     animationSpec = if (useShaderMorph) {

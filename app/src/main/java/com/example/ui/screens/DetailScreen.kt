@@ -89,6 +89,7 @@ import com.example.ui.components.LiquidMorphPosterImage
 import com.example.ui.components.LocalNavigateToDownloads
 import com.example.data.model.LiveChatMessage
 import com.example.data.model.SharedAnimeCard
+import com.example.ui.components.AnimeCharactersRow
 import com.example.ui.components.AnimeCommentThreadItem
 import com.example.ui.components.CommentModeSwitcher
 import com.example.ui.components.CommentTabMode
@@ -253,15 +254,34 @@ fun DetailScreen(
                                 }
                             }
                         }
+                        val clickedCardPoster = remember(anime.id) {
+                            PosterResolver.peekHomeCardPoster(anime.id)
+                        }
+                        var allowDetailBackdrop by remember(anime.id) {
+                            mutableStateOf(clickedCardPoster == null)
+                        }
+                        androidx.compose.runtime.LaunchedEffect(anime.id) {
+                            if (clickedCardPoster != null) {
+                                allowDetailBackdrop = false
+                                kotlinx.coroutines.delay(2000L)
+                                allowDetailBackdrop = true
+                            }
+                        }
+                        val displayBackdropUrl = if (!allowDetailBackdrop && clickedCardPoster != null) {
+                            clickedCardPoster
+                        } else {
+                            backdropUrl
+                        }
                         LiquidMorphPosterImage(
-                            posterKeyOrUrl = backdropUrl,
+                            posterKeyOrUrl = displayBackdropUrl,
                             contentDescription = anime.title,
                             targetWidthPx = 1080,
                             targetHeightPx = 640,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
                             scale = Scale.FIT,
-                            fallbackKeyOrUrl = anime.posterKey
+                            fallbackKeyOrUrl = clickedCardPoster ?: anime.posterKey,
+                            preMorphDelayMs = 0L
                         )
 
                         Box(
@@ -618,6 +638,22 @@ fun DetailScreen(
                             modifier = Modifier
                                 .padding(top = 4.dp)
                                 .clickable { showFullSynopsisSheet = true }
+                        )
+                    }
+                }
+
+                // MAL Characters only (no staff) — tap any character to set chat avatar + name
+                if (commentsExtras.isCharactersLoading || commentsExtras.characters.isNotEmpty()) {
+                    item(key = "characters_section") {
+                        Spacer(modifier = Modifier.height(20.dp))
+                        AnimeCharactersRow(
+                            characters = commentsExtras.characters,
+                            isLoading = commentsExtras.isCharactersLoading,
+                            selectedAvatarUrl = commentsExtras.selectedAvatarUrl,
+                            onSelectCharacter = { ch ->
+                                viewModel.setChatCharacterAvatar(ch)
+                                statusMessage = "Chat avatar set to ${ch.name}"
+                            }
                         )
                     }
                 }
@@ -1018,13 +1054,10 @@ fun DetailScreen(
                 SfwGifPickerSheet(
                     gifs = commentsExtras.gifPicker.gifs,
                     isLoading = commentsExtras.gifPicker.isLoading,
-                    selectedCategory = commentsExtras.gifPicker.selectedCategory,
-                    keywordSearchEnabled = commentsExtras.gifPicker.keywordSearchEnabled,
                     blockedNsfw = commentsExtras.gifPicker.blockedNsfw,
-                    onSelectCategory = { cat -> viewModel.loadGifs(category = cat) },
                     onSearch = { q ->
                         viewModel.loadGifs(
-                            category = commentsExtras.gifPicker.selectedCategory,
+                            category = "happy",
                             query = q
                         )
                     },

@@ -1,15 +1,18 @@
 package com.example.data.remote.comments
 
+import com.example.BuildConfig
 import com.example.data.model.AnimeComment
 import com.example.data.model.CommentReply
 import com.example.data.model.CommentsResponse
 import com.example.data.model.GifItem
 import com.example.data.model.LiveChatMessage
+import com.example.data.model.MalCharacterItem
 import com.example.data.model.SharedAnimeCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -22,6 +25,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object SafeGifFilter {
@@ -96,6 +100,40 @@ object SafeGifFilter {
         val clean = category.trim().lowercase()
         return clean.isNotEmpty() && !containsNsfw(clean) && clean in NEKOS_SAFE_CATEGORIES
     }
+
+    fun isSafeMalAvatarUrl(raw: String?): Boolean {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty() || clean.length > 400) return false
+        val lower = clean.lowercase()
+        if (lower.contains("questionmark") || lower.contains("apple-touch-icon") || lower.contains("/na.")) {
+            return false
+        }
+        val uri = runCatching { URI(clean) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase().orEmpty()
+        return host == "cdn.myanimelist.net" ||
+            host == "myanimelist.net" ||
+            host.endsWith(".myanimelist.net")
+    }
+
+    private val SEARCH_ALIASES = mapOf(
+        "lol" to "laugh", "funny" to "laugh", "haha" to "laugh", "meme" to "smug",
+        "sad" to "cry", "tear" to "cry", "hi" to "wave", "hello" to "wave", "hey" to "wave",
+        "bye" to "wave", "love" to "hug", "cute" to "pat", "shy" to "blush", "angry" to "mad",
+        "mad" to "angry", "wow" to "surprised", "shock" to "shock", "ok" to "thumbsup",
+        "nice" to "thumbsup", "cool" to "cool", "good" to "thumbsup", "yes" to "yes",
+        "no" to "nope", "nah" to "nope", "sleepy" to "sleep", "tired" to "yawn",
+        "run" to "run", "panic" to "panic", "scary" to "scared", "party" to "dance",
+        "yay" to "celebrate", "hype" to "excited", "cringe" to "facepalm", "idiot" to "baka",
+        "thinking" to "think", "idk" to "shrug", "bravo" to "clap", "gg" to "salute"
+    )
+
+    fun mapQueryToCategory(query: String, fallback: String = "laugh"): String {
+        val mapped = query.trim().lowercase().split(Regex("\\s+"))
+            .map { SEARCH_ALIASES[it] ?: it }
+            .firstOrNull { isSafeCategory(it) }
+        return mapped ?: if (isSafeCategory(fallback)) fallback else "laugh"
+    }
 }
 
 sealed interface LiveChatEvent {
@@ -118,6 +156,7 @@ class LiveChatConnection(private val ws: WebSocket) {
     fun sendMessage(
         userId: String,
         author: String,
+        avatarUrl: String? = null,
         content: String,
         gifUrl: String? = null,
         replyToId: String? = null,
@@ -129,6 +168,9 @@ class LiveChatConnection(private val ws: WebSocket) {
             put("type", "send")
             put("userId", userId)
             put("author", author.take(32))
+            if (SafeGifFilter.isSafeMalAvatarUrl(avatarUrl)) {
+                put("avatarUrl", avatarUrl)
+            }
             put("content", content.take(500))
             if (!gifUrl.isNullOrBlank() && SafeGifFilter.isSafeGifUrl(gifUrl)) {
                 put("gifUrl", gifUrl)
@@ -196,6 +238,74 @@ class CommentsBackendClient {
 
     private fun encode(v: String): String = URLEncoder.encode(v, "UTF-8")
 
+    private val malCharactersCache = ConcurrentHashMap<String, List<MalCharacterItem>>()
+
+    private fun configuredKlipyKey(): String? {
+        val raw = runCatching { BuildConfig.KLIPY_API_KEY }.getOrNull()?.trim().orEmpty()
+        return if (raw.length >= 16 && raw != "MY_KLIPY_API_KEY") raw else null
+    }
+
+    private fun fetchKlipyDirect(apiKey: String, query: String): List<GifItem> {
+        val endpoint = if (query.isNotEmpty()) "search" else "trending"
+        val url = buildString {
+            append("https://api.klipy.com/api/v1/").append(encode(apiKey)).append("/gifs/").append(endpoint)
+            append("?per_page=24&limit=24&content_filter=high&customer_id=anilab")
+            if (query.isNotEmpty()) append("&q=").append(encode(query))
+        }
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .header("User-Agent", "AniLab-Android/1.0")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val obj = JSONObject(resp.body?.string().orEmpty())
+                val rawArr = when {
+                    obj.optJSONArray("results") != null -> obj.optJSONArray("results")
+                    obj.optJSONObject("data")?.optJSONArray("data") != null -> obj.optJSONObject("data")?.optJSONArray("data")
+                    obj.optJSONArray("data") != null -> obj.optJSONArray("data")
+                    else -> null
+                } ?: JSONArray()
+                buildList {
+                    for (i in 0 until rawArr.length()) {
+                        val item = rawArr.optJSONObject(i) ?: continue
+                        val title = item.optString("title").ifBlank { item.optString("content_description") }.trim()
+                        if (title.isNotEmpty() && SafeGifFilter.containsNsfw(title)) continue
+                        val file = item.optJSONObject("file")
+                        val mediaFormats = item.optJSONObject("media_formats")
+                        val candidateUrl = file?.optJSONObject("sm")?.optJSONObject("gif")?.optString("url")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: file?.optJSONObject("xs")?.optJSONObject("gif")?.optString("url")
+                                ?.takeIf { it.isNotBlank() }
+                            ?: file?.optJSONObject("md")?.optJSONObject("gif")?.optString("url")
+                                ?.takeIf { it.isNotBlank() }
+                            ?: file?.optJSONObject("hd")?.optJSONObject("gif")?.optString("url")
+                                ?.takeIf { it.isNotBlank() }
+                            ?: file?.optJSONObject("sm")?.optJSONObject("webp")?.optString("url")
+                                ?.takeIf { it.isNotBlank() }
+                            ?: mediaFormats?.optJSONObject("tinygif")?.optString("url")
+                                ?.takeIf { it.isNotBlank() }
+                            ?: mediaFormats?.optJSONObject("gif")?.optString("url")
+                                ?.takeIf { it.isNotBlank() }
+                            ?: mediaFormats?.optJSONObject("nanogif")?.optString("url")
+                                ?.takeIf { it.isNotBlank() }
+                        if (SafeGifFilter.isSafeGifUrl(candidateUrl)) {
+                            add(
+                                GifItem(
+                                    url = candidateUrl!!,
+                                    label = title.ifBlank { query.ifBlank { "GIF" } },
+                                    source = "klipy"
+                                )
+                            )
+                        }
+                    }
+                }.distinctBy { it.url }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun fetchGifs(
         baseUrl: String,
         category: String = "happy",
@@ -213,7 +323,8 @@ class CommentsBackendClient {
             )
         }
 
-        // If Cloudflare Worker is configured, prefer its /api/gifs proxy (unlocks optional KLIPY keyword search)
+        // 1. Prefer Cloudflare Worker /api/gifs proxy (unlocks server-side KLIPY_API_KEY secret without exposing it)
+        var workerFallback: GifFetchResult? = null
         if (isConfigured(baseUrl)) {
             val workerUrl = buildString {
                 append(normalizeBase(baseUrl))
@@ -226,19 +337,41 @@ class CommentsBackendClient {
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string().orEmpty()
                     val obj = JSONObject(body)
+                    val source = obj.optString("source")
                     val keywordEnabled = obj.optBoolean("keywordSearchEnabled", false)
                     val arr = obj.optJSONArray("gifs") ?: JSONArray()
                     val list = parseGifArray(arr)
-                    GifFetchResult(gifs = list, keywordSearchEnabled = keywordEnabled)
+                    source to GifFetchResult(gifs = list, keywordSearchEnabled = keywordEnabled)
                 }
             }.getOrNull()
-            if (workerRes != null && workerRes.gifs.isNotEmpty()) {
-                return@withContext workerRes
+            if (workerRes != null && workerRes.second.gifs.isNotEmpty()) {
+                if (workerRes.first.equals("klipy", ignoreCase = true)) {
+                    return@withContext workerRes.second
+                }
+                workerFallback = workerRes.second
             }
         }
 
-        // Direct keyless SFW anime reaction GIFs (nekos.best + otakugifs.xyz)
-        val safeCat = if (SafeGifFilter.isSafeCategory(cleanCat)) cleanCat else "happy"
+        // 2. Optional test/prototype Klipy key from AI Studio Secrets panel (BuildConfig.KLIPY_API_KEY)
+        configuredKlipyKey()?.let { klipyKey ->
+            val klipyGifs = fetchKlipyDirect(klipyKey, cleanQuery)
+            if (klipyGifs.isNotEmpty()) {
+                return@withContext GifFetchResult(gifs = klipyGifs, keywordSearchEnabled = true)
+            }
+        }
+
+        if (workerFallback != null) {
+            return@withContext workerFallback
+        }
+
+        // 3. Direct keyless SFW anime reaction GIFs (nekos.best + otakugifs.xyz) with keyword alias mapping
+        val safeCat = if (cleanQuery.isNotEmpty()) {
+            SafeGifFilter.mapQueryToCategory(cleanQuery, cleanCat)
+        } else if (SafeGifFilter.isSafeCategory(cleanCat)) {
+            cleanCat
+        } else {
+            "laugh"
+        }
         val items = coroutineScope {
             val nekosDeferred = async {
                 runCatching {
@@ -294,7 +427,177 @@ class CommentsBackendClient {
             val otaku = otakuDeferred.awaitAll().filterNotNull()
             (nekos + otaku).distinctBy { it.url }
         }
-        GifFetchResult(gifs = items, keywordSearchEnabled = false)
+        GifFetchResult(gifs = items, keywordSearchEnabled = true)
+    }
+
+    private fun formatMalCharacterName(raw: String): String {
+        val decoded = raw
+            .replace("&amp;", "&")
+            .replace("&#039;", "'")
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .trim()
+        return if (decoded.contains(",")) {
+            val last = decoded.substringBefore(",").trim()
+            val first = decoded.substringAfter(",").trim()
+            "$first $last".trim()
+        } else {
+            decoded
+        }
+    }
+
+    private fun normalizeTitleForMalSearch(title: String): String =
+        title
+            .replace(Regex("""\s*\([^)]*\)\s*"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+    private fun fetchJikanWithRetry(url: String): String? {
+        repeat(2) { attempt ->
+            val result = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 AniLab/1.0")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    when {
+                        resp.isSuccessful -> return@use 200 to resp.body?.string().orEmpty()
+                        resp.code == 429 || resp.code >= 500 -> return@use resp.code to null
+                        else -> return@use resp.code to null
+                    }
+                }
+            }.getOrNull()
+            if (result?.second != null) return result.second
+            if (attempt == 0 && (result == null || result.first == 429 || result.first >= 500)) {
+                runCatching { Thread.sleep(650L) }
+            } else {
+                return null
+            }
+        }
+        return null
+    }
+
+    private fun parseJikanCharactersJson(body: String): List<MalCharacterItem> {
+        val obj = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        val arr = obj.optJSONArray("data") ?: JSONArray()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val row = arr.optJSONObject(i) ?: continue
+                val ch = row.optJSONObject("character") ?: continue
+                val id = ch.optInt("mal_id", 0)
+                val name = ch.optString("name").trim()
+                val images = ch.optJSONObject("images")
+                val imgUrl = images?.optJSONObject("jpg")?.optString("image_url")
+                    ?.takeIf { it.isNotBlank() && SafeGifFilter.isSafeMalAvatarUrl(it) }
+                    ?: images?.optJSONObject("webp")?.optString("image_url")
+                        ?.takeIf { it.isNotBlank() && SafeGifFilter.isSafeMalAvatarUrl(it) }
+                    ?: ""
+                if (id > 0 && name.isNotBlank() && imgUrl.isNotBlank()) {
+                    add(
+                        MalCharacterItem(
+                            id = id,
+                            name = formatMalCharacterName(name),
+                            role = row.optString("role"),
+                            imageUrl = imgUrl
+                        )
+                    )
+                }
+                if (size >= 30) break
+            }
+        }
+    }
+
+    private fun fetchMalCharactersFromHtml(malId: Int): List<MalCharacterItem> = runCatching {
+        val req = Request.Builder()
+            .url("https://myanimelist.net/anime/$malId/_/characters")
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            )
+            .header("Accept", "text/html,application/xhtml+xml")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use emptyList()
+            val fullHtml = resp.body?.string().orEmpty()
+            // Strictly slice BEFORE the Staff heading so staff members are NEVER included
+            val staffIdx = Regex("""<h2[^>]*>\s*(?:<[^>]+>\s*)*Staff\b""", RegexOption.IGNORE_CASE)
+                .find(fullHtml)?.range?.first ?: fullHtml.length
+            val charsSection = fullHtml.substring(0, staffIdx)
+            val entryRegex = Regex(
+                """/character/(\d+)/[^"']+["'][^>]*>[\s\S]{0,600}?data-src="(https://cdn\.myanimelist\.net/(?:r/\d+x\d+/)?images/characters/[^"]+?)"[\s\S]{0,900}?<h3[^>]*class="[^"]*h3_character_name[^"]*"[^>]*>([^<]+)</h3>""",
+                RegexOption.IGNORE_CASE
+            )
+            val seen = LinkedHashMap<Int, MalCharacterItem>()
+            for (match in entryRegex.findAll(charsSection)) {
+                val id = match.groupValues[1].toIntOrNull() ?: continue
+                if (id in seen) continue
+                val rawImg = match.groupValues[2]
+                    .substringBefore("?")
+                    .replace(Regex("""/r/\d+x\d+/"""), "/")
+                val name = formatMalCharacterName(match.groupValues[3])
+                if (name.isNotBlank() && SafeGifFilter.isSafeMalAvatarUrl(rawImg)) {
+                    seen[id] = MalCharacterItem(
+                        id = id,
+                        name = name,
+                        role = "",
+                        imageUrl = rawImg
+                    )
+                }
+                if (seen.size >= 30) break
+            }
+            seen.values.toList()
+        }
+    }.getOrDefault(emptyList())
+
+    /**
+     * Fetches anime CHARACTERS only (never staff!) from MAL via Jikan v4 API,
+     * with a direct MAL Characters-only HTML fallback if Jikan is rate-limited or unavailable.
+     * Used inside Details so users can pick a character image + name as their chat avatar.
+     */
+    suspend fun fetchMalCharacters(
+        malId: Int?,
+        fallbackTitle: String = ""
+    ): List<MalCharacterItem> = withContext(Dispatchers.IO) {
+        val cleanTitle = normalizeTitleForMalSearch(fallbackTitle)
+        if (malId != null && malId > 0) {
+            malCharactersCache["mal:$malId"]?.let { if (it.isNotEmpty()) return@withContext it }
+        } else if (cleanTitle.length >= 2) {
+            malCharactersCache["title:${cleanTitle.lowercase()}"]?.let { if (it.isNotEmpty()) return@withContext it }
+        }
+
+        val resolvedMalId = malId?.takeIf { it > 0 } ?: run {
+            if (cleanTitle.length < 2) return@withContext emptyList()
+            val searchBody = fetchJikanWithRetry("https://api.jikan.moe/v4/anime?q=${encode(cleanTitle)}&limit=1")
+                ?: return@withContext emptyList()
+            runCatching {
+                val data = JSONObject(searchBody).optJSONArray("data")
+                data?.optJSONObject(0)?.optInt("mal_id")?.takeIf { it > 0 }
+            }.getOrNull()
+        } ?: return@withContext emptyList()
+
+        malCharactersCache["mal:$resolvedMalId"]?.let { if (it.isNotEmpty()) return@withContext it }
+
+        val jikanChars = fetchJikanWithRetry("https://api.jikan.moe/v4/anime/$resolvedMalId/characters")
+            ?.let(::parseJikanCharactersJson)
+            .orEmpty()
+        val finalChars = if (jikanChars.isNotEmpty()) {
+            jikanChars
+        } else {
+            delay(150L)
+            fetchMalCharactersFromHtml(resolvedMalId)
+        }
+
+        if (finalChars.isNotEmpty()) {
+            malCharactersCache["mal:$resolvedMalId"] = finalChars
+            if (cleanTitle.length >= 2) {
+                malCharactersCache["title:${cleanTitle.lowercase()}"] = finalChars
+            }
+        }
+        finalChars
     }
 
     suspend fun fetchComments(
@@ -342,6 +645,7 @@ class CommentsBackendClient {
         animeId: String,
         userId: String,
         author: String,
+        avatarUrl: String? = null,
         content: String,
         gifUrl: String? = null,
         parentCommentId: String? = null,
@@ -355,6 +659,9 @@ class CommentsBackendClient {
             val payload = JSONObject().apply {
                 put("userId", userId)
                 put("author", author.take(32))
+                if (SafeGifFilter.isSafeMalAvatarUrl(avatarUrl)) {
+                    put("avatarUrl", avatarUrl)
+                }
                 put("content", content.take(500))
                 if (!gifUrl.isNullOrBlank()) put("gifUrl", gifUrl)
                 if (!parentCommentId.isNullOrBlank()) put("parentCommentId", parentCommentId)
@@ -525,6 +832,7 @@ class CommentsBackendClient {
 
     private fun parseReply(obj: JSONObject): CommentReply {
         val rawGif = obj.optString("gifUrl").takeIf { it.isNotBlank() && it != "null" }
+        val rawAvatar = obj.optString("avatarUrl").takeIf { it.isNotBlank() && it != "null" }
         return CommentReply(
             id = obj.optString("id"),
             author = obj.optString("author", "AniLab Viewer"),
@@ -535,12 +843,14 @@ class CommentsBackendClient {
             gifUrl = rawGif?.takeIf { SafeGifFilter.isSafeGifUrl(it) },
             replyToAuthor = obj.optString("replyToAuthor").takeIf { it.isNotBlank() && it != "null" },
             userId = obj.optString("userId").takeIf { it.isNotBlank() && it != "null" },
-            createdAtMs = obj.optLong("createdAtMs", 0L)
+            createdAtMs = obj.optLong("createdAtMs", 0L),
+            avatarUrl = rawAvatar?.takeIf { SafeGifFilter.isSafeMalAvatarUrl(it) }
         )
     }
 
     private fun parseComment(obj: JSONObject): AnimeComment {
         val rawGif = obj.optString("gifUrl").takeIf { it.isNotBlank() && it != "null" }
+        val rawAvatar = obj.optString("avatarUrl").takeIf { it.isNotBlank() && it != "null" }
         val repliesArr = obj.optJSONArray("replies") ?: JSONArray()
         val replies = buildList {
             for (i in 0 until repliesArr.length()) {
@@ -558,12 +868,14 @@ class CommentsBackendClient {
             replies = replies,
             gifUrl = rawGif?.takeIf { SafeGifFilter.isSafeGifUrl(it) },
             userId = obj.optString("userId").takeIf { it.isNotBlank() && it != "null" },
-            createdAtMs = obj.optLong("createdAtMs", 0L)
+            createdAtMs = obj.optLong("createdAtMs", 0L),
+            avatarUrl = rawAvatar?.takeIf { SafeGifFilter.isSafeMalAvatarUrl(it) }
         )
     }
 
     private fun parseLiveMessage(obj: JSONObject): LiveChatMessage {
         val rawGif = obj.optString("gifUrl").takeIf { it.isNotBlank() && it != "null" }
+        val rawAvatar = obj.optString("avatarUrl").takeIf { it.isNotBlank() && it != "null" }
         val attachedObj = obj.optJSONObject("attachedAnime")
         val attached = attachedObj?.let {
             val id = it.optString("id")
@@ -593,7 +905,8 @@ class CommentsBackendClient {
             replyToAuthor = obj.optString("replyToAuthor").takeIf { it.isNotBlank() && it != "null" },
             replyToPreview = obj.optString("replyToPreview").takeIf { it.isNotBlank() && it != "null" },
             attachedAnime = attached,
-            createdAtMs = obj.optLong("createdAtMs", 0L)
+            createdAtMs = obj.optLong("createdAtMs", 0L),
+            avatarUrl = rawAvatar?.takeIf { SafeGifFilter.isSafeMalAvatarUrl(it) }
         )
     }
 }

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS comments (
   user_id TEXT NOT NULL,
   author TEXT NOT NULL,
   avatar_initials TEXT NOT NULL,
+  avatar_url TEXT,
   content TEXT NOT NULL,
   gif_url TEXT,
   episode_tag TEXT,

@@ -258,6 +258,15 @@ data class GifItem(
 
 @Immutable
 @JsonClass(generateAdapter = true)
+data class MalCharacterItem(
+    val id: Int,
+    val name: String,
+    val role: String = "",
+    val imageUrl: String
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
 data class CommentReply(
     val id: String,
     val author: String,
@@ -268,7 +277,8 @@ data class CommentReply(
     val gifUrl: String? = null,
     val replyToAuthor: String? = null,
     val userId: String? = null,
-    val createdAtMs: Long = 0L
+    val createdAtMs: Long = 0L,
+    val avatarUrl: String? = null
 )
 
 @Immutable
@@ -284,7 +294,8 @@ data class AnimeComment(
     val replies: List<CommentReply> = emptyList(),
     val gifUrl: String? = null,
     val userId: String? = null,
-    val createdAtMs: Long = 0L
+    val createdAtMs: Long = 0L,
+    val avatarUrl: String? = null
 )
 
 @Immutable
@@ -302,7 +313,8 @@ data class LiveChatMessage(
     val replyToAuthor: String? = null,
     val replyToPreview: String? = null,
     val attachedAnime: SharedAnimeCard? = null,
-    val createdAtMs: Long = 0L
+    val createdAtMs: Long = 0L,
+    val avatarUrl: String? = null
 )
 
 @Immutable

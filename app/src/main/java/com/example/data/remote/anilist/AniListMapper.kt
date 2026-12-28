@@ -463,27 +463,12 @@ object AniListMapper {
         }
 
         val maxStreamingEp = streamingEpisodeTitles.keys.filter { it > 0 }.maxOrNull() ?: 0
-        val rawMaxAniZipEp = aniZip.episodes.keys.filter { it > 0 }.maxOrNull() ?: 0
-        val declaredTotal = updatedSummary.totalEpisodes.coerceAtLeast(0)
-        // Guard against ani.zip TVDB mappings merging all seasons into one season (e.g., Re:Zero S1 showing 66 instead of 25).
-        val safeAniZipEp = if (declaredTotal > 0 && rawMaxAniZipEp > declaredTotal) {
-            declaredTotal
-        } else {
-            rawMaxAniZipEp
-        }
+        val maxAniZipEp = aniZip.episodes.keys.filter { it > 0 }.maxOrNull() ?: 0
         val availableCount = when {
             updatedSummary.status == "Upcoming" -> 0
-            updatedSummary.status == "Completed" && declaredTotal > 0 ->
-                declaredTotal
-            nextEp != null && nextEp > 1 -> {
-                val aired = nextEp - 1
-                val base = maxOf(aired, maxStreamingEp, safeAniZipEp)
-                if (declaredTotal > 0) base.coerceAtMost(declaredTotal) else base
-            }
-            nextEp == 1 -> maxOf(maxStreamingEp, safeAniZipEp)
-            declaredTotal > 0 ->
-                declaredTotal
-            else -> maxOf(maxStreamingEp, safeAniZipEp)
+            nextEp != null && nextEp > 1 -> maxOf(nextEp - 1, maxStreamingEp, maxAniZipEp)
+            nextEp == 1 -> maxOf(maxStreamingEp, maxAniZipEp)
+            else -> maxOf(updatedSummary.totalEpisodes, maxStreamingEp, maxAniZipEp)
         }.coerceAtLeast(0)
 
         val defaultDurSec = (updatedSummary.durationMinutes.coerceAtLeast(1)) * 60

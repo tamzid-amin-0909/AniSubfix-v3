@@ -75,6 +75,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -558,18 +559,10 @@ class AniLabRepository(context: Context) {
             )
         }
 
-        // Heal previously inflated episode caches (e.g., Re:Zero S1 cached with 66 eps when Completed official count is 25).
-        val officialCap = when {
-            f.status == "Completed" && f.totalEpisodes > 0 -> f.totalEpisodes
-            p.status == "Completed" && p.totalEpisodes > 0 -> p.totalEpisodes
-            else -> 0
-        }
-
         val prevByNum = p.episodes.associateBy { it.number }
-        val rawMergedEpisodes = when {
+        val mergedEpisodes = when {
             f.episodes.isEmpty() -> p.episodes
-            officialCap > 0 && p.episodes.size > officialCap -> f.episodes.take(officialCap)
-            p.episodes.size > f.episodes.size && (officialCap == 0 || p.episodes.size <= officialCap) -> {
+            p.episodes.size > f.episodes.size -> {
                 val freshByNum = f.episodes.associateBy { it.number }
                 p.episodes.map { oldEp ->
                     val newEp = freshByNum[oldEp.number] ?: return@map oldEp
@@ -591,11 +584,6 @@ class AniLabRepository(context: Context) {
                 )
             }
         }
-        val mergedEpisodes = if (officialCap > 0 && rawMergedEpisodes.size > officialCap) {
-            rawMergedEpisodes.take(officialCap)
-        } else {
-            rawMergedEpisodes
-        }
 
         val mergedDetail = f.copy(
             posterKey = mergedPoster,
@@ -613,17 +601,9 @@ class AniLabRepository(context: Context) {
             ),
             isAdult = f.isAdult || p.isAdult,
             malId = f.malId ?: p.malId,
-            subEpisodes = if (officialCap > 0) {
-                maxOf(f.subEpisodes, mergedEpisodes.size).coerceAtMost(officialCap)
-            } else {
-                maxOf(f.subEpisodes, p.subEpisodes, mergedEpisodes.size)
-            },
+            subEpisodes = maxOf(f.subEpisodes, p.subEpisodes, mergedEpisodes.size),
             dubEpisodes = maxOf(f.dubEpisodes, p.dubEpisodes),
-            totalEpisodes = if (officialCap > 0) {
-                officialCap
-            } else {
-                maxOf(f.totalEpisodes, p.totalEpisodes, mergedEpisodes.size)
-            },
+            totalEpisodes = maxOf(f.totalEpisodes, p.totalEpisodes, mergedEpisodes.size),
             episodes = mergedEpisodes
         )
         val mergedRelated = fresh.related.ifEmpty { previous.related }
@@ -642,12 +622,6 @@ class AniLabRepository(context: Context) {
                 val shouldBeRx = detail.isAdult ||
                     detail.ageRating == "Rx" ||
                     detail.genres.any { it.equals("Hentai", ignoreCase = true) }
-                val officialCap = if (detail.status == "Completed" && detail.totalEpisodes > 0) detail.totalEpisodes else 0
-                val healedEpisodes = if (officialCap > 0 && detail.episodes.size > officialCap) {
-                    detail.episodes.take(officialCap)
-                } else {
-                    detail.episodes
-                }
                 val fixedDetail = detail.copy(
                     ageRating = AniListMapper.resolvePreferredAgeRating(
                         candidate = entity.jikanAgeRating.ifBlank { detail.ageRating },
@@ -656,10 +630,7 @@ class AniLabRepository(context: Context) {
                         genres = detail.genres
                     ),
                     isAdult = shouldBeRx || detail.ageRating == "Rx",
-                    rating = entity.jikanRating.takeIf { it > 0.0 } ?: detail.rating,
-                    episodes = healedEpisodes,
-                    subEpisodes = if (officialCap > 0) detail.subEpisodes.coerceAtMost(officialCap) else detail.subEpisodes,
-                    dubEpisodes = if (officialCap > 0) detail.dubEpisodes.coerceAtMost(officialCap) else detail.dubEpisodes
+                    rating = entity.jikanRating.takeIf { it > 0.0 } ?: detail.rating
                 )
                 val filteredRelated = resp.related.filter { !AniListMapper.isNonAnimeFormat(it.type) }
                 val isSequel = isSequelOrDerivedCached(animeId, entity.malId ?: fixedDetail.malId, fixedDetail.title, fixedDetail.type)
@@ -705,6 +676,12 @@ class AniLabRepository(context: Context) {
     val preferencesFlow: Flow<UserPreferences> = prefsRepo.preferencesFlow
     val watchlistFlow: Flow<List<WatchlistEntity>> = dao.observeWatchlist()
     val watchProgressFlow: Flow<List<WatchProgressEntity>> = dao.observeWatchProgress()
+        .map { list ->
+            list.map { item ->
+                val resolved = resolveHomeCardPosterKey(item.animeId, item.posterKey)
+                if (resolved != item.posterKey) item.copy(posterKey = resolved) else item
+            }
+        }
     val downloadsFlow: Flow<List<DownloadEntity>> = dao.observeDownloads()
     val searchHistoryFlow: Flow<List<SearchHistoryEntity>> = dao.observeSearchHistory()
 
@@ -1676,7 +1653,8 @@ class AniLabRepository(context: Context) {
     }
 
     fun resolveCommentAuthor(prefs: UserPreferences): String =
-        prefs.displayName.takeIf { it.isNotBlank() && !it.equals("Demo", ignoreCase = true) }
+        prefs.commentAvatarName.takeIf { it.isNotBlank() }
+            ?: prefs.displayName.takeIf { it.isNotBlank() && !it.equals("Demo", ignoreCase = true) }
             ?: prefs.anilistUsername.takeIf { it.isNotBlank() }
             ?: prefs.malUsername.takeIf { it.isNotBlank() }
             ?: "AniLab Viewer"
@@ -1686,6 +1664,16 @@ class AniLabRepository(context: Context) {
     suspend fun setCommentsBackendUrl(url: String) {
         prefsRepo.setCommentsBackendUrl(url)
     }
+
+    suspend fun setCommentCharacterAvatar(name: String, malImageUrl: String) {
+        prefsRepo.setCommentCharacterAvatar(name, malImageUrl)
+    }
+
+    suspend fun fetchMalCharacters(
+        malId: Int?,
+        fallbackTitle: String = ""
+    ): List<com.example.data.model.MalCharacterItem> =
+        commentsBackendClient.fetchMalCharacters(malId, fallbackTitle)
 
     suspend fun getAnimeComments(animeId: String): Result<CommentsResponse> = safeApiCall {
         try {
@@ -1725,6 +1713,7 @@ class AniLabRepository(context: Context) {
             animeId = animeId,
             userId = userId,
             author = resolveCommentAuthor(prefs),
+            avatarUrl = prefs.commentAvatarUrl.takeIf { it.isNotBlank() },
             content = content,
             gifUrl = gifUrl,
             parentCommentId = parentCommentId,
@@ -3105,17 +3094,15 @@ class AniLabRepository(context: Context) {
     }
 
     private fun resolveHomeCardPosterKey(animeId: String, fallbackPoster: String): String {
-        if (!com.example.ui.components.PosterResolver.isAniZipArtworkUrl(fallbackPoster)) {
-            return fallbackPoster
-        }
+        val recordedHome = com.example.ui.components.PosterResolver.peekHomeCardPoster(animeId)
+        if (!recordedHome.isNullOrBlank()) return recordedHome
         val summaryPoster = AniListMapper.peekSummary(animeId)?.posterKey.orEmpty()
-        return if (summaryPoster.isNotBlank() &&
+        if (summaryPoster.isNotBlank() &&
             !com.example.ui.components.PosterResolver.isAniZipArtworkUrl(summaryPoster)
         ) {
-            summaryPoster
-        } else {
-            fallbackPoster
+            return summaryPoster
         }
+        return fallbackPoster
     }
 
     suspend fun setWatchlistStatus(anime: AnimeItem, status: WatchlistStatus, isPinned: Boolean = false) {

@@ -279,6 +279,10 @@ fun AnimePosterCard(
             .clickable(onClick = onClick)
             .testTag("anime_card_${anime.id}")
     ) {
+        remember(anime.id, anime.posterKey) {
+            PosterResolver.recordHomeCardPoster(anime.id, anime.posterKey)
+            true
+        }
         AsyncPosterImage(
             posterKeyOrUrl = anime.posterKey,
             contentDescription = anime.title,
@@ -434,8 +438,11 @@ fun ContinueWatchingCard(
             .clickable(onClick = onResumeClick)
             .testTag("continue_card_${progress.animeId}")
     ) {
+        val safeContinuePoster = remember(progress.animeId, progress.posterKey) {
+            PosterResolver.peekHomeCardPoster(progress.animeId) ?: progress.posterKey
+        }
         AsyncPosterImage(
-            posterKeyOrUrl = progress.posterKey,
+            posterKeyOrUrl = safeContinuePoster,
             contentDescription = progress.title,
             targetWidthPx = 225,
             targetHeightPx = 300,

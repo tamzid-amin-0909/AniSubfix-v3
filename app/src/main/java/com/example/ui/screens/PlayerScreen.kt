@@ -175,8 +175,10 @@ import com.example.data.player.StreamRefusalLoadErrorPolicy
 import com.example.data.player.VttCue
 import com.example.data.player.VttSubtitleParser
 import com.example.data.player.mediaRequestHeaders
+import com.example.data.model.SharedAnimeCard
 import com.example.ui.components.AniLabErrorState
 import com.example.ui.components.AsyncPosterImage
+import com.example.ui.components.CommentAvatarBadge
 import com.example.ui.components.LocalReduceAnimations
 import com.example.ui.components.PosterResolver
 import com.example.ui.theme.AniLabAvatarBg
@@ -325,6 +327,7 @@ internal fun applyPlayerKeepScreenOn(
 fun PlayerScreen(
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
+    onAnimeCardClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -2102,23 +2105,51 @@ fun PlayerScreen(
                     // Portrait Body Below Video (isolated from playback progress / buffering / controls recompositions)
                     if (!state.isFullscreen) {
                         if (showCommentsPanel) {
+                            val currentAnimeCard = remember(
+                                stream.animeId,
+                                stream.animeTitle,
+                                stream.posterKey,
+                                stream.episodeNumber
+                            ) {
+                                SharedAnimeCard(
+                                    id = stream.animeId,
+                                    title = stream.animeTitle,
+                                    posterUrl = PosterResolver.peekHomeCardPoster(stream.animeId) ?: stream.posterKey,
+                                    type = "Anime",
+                                    episodeTag = "Ep ${stream.episodeNumber}"
+                                )
+                            }
                             PlayerCommentsOverlay(
                                 comments = state.comments,
                                 likedCommentIds = state.likedCommentIds,
                                 likedReplyIds = state.likedReplyIds,
                                 ownCommentIds = state.ownCommentIds,
                                 ownReplyIds = state.ownReplyIds,
+                                commentsExtras = state.commentsExtras,
+                                currentAnimeCard = currentAnimeCard,
                                 onClose = { showCommentsPanel = false },
+                                onSelectMode = viewModel::switchCommentMode,
                                 onSendComment = viewModel::addComment,
-                                onReplyComment = viewModel::replyToComment,
+                                onSendLiveMessage = viewModel::sendLiveMessage,
                                 onLikeComment = viewModel::toggleCommentLike,
                                 onLikeReply = viewModel::toggleReplyLike,
                                 onDeleteComment = viewModel::deleteComment,
                                 onDeleteReply = viewModel::deleteReply,
+                                onReportComment = viewModel::reportComment,
+                                onToggleLiveLike = viewModel::toggleLiveLike,
+                                onDeleteLiveMessage = viewModel::deleteLiveMessage,
+                                onLoadGifs = viewModel::loadGifs,
+                                onClearError = viewModel::clearCommentError,
+                                onAnimeCardClick = onAnimeCardClick,
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
-                            val onOpenComments = remember { { showCommentsPanel = true } }
+                            val onOpenComments = remember(viewModel) {
+                                {
+                                    viewModel.onCommentsPanelOpened()
+                                    showCommentsPanel = true
+                                }
+                            }
                             PlayerPortraitBody(
                                 stream = stream,
                                 selectedAudio = state.selectedAudio,
@@ -2797,7 +2828,7 @@ private fun PlayerPortraitBody(
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(
-                        text = "Comments $commentsCount",
+                        text = "Live Chat & Comments ($commentsCount)",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -2806,23 +2837,16 @@ private fun PlayerPortraitBody(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(AniLabAvatarBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = firstComment?.avatarInitials ?: "AL",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AniLabRed
-                            )
-                        }
+                        CommentAvatarBadge(
+                            avatarUrl = firstComment?.avatarUrl,
+                            initials = firstComment?.avatarInitials ?: "AL",
+                            size = 24.dp,
+                            fontSizeSp = 9,
+                            contentDescription = firstComment?.author ?: "Live chat"
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = firstComment?.content ?: "Tap to view or post episode comments.",
+                            text = firstComment?.content ?: "Tap to join global live chat or post comments.",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                             color = Color.White,
                             maxLines = 1,

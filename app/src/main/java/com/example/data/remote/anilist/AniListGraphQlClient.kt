@@ -910,16 +910,6 @@ class AniListGraphQlClient(
                 aniEpisodes.isNotEmpty()
             )
 
-        // Cap official completed/declared season episode counts so multi-season ani.zip mappings
-        // (e.g., Re:Zero S1 showing 66 instead of 25) never inflate a single season.
-        val seasonEpisodeCap = when {
-            malDetail.status == "Completed" && malDetail.totalEpisodes > 0 -> malDetail.totalEpisodes
-            aniDetail?.status == "Completed" && aniDetail.totalEpisodes > 0 -> aniDetail.totalEpisodes
-            malDetail.totalEpisodes > 0 -> malDetail.totalEpisodes
-            aniDetail != null && aniDetail.totalEpisodes > 0 -> aniDetail.totalEpisodes
-            else -> 0
-        }
-
         val mergedEpisodes = when {
             aniDetail != null && aniDetail.status.equals("Upcoming", ignoreCase = true) && malBaseEpisodes.size <= 1 -> {
                 emptyList()
@@ -927,8 +917,7 @@ class AniListGraphQlClient(
             preferAniListEpisodes && aniEpisodes.isNotEmpty() -> {
                 val malByNum = malBaseEpisodes.associateBy { it.number }
                 val aniByNum = aniEpisodes.associateBy { it.number }
-                val rawMaxNum = maxOf(aniEpisodes.maxOfOrNull { it.number } ?: 0, malBaseEpisodes.maxOfOrNull { it.number } ?: 0)
-                val maxNum = if (seasonEpisodeCap > 0) rawMaxNum.coerceAtMost(seasonEpisodeCap) else rawMaxNum
+                val maxNum = maxOf(aniEpisodes.maxOfOrNull { it.number } ?: 0, malBaseEpisodes.maxOfOrNull { it.number } ?: 0)
                 val defaultDur = (aniDetail?.durationMinutes ?: malDetail.durationMinutes).coerceAtLeast(1) * 60
                 (1..maxNum).map { num ->
                     val aniEp = aniByNum[num]
@@ -954,14 +943,12 @@ class AniListGraphQlClient(
         }
 
         val resolvedSubEpisodes = if (preferAniListEpisodes && aniDetail != null) {
-            val baseSub = maxOf(aniDetail.subEpisodes, mergedEpisodes.size)
-            if (seasonEpisodeCap > 0) baseSub.coerceAtMost(seasonEpisodeCap) else baseSub
+            maxOf(aniDetail.subEpisodes, mergedEpisodes.size)
         } else {
             mergedEpisodes.size
         }
 
         val resolvedTotalEpisodes = when {
-            seasonEpisodeCap > 0 -> seasonEpisodeCap
             aniDetail == null -> maxOf(malDetail.totalEpisodes, mergedEpisodes.size)
             aniDetail.status.equals("Upcoming", ignoreCase = true) && malBaseEpisodes.size <= 1 ->
                 maxOf(malDetail.totalEpisodes, aniDetail.totalEpisodes)
@@ -1181,22 +1168,9 @@ class AniListGraphQlClient(
         if (mediaObj != null) {
             val rich = AniListMapper.parseFullDetail(mediaObj, zip ?: AniZipMappingsResult(), fillers)
             val aniDetail = AniListMapper.toAnimeDetail(rich)
-            val officialCap = when {
-                nextDetail.status == "Completed" && nextDetail.totalEpisodes > 0 -> nextDetail.totalEpisodes
-                aniDetail.status == "Completed" && aniDetail.totalEpisodes > 0 -> aniDetail.totalEpisodes
-                nextDetail.totalEpisodes > 0 -> nextDetail.totalEpisodes
-                aniDetail.totalEpisodes > 0 -> aniDetail.totalEpisodes
-                else -> 0
-            }
             val shouldUseAniEpisodes = aniDetail.episodes.isNotEmpty() &&
-                (nextDetail.episodes.size <= 1 || nextDetail.episodes.size < aniDetail.episodes.size) &&
-                (officialCap == 0 || nextDetail.episodes.size < officialCap)
-            val rawMergedEps = if (shouldUseAniEpisodes) aniDetail.episodes else nextDetail.episodes
-            val mergedEps = if (officialCap > 0 && rawMergedEps.size > officialCap) {
-                rawMergedEps.take(officialCap)
-            } else {
-                rawMergedEps
-            }
+                (nextDetail.episodes.size <= 1 || nextDetail.episodes.size < aniDetail.episodes.size)
+            val mergedEps = if (shouldUseAniEpisodes) aniDetail.episodes else nextDetail.episodes
             val resolvedPosterAfterAni = when {
                 preferMalImages -> nextDetail.posterKey
                 isSequel -> malSequelPic
@@ -1219,14 +1193,16 @@ class AniListGraphQlClient(
                 posterKey = resolvedPosterAfterAni,
                 bannerKey = resolvedBannerAfterAni,
                 dubEpisodes = maxOf(nextDetail.dubEpisodes, aniDetail.dubEpisodes),
-                subEpisodes = if (officialCap > 0) {
-                    maxOf(nextDetail.subEpisodes, mergedEps.size).coerceAtMost(officialCap)
-                } else if (shouldUseAniEpisodes) {
+                subEpisodes = if (shouldUseAniEpisodes) {
                     maxOf(aniDetail.subEpisodes, mergedEps.size)
                 } else {
                     nextDetail.subEpisodes
                 },
-                totalEpisodes = if (officialCap > 0) officialCap else if (shouldUseAniEpisodes) maxOf(aniDetail.totalEpisodes, mergedEps.size) else nextDetail.totalEpisodes,
+                totalEpisodes = if (shouldUseAniEpisodes) {
+                    maxOf(aniDetail.totalEpisodes, mergedEps.size)
+                } else {
+                    maxOf(nextDetail.totalEpisodes, mergedEps.size)
+                },
                 episodes = mergedEps
             )
             if (nextRelated.isEmpty()) {

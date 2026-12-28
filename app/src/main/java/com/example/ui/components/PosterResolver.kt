@@ -126,6 +126,21 @@ object PosterResolver {
             clean.contains("kitsu.io")
     }
 
+    private val homeCardPosters = ConcurrentHashMap<String, String>()
+
+    fun recordHomeCardPoster(animeId: String, posterUrl: String?) {
+        val cleanId = animeId.trim()
+        val cleanUrl = posterUrl?.trim().orEmpty()
+        if (cleanId.isEmpty() || !isRemoteUrl(cleanUrl) || isAniZipArtworkUrl(cleanUrl)) return
+        homeCardPosters[cleanId] = cleanUrl
+    }
+
+    fun peekHomeCardPoster(animeId: String): String? {
+        val cleanId = animeId.trim()
+        if (cleanId.isEmpty()) return null
+        return homeCardPosters[cleanId]?.takeIf { isRemoteUrl(it) && !isAniZipArtworkUrl(it) }
+    }
+
     private fun recordImage(
         map: ConcurrentHashMap<String, CachedImageEntry>,
         prefPrefix: String,
