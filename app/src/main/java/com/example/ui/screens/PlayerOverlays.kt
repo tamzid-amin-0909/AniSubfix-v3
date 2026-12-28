@@ -68,7 +68,7 @@ import com.example.data.model.SharedAnimeCard
 import com.example.data.model.StreamServer
 import com.example.ui.components.AnimeCommentThreadItem
 import com.example.ui.components.AsyncPosterImage
-import com.example.ui.components.CommentModeSwitcher
+import com.example.ui.components.CommentModeIconButtons
 import com.example.ui.components.CommentTabMode
 import com.example.ui.components.EnhancedCommentComposer
 import com.example.ui.components.LiveChatThreadItem
@@ -953,6 +953,7 @@ fun PlayerCommentsOverlay(
     onLoadGifs: (String) -> Unit,
     onClearError: () -> Unit,
     onAnimeCardClick: (String) -> Unit,
+    onInputFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var draft by remember { mutableStateOf("") }
@@ -987,11 +988,11 @@ fun PlayerCommentsOverlay(
             .imePadding()
             .testTag("player_comments_panel")
     ) {
-        // Header: back + title + close
+        // Header: [Back] [Title] [Space] [Live icon] [This Anime icon] [Close]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
+                .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -1001,18 +1002,28 @@ fun PlayerCommentsOverlay(
                 Image(
                     painter = painterResource(id = R.drawable.ic_back),
                     contentDescription = "Back",
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = if (isLive) "Live Chat" else "Comments (${maxOf(commentsExtras.totalCommentsCount, comments.size)})",
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = 20.sp,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
+            )
+            CommentModeIconButtons(
+                selectedMode = commentsExtras.commentMode,
+                isLiveConnected = commentsExtras.isLiveConnected,
+                onSelectMode = { mode ->
+                    replyToLive = null
+                    replyToAnime = null
+                    onSelectMode(mode)
+                }
             )
             IconButton(
                 onClick = onClose,
@@ -1021,54 +1032,16 @@ fun PlayerCommentsOverlay(
                 Image(
                     painter = painterResource(id = R.drawable.ic_clear),
                     contentDescription = "Close comments",
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                     colorFilter = ColorFilter.tint(Color.White)
                 )
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-        ) {
-            CommentModeSwitcher(
-                selectedMode = commentsExtras.commentMode,
-                totalAnimeComments = maxOf(commentsExtras.totalCommentsCount, comments.size),
-                liveCount = commentsExtras.liveMessages.size,
-                isLiveConnected = commentsExtras.isLiveConnected,
-                onSelectMode = { mode ->
-                    replyToLive = null
-                    replyToAnime = null
-                    onSelectMode(mode)
-                }
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            val modeHint = when {
-                isLive && commentsExtras.isLiveConnected ->
-                    "Global live chat • ${commentsExtras.liveOnlineCount.coerceAtLeast(1)} online • Last 300 messages"
-                isLive && commentsExtras.isBackendConfigured ->
-                    "Connecting to global live chat..."
-                isLive ->
-                    "Live chat across all animes"
-                commentsExtras.isBackendConfigured ->
-                    "Top 5 most-loved pinned • Keeps 200 comments"
-                else ->
-                    "Comments for ${currentAnimeCard.title}"
-            }
-            Text(
-                text = modeHint,
-                fontSize = 10.sp,
-                color = AniLabTextMuted,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (isLive) {
                 if (commentsExtras.liveMessages.isEmpty()) {
@@ -1167,6 +1140,7 @@ fun PlayerCommentsOverlay(
                 },
                 statusError = commentsExtras.statusError,
                 isGifAllow = commentsExtras.isGifAllow,
+                onInputFocusChanged = onInputFocusChanged,
                 onSend = {
                     val hasProfanity = draft.trim().isNotEmpty() && ProfanityFilter.containsProfanity(draft)
                     if (isLive) {
@@ -1191,7 +1165,7 @@ fun PlayerCommentsOverlay(
                         selectedGifUrl = null
                     }
                 },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
     }

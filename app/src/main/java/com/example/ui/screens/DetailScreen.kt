@@ -93,7 +93,7 @@ import com.example.data.model.LiveChatMessage
 import com.example.data.model.SharedAnimeCard
 import com.example.ui.components.AnimeCharactersRow
 import com.example.ui.components.AnimeCommentThreadItem
-import com.example.ui.components.CommentModeSwitcher
+import com.example.ui.components.CommentModeIconButtons
 import com.example.ui.components.CommentTabMode
 import com.example.ui.components.DetailRarityAmbientOverlay
 import com.example.ui.components.EnhancedCommentComposer
@@ -888,15 +888,30 @@ fun DetailScreen(
                     }
                 } else {
                     item(key = "comment_mode_switcher") {
-                        Column(
+                        val isLive = commentsExtras.commentMode == CommentTabMode.LIVE
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp)
+                                .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CommentModeSwitcher(
+                            Text(
+                                text = if (isLive) {
+                                    "Live Chat"
+                                } else {
+                                    "Comments (${maxOf(commentsExtras.totalCommentsCount, current.comments.size)})"
+                                },
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CommentModeIconButtons(
                                 selectedMode = commentsExtras.commentMode,
-                                totalAnimeComments = maxOf(commentsExtras.totalCommentsCount, current.comments.size),
-                                liveCount = commentsExtras.liveMessages.size,
                                 isLiveConnected = commentsExtras.isLiveConnected,
                                 onSelectMode = { mode ->
                                     replyToLive = null
@@ -904,26 +919,6 @@ fun DetailScreen(
                                     viewModel.switchCommentMode(mode)
                                 }
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            val modeHint = when {
-                                commentsExtras.commentMode == CommentTabMode.LIVE && commentsExtras.isLiveConnected ->
-                                    "Global live chat • ${commentsExtras.liveOnlineCount.coerceAtLeast(1)} online • Last 300 messages"
-                                commentsExtras.commentMode == CommentTabMode.LIVE && commentsExtras.isBackendConfigured ->
-                                    "Connecting to global live chat..."
-                                commentsExtras.commentMode == CommentTabMode.LIVE ->
-                                    "Live chat across all animes"
-                                commentsExtras.isBackendConfigured ->
-                                    "Top 5 most-loved pinned • Keeps 200 comments (full count saved)"
-                                else ->
-                                    "Comments for ${anime.title}"
-                            }
-                            Text(
-                                text = modeHint,
-                                fontSize = 10.sp,
-                                color = AniLabTextMuted,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
                         }
                     }
 
@@ -991,9 +986,9 @@ fun DetailScreen(
                                     selectedGifUrl = null
                                 }
                             },
-                            modifier = Modifier.padding(horizontal = 24.dp)
+                            modifier = Modifier.padding(horizontal = 16.dp)
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
 
                     if (commentsExtras.commentMode == CommentTabMode.LIVE) {
@@ -1021,7 +1016,7 @@ fun DetailScreen(
                                     onReply = { replyToLive = it },
                                     onDelete = { viewModel.deleteLiveMessage(it) },
                                     onAnimeCardClick = onRelatedAnimeClick,
-                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
                                 )
                             }
                         }
@@ -1057,7 +1052,7 @@ fun DetailScreen(
                                     onReport = { viewModel.reportComment(comment.id) },
                                     onToggleReplyLike = { replyId -> viewModel.toggleReplyLike(comment.id, replyId) },
                                     onDeleteReply = { replyId -> viewModel.deleteReply(comment.id, replyId) },
-                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
                                 )
                             }
                         }

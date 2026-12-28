@@ -94,31 +94,123 @@ function errorJson(message: string, status = 400): Response {
   return json({ error: message }, status);
 }
 
+function normalizeProfanityText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[@4]/g, "a")
+    .replace(/3/g, "e")
+    .replace(/[1!|]/g, "i")
+    .replace(/0/g, "o")
+    .replace(/[$5]/g, "s")
+    .replace(/[7+]/g, "t")
+    .replace(/[*•#?]+/g, "*");
+}
+
 const PROFANITY_PATTERNS: RegExp[] = [
-  /\bf[\W_]*u[\W_]*c[\W_]*k(?:ing|er|ers|ed|s|tard)?\b/i,
-  /\bm[\W_]*o[\W_]*t[\W_]*h[\W_]*e[\W_]*r[\W_]*f[\W_]*u[\W_]*c[\W_]*k/i,
-  /\bs[\W_]*h[\W_]*[i1!][\W_]*t(?:ty|head|s|ting|ted)?\b/i,
-  /\bb[\W_]*[i1!][\W_]*t[\W_]*c[\W_]*h(?:es|ing|ed|y)?\b/i,
-  /\ba[\W_]*s[\W_]*s[\W_]*h[\W_]*o[\W_]*l[\W_]*e(?:s)?\b/i,
-  /\bd[\W_]*[i1!][\W_]*c[\W_]*k(?:head|s)?\b/i,
-  /\bp[\W_]*u[\W_]*s[\W_]*s[\W_]*y\b/i,
-  /\bc[\W_]*u[\W_]*n[\W_]*t(?:s)?\b/i,
-  /\bn[\W_]*[i1!][\W_]*g[\W_]*g(?:a|er|ers|as)\b/i,
-  /\bf[\W_]*a[\W_]*g(?:g[\W_]*o[\W_]*t|s)?\b/i,
-  /\br[\W_]*e[\W_]*t[\W_]*a[\W_]*r[\W_]*d(?:ed|s)?\b/i,
-  /\bw[\W_]*h[\W_]*o[\W_]*r[\W_]*e(?:s)?\b/i,
-  /\bs[\W_]*l[\W_]*u[\W_]*t(?:s|ty)?\b/i,
-  /\bb[\W_]*a[\W_]*s[\W_]*t[\W_]*a[\W_]*r[\W_]*d(?:s)?\b/i,
-  /\bc[\W_]*o[\W_]*c[\W_]*k(?:sucker|s)?\b/i,
-  /\bp[\W_]*o[\W_]*r[\W_]*n(?:o|ography)?\b/i,
-  /\bs[\W_]*t[\W_]*f[\W_]*u\b/i,
-  /\bk[\W_]*y[\W_]*s\b/i
+  // Censored / obfuscated variants (e.g. puss*, f*ck, sh*t, b*tch, c*nt, d*ck, n*gg*, a*s)
+  /(?<![a-z])p[\W_]*u[\W_]*s[\W_]*s[\W_]*[*y1i]/i,
+  /(?<![a-z])p[\W_]*[*][\W_]*s[\W_]*s[\W_]*y/i,
+  /(?<![a-z])f[\W_]*[u*][\W_]*c[\W_]*k/i,
+  /(?<![a-z])f[\W_]*u[\W_]*[*][\W_]*k/i,
+  /(?<![a-z])f[\W_]*c[\W_]*k(?![a-z])/i,
+  /(?<![a-z])s[\W_]*h[\W_]*[i*][\W_]*t/i,
+  /(?<![a-z])b[\W_]*[i*][\W_]*t[\W_]*c[\W_]*h/i,
+  /(?<![a-z])b[\W_]*t[\W_]*c[\W_]*h(?![a-z])/i,
+  /(?<![a-z])c[\W_]*[u*][\W_]*n[\W_]*t/i,
+  /(?<![a-z])d[\W_]*[i*][\W_]*c[\W_]*k/i,
+  /(?<![a-z])n[\W_]*[i*][\W_]*g[\W_]*g[\W_]*[a*e]/i,
+  /(?<![a-z])a[\W_]*[*][\W_]*s(?![a-z])/i,
+  // Strong curse words & slurs (allow trailing digits/extensions like fuckboy, pussy123)
+  /motherfuck/i,
+  /bullshit/i,
+  /dipshit/i,
+  /asshole/i,
+  /dumbass/i,
+  /jackass/i,
+  /fatass/i,
+  /dickhead/i,
+  /cocksuck/i,
+  /blowjob/i,
+  /handjob/i,
+  /boobjob/i,
+  /pornhub/i,
+  /hentai/i,
+  /ahegao/i,
+  /ecchi/i,
+  /nsfw/i,
+  /onlyfans/i,
+  /dildo/i,
+  /vibrator/i,
+  /orgasm/i,
+  /masturbat/i,
+  /ejaculat/i,
+  /penis/i,
+  /vagina/i,
+  /clitor/i,
+  /testicl/i,
+  /nipple/i,
+  /boob(?:s|ies|y)?/i,
+  /titt(?:y|ies)/i,
+  /whore/i,
+  /retard/i,
+  /faggot/i,
+  /nigger/i,
+  /nigga/i,
+  /pussy/i,
+  /bastard/i,
+  /porno(?:graphy)?/i,
+  /nude(?:s|ity)?(?![a-z])/i,
+  /naked(?![a-z])/i,
+  /sext(?:ing|s)?/i,
+  // Short words bounded strictly by letters so digits (sex69, ass99, cum1) are caught while 'classic', 'title', 'grape', 'document' pass
+  /(?<![a-z])fuck(?:s|ed|er|ers|ing|in|tard|boy|face|wit|off)?(?![a-z])/i,
+  /(?<![a-z])shit(?:s|ty|ted|ting|head|hole|face)?(?![a-z])/i,
+  /(?<![a-z])bitch(?:es|ed|ing|y)?(?![a-z])/i,
+  /(?<![a-z])cunt(?:s)?(?![a-z])/i,
+  /(?<![a-z])dick(?:s)?(?![a-z])/i,
+  /(?<![a-z])cock(?:s)?(?![a-z])/i,
+  /(?<![a-z])ass(?:es)?(?![a-z])/i,
+  /(?<![a-z])arse(?:s|hole)?(?![a-z])/i,
+  /(?<![a-z])sex(?:y|ual)?(?![a-z])/i,
+  /(?<![a-z])porn(?![a-z])/i,
+  /(?<![a-z])xxx+(?![a-z])/i,
+  /(?<![a-z])tit(?:s)?(?![a-z])/i,
+  /(?<![a-z])cum(?:s|ming|shot)?(?![a-z])/i,
+  /(?<![a-z])jizz(?![a-z])/i,
+  /(?<![a-z])anal(?![a-z])/i,
+  /(?<![a-z])fap(?:s|ping)?(?![a-z])/i,
+  /(?<![a-z])milf(?:s)?(?![a-z])/i,
+  /(?<![a-z])rape(?:s|d|ist)?(?![a-z])/i,
+  /(?<![a-z])rapist(?:s)?(?![a-z])/i,
+  /(?<![a-z])slut(?:s|ty)?(?![a-z])/i,
+  /(?<![a-z])hoe(?:s)?(?![a-z])/i,
+  /(?<![a-z])fag(?:s)?(?![a-z])/i,
+  /(?<![a-z])stfu(?![a-z])/i,
+  /(?<![a-z])gtfo(?![a-z])/i,
+  /(?<![a-z])kys(?![a-z])/i,
+  /(?<![a-z])bdsm(?![a-z])/i,
+  /(?<![a-z])fetish(?:es)?(?![a-z])/i,
+  /(?<![a-z])horny(?![a-z])/i,
+  /(?<![a-z])lewd(?![a-z])/i,
+  /(?<![a-z])oppai(?![a-z])/i,
+  /(?<![a-z])thot(?:s)?(?![a-z])/i,
+  /(?<![a-z])simp(?![a-z])/i,
+  /(?<![a-z])r18(?![a-z])/i
 ];
 
 function containsProfanity(text: string): boolean {
   const clean = text.trim();
   if (!clean) return false;
-  return PROFANITY_PATTERNS.some((re) => re.test(clean));
+  const normalized = normalizeProfanityText(clean);
+  if (PROFANITY_PATTERNS.some((re) => re.test(clean) || re.test(normalized))) {
+    return true;
+  }
+  // Check collapsed copy to catch spaced/dotted/underscored bypasses like "p.u.s.s.y" or "f u c k"
+  const collapsed = normalized.replace(/[\s._-]+/g, "");
+  if (collapsed !== normalized) {
+    return PROFANITY_PATTERNS.some((re) => re.test(collapsed));
+  }
+  return false;
 }
 
 function containsNsfwTerm(text: string): boolean {
@@ -1037,63 +1129,147 @@ export class LiveChatRoom extends DurableObject<Env> {
   }
 }
 
+let d1SchemaReady = false;
+
+async function ensureD1Schema(db: D1Database): Promise<void> {
+  if (d1SchemaReady) return;
+  await db.batch([
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS anime_stats (
+        anime_id TEXT PRIMARY KEY,
+        total_comments INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS comments (
+        id TEXT PRIMARY KEY,
+        anime_id TEXT NOT NULL,
+        parent_comment_id TEXT,
+        reply_to_author TEXT,
+        user_id TEXT NOT NULL,
+        author TEXT NOT NULL,
+        avatar_initials TEXT NOT NULL,
+        avatar_url TEXT,
+        content TEXT NOT NULL,
+        gif_url TEXT,
+        episode_tag TEXT,
+        likes INTEGER NOT NULL DEFAULT 0,
+        report_count INTEGER NOT NULL DEFAULT 0,
+        is_hidden INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_comments_anime_parent_created
+        ON comments(anime_id, parent_comment_id, is_hidden, created_at DESC)
+    `),
+    db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_comments_anime_likes
+        ON comments(anime_id, parent_comment_id, likes DESC, created_at DESC)
+    `),
+    db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_comments_parent_created
+        ON comments(parent_comment_id, created_at ASC)
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS comment_likes (
+        comment_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (comment_id, user_id)
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS comment_reports (
+        comment_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (comment_id, user_id)
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS rate_limits (
+        bucket_key TEXT PRIMARY KEY,
+        last_post_at INTEGER NOT NULL
+      )
+    `)
+  ]);
+  // Migrate older databases created before avatar_url was added
+  try {
+    await db.prepare("ALTER TABLE comments ADD COLUMN avatar_url TEXT").run();
+  } catch {
+    // Column already exists
+  }
+  d1SchemaReady = true;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: JSON_HEADERS });
     }
 
-    const url = new URL(request.url);
-    const path = url.pathname;
+    try {
+      const url = new URL(request.url);
+      const path = url.pathname;
 
-    if (path === "/health" || path === "/") {
-      return json({
-        ok: true,
-        service: "anilab-comments-worker",
-        keywordSearchEnabled: Boolean(env.KLIPY_API_KEY)
-      });
-    }
-
-    // Live global WebSocket chat
-    if (path === "/ws/live" || path === "/api/live/history") {
-      const id = env.LIVE_CHAT_ROOM.idFromName("global-live-chat");
-      const stub = env.LIVE_CHAT_ROOM.get(id);
-      return stub.fetch(request);
-    }
-
-    // SFW GIF proxy (keyless nekos.best + otakugifs.xyz, optional KLIPY keyword search)
-    if (path === "/api/gifs" && request.method === "GET") {
-      return handleGetGifs(request, env);
-    }
-
-    // Anime-specific comments CRUD
-    const commentMatch = path.match(/^\/api\/comments\/([^/]+)$/);
-    if (commentMatch) {
-      const animeId = decodeURIComponent(commentMatch[1]);
-      if (request.method === "GET") {
-        const viewerId = url.searchParams.get("viewerId") ?? request.headers.get("x-user-id");
-        return handleGetComments(env, animeId, viewerId);
+      if (path === "/health" || path === "/") {
+        return json({
+          ok: true,
+          service: "anilab-comments-worker",
+          keywordSearchEnabled: Boolean(env.KLIPY_API_KEY)
+        });
       }
-      if (request.method === "POST") {
-        return handlePostComment(request, env, animeId);
+
+      // Live global WebSocket chat
+      if (path === "/ws/live" || path === "/api/live/history") {
+        const id = env.LIVE_CHAT_ROOM.idFromName("global-live-chat");
+        const stub = env.LIVE_CHAT_ROOM.get(id);
+        return stub.fetch(request);
       }
-    }
 
-    const likeMatch = path.match(/^\/api\/comments\/([^/]+)\/([^/]+)\/like$/);
-    if (likeMatch && request.method === "POST") {
-      return handleToggleLike(request, env, decodeURIComponent(likeMatch[1]), decodeURIComponent(likeMatch[2]));
-    }
+      // SFW GIF proxy (keyless nekos.best + otakugifs.xyz, optional KLIPY keyword search)
+      if (path === "/api/gifs" && request.method === "GET") {
+        return handleGetGifs(request, env);
+      }
 
-    const reportMatch = path.match(/^\/api\/comments\/([^/]+)\/([^/]+)\/report$/);
-    if (reportMatch && request.method === "POST") {
-      return handleReportComment(request, env, decodeURIComponent(reportMatch[1]), decodeURIComponent(reportMatch[2]));
-    }
+      // Anime-specific comments CRUD (auto-initializes D1 schema if missing)
+      if (path.startsWith("/api/comments/")) {
+        await ensureD1Schema(env.DB);
+      }
 
-    const deleteMatch = path.match(/^\/api\/comments\/([^/]+)\/([^/]+)$/);
-    if (deleteMatch && request.method === "DELETE") {
-      return handleDeleteComment(request, env, decodeURIComponent(deleteMatch[1]), decodeURIComponent(deleteMatch[2]));
-    }
+      const commentMatch = path.match(/^\/api\/comments\/([^/]+)$/);
+      if (commentMatch) {
+        const animeId = decodeURIComponent(commentMatch[1]);
+        if (request.method === "GET") {
+          const viewerId = url.searchParams.get("viewerId") ?? request.headers.get("x-user-id");
+          return await handleGetComments(env, animeId, viewerId);
+        }
+        if (request.method === "POST") {
+          return await handlePostComment(request, env, animeId);
+        }
+      }
 
-    return errorJson("Route not found", 404);
+      const likeMatch = path.match(/^\/api\/comments\/([^/]+)\/([^/]+)\/like$/);
+      if (likeMatch && request.method === "POST") {
+        return await handleToggleLike(request, env, decodeURIComponent(likeMatch[1]), decodeURIComponent(likeMatch[2]));
+      }
+
+      const reportMatch = path.match(/^\/api\/comments\/([^/]+)\/([^/]+)\/report$/);
+      if (reportMatch && request.method === "POST") {
+        return await handleReportComment(request, env, decodeURIComponent(reportMatch[1]), decodeURIComponent(reportMatch[2]));
+      }
+
+      const deleteMatch = path.match(/^\/api\/comments\/([^/]+)\/([^/]+)$/);
+      if (deleteMatch && request.method === "DELETE") {
+        return await handleDeleteComment(request, env, decodeURIComponent(deleteMatch[1]), decodeURIComponent(deleteMatch[2]));
+      }
+
+      return errorJson("Route not found", 404);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Internal server error";
+      return errorJson(`Comments service error: ${message}`, 500);
+    }
   }
 };

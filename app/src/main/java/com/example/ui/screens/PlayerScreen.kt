@@ -31,6 +31,7 @@ import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -54,12 +55,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -122,6 +125,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -345,7 +349,11 @@ fun PlayerScreen(
     var activePanel by remember { mutableStateOf(PlayerOverlayPanel.NONE) }
     var showVolumeSlider by remember { mutableStateOf(false) }
     var showCommentsPanel by remember { mutableStateOf(false) }
+    var isCommentInputFocused by remember { mutableStateOf(false) }
     var castStatusBanner by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(showCommentsPanel) {
+        if (!showCommentsPanel) isCommentInputFocused = false
+    }
 
     LaunchedEffect(controlsVisible, state.controlsLocked, state.isUsingEmbedPlayer, activePanel, showVolumeSlider, state.isPlaying) {
         if (controlsVisible && !state.controlsLocked && !state.isUsingEmbedPlayer && activePanel == PlayerOverlayPanel.NONE && !showVolumeSlider && state.isPlaying) {
@@ -1246,7 +1254,19 @@ fun PlayerScreen(
                         }
                     )
             ) {
-                val portraitPlayerHeight = (maxHeight * 0.34f).coerceIn(240.dp, 310.dp)
+                val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
+                val isCommentingCompact = !state.isFullscreen && showCommentsPanel
+                val isKeyboardCommenting = isCommentingCompact && (imeBottomPx > 0 || isCommentInputFocused)
+                val targetPortraitHeight = when {
+                    isKeyboardCommenting -> (maxHeight * 0.15f).coerceIn(106.dp, 146.dp)
+                    isCommentingCompact -> (maxHeight * 0.23f).coerceIn(155.dp, 205.dp)
+                    else -> (maxHeight * 0.34f).coerceIn(240.dp, 310.dp)
+                }
+                val portraitPlayerHeight by animateDpAsState(
+                    targetValue = targetPortraitHeight,
+                    animationSpec = tween(durationMillis = 220),
+                    label = "portrait_player_height"
+                )
 
                 Column(
                     modifier = Modifier
@@ -1629,7 +1649,10 @@ fun PlayerScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .align(Alignment.TopCenter)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        .padding(
+                                            horizontal = if (isCommentingCompact) 6.dp else 10.dp,
+                                            vertical = if (isCommentingCompact) 2.dp else 8.dp
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     IconButton(
@@ -2141,6 +2164,7 @@ fun PlayerScreen(
                                 onLoadGifs = viewModel::loadGifs,
                                 onClearError = viewModel::clearCommentError,
                                 onAnimeCardClick = onAnimeCardClick,
+                                onInputFocusChanged = { isCommentInputFocused = it },
                                 modifier = Modifier.weight(1f)
                             )
                         } else {

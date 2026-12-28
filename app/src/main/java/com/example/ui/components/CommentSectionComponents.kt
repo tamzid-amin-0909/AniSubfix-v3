@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,9 +63,15 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -84,6 +92,7 @@ import com.example.data.model.MalCharacterItem
 import com.example.data.model.SharedAnimeCard
 import com.example.data.remote.comments.SafeGifFilter
 import com.example.ui.theme.AniLabAvatarBg
+import com.example.ui.theme.AniLabBorder
 import com.example.ui.theme.AniLabButtonGray
 import com.example.ui.theme.AniLabCard
 import com.example.ui.theme.AniLabChipInactive
@@ -441,6 +450,183 @@ fun CommentModeSwitcher(
 }
 
 @Composable
+fun CommentModeIconButtons(
+    selectedMode: CommentTabMode,
+    isLiveConnected: Boolean,
+    onSelectMode: (CommentTabMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val liveSelected = selectedMode == CommentTabMode.LIVE
+    val animeSelected = selectedMode == CommentTabMode.ANIME
+    val pulseTransition = rememberInfiniteTransition(label = "live_icon_pulse")
+    val dotAlpha by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "live_icon_dot_alpha"
+    )
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        // Live Chat broadcast signal icon
+        IconButton(
+            onClick = { onSelectMode(CommentTabMode.LIVE) },
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("comment_mode_live")
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (liveSelected) AniLabRed.copy(alpha = 0.18f) else AniLabCard)
+                    .border(
+                        width = 1.dp,
+                        color = if (liveSelected) AniLabRed.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(10.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                val iconTint = if (liveSelected) AniLabRed else AniLabTextSecondary
+                Canvas(modifier = Modifier.size(18.dp)) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val strokeW = 1.8.dp.toPx()
+                    val stroke = Stroke(width = strokeW, cap = StrokeCap.Round)
+                    // Inner waves
+                    val r1 = size.minDimension * 0.24f
+                    drawArc(
+                        color = iconTint,
+                        startAngle = 140f,
+                        sweepAngle = 80f,
+                        useCenter = false,
+                        topLeft = Offset(cx - r1, cy - r1),
+                        size = Size(r1 * 2f, r1 * 2f),
+                        style = stroke
+                    )
+                    drawArc(
+                        color = iconTint,
+                        startAngle = -40f,
+                        sweepAngle = 80f,
+                        useCenter = false,
+                        topLeft = Offset(cx - r1, cy - r1),
+                        size = Size(r1 * 2f, r1 * 2f),
+                        style = stroke
+                    )
+                    // Outer waves
+                    val r2 = size.minDimension * 0.42f
+                    drawArc(
+                        color = iconTint.copy(alpha = 0.78f),
+                        startAngle = 135f,
+                        sweepAngle = 90f,
+                        useCenter = false,
+                        topLeft = Offset(cx - r2, cy - r2),
+                        size = Size(r2 * 2f, r2 * 2f),
+                        style = stroke
+                    )
+                    drawArc(
+                        color = iconTint.copy(alpha = 0.78f),
+                        startAngle = -45f,
+                        sweepAngle = 90f,
+                        useCenter = false,
+                        topLeft = Offset(cx - r2, cy - r2),
+                        size = Size(r2 * 2f, r2 * 2f),
+                        style = stroke
+                    )
+                    // Center live dot
+                    drawCircle(
+                        color = iconTint,
+                        radius = 2.1.dp.toPx(),
+                        center = Offset(cx, cy)
+                    )
+                }
+                if (isLiveConnected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(3.dp)
+                            .size(5.dp)
+                            .alpha(dotAlpha)
+                            .clip(CircleShape)
+                            .background(Color(0xFF22C55E))
+                    )
+                }
+            }
+        }
+
+        // This Anime comment bubble icon
+        IconButton(
+            onClick = { onSelectMode(CommentTabMode.ANIME) },
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("comment_mode_anime")
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (animeSelected) Color.White.copy(alpha = 0.14f) else AniLabCard)
+                    .border(
+                        width = 1.dp,
+                        color = if (animeSelected) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(10.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                val iconTint = if (animeSelected) Color.White else AniLabTextSecondary
+                Canvas(modifier = Modifier.size(16.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val strokeW = 1.6.dp.toPx()
+                    val bubblePath = Path().apply {
+                        val r = 2.8.dp.toPx()
+                        val b = h * 0.78f
+                        moveTo(r, 1f)
+                        lineTo(w - r, 1f)
+                        quadraticTo(w - 1f, 1f, w - 1f, r)
+                        lineTo(w - 1f, b - r)
+                        quadraticTo(w - 1f, b, w - r, b)
+                        lineTo(w * 0.42f, b)
+                        lineTo(w * 0.18f, h - 1f)
+                        lineTo(w * 0.22f, b)
+                        lineTo(r, b)
+                        quadraticTo(1f, b, 1f, b - r)
+                        lineTo(1f, r)
+                        quadraticTo(1f, 1f, r, 1f)
+                        close()
+                    }
+                    drawPath(
+                        path = bubblePath,
+                        color = iconTint,
+                        style = Stroke(width = strokeW, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                    )
+                    drawLine(
+                        color = iconTint,
+                        start = Offset(w * 0.26f, h * 0.31f),
+                        end = Offset(w * 0.74f, h * 0.31f),
+                        strokeWidth = strokeW * 0.8f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = iconTint,
+                        start = Offset(w * 0.26f, h * 0.52f),
+                        end = Offset(w * 0.58f, h * 0.52f),
+                        strokeWidth = strokeW * 0.8f,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun CommentGifPreview(
     gifUrl: String,
     modifier: Modifier = Modifier
@@ -448,29 +634,31 @@ fun CommentGifPreview(
     if (!SafeGifFilter.isSafeGifUrl(gifUrl)) return
     Box(
         modifier = modifier
-            .fillMaxWidth(0.72f)
-            .heightIn(min = 100.dp, max = 170.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .fillMaxWidth(0.50f)
+            .heightIn(min = 72.dp, max = 112.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(AniLabCard)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
     ) {
         AsyncImage(
             model = gifUrl,
             contentDescription = "Animated GIF",
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 170.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp, max = 112.dp)
         )
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(6.dp)
+                .padding(5.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(Color.Black.copy(alpha = 0.65f))
-                .padding(horizontal = 5.dp, vertical = 2.dp)
+                .padding(horizontal = 4.dp, vertical = 1.dp)
         ) {
             Text(
                 text = "GIF",
-                fontSize = 9.sp,
+                fontSize = 8.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White
             )
@@ -486,20 +674,20 @@ fun SharedAnimeMiniCard(
 ) {
     Row(
         modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .fillMaxWidth(0.88f)
+            .clip(RoundedCornerShape(10.dp))
             .background(AniLabCard)
-            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(8.dp)
+            .padding(6.dp)
             .testTag("shared_anime_card_${card.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .width(42.dp)
-                .height(58.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .width(30.dp)
+                .height(42.dp)
+                .clip(RoundedCornerShape(6.dp))
                 .background(AniLabButtonGray)
         ) {
             if (card.posterUrl.startsWith("https://")) {
@@ -511,26 +699,26 @@ fun SharedAnimeMiniCard(
                 )
             }
         }
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = card.title,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
+                    fontSize = 11.sp
                 ),
                 color = Color.White,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             val meta = listOfNotNull(
                 card.type.takeIf { it.isNotBlank() },
                 card.episodeTag?.takeIf { it.isNotBlank() }
             ).joinToString(" • ")
             Text(
                 text = if (meta.isNotBlank()) "Watching • $meta" else "Tap to view anime",
-                fontSize = 11.sp,
+                fontSize = 9.sp,
                 color = AniLabRed,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -564,45 +752,91 @@ fun EnhancedCommentComposer(
         AnimatedVisibility(visible = !statusError.isNullOrBlank()) {
             Text(
                 text = statusError.orEmpty(),
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 color = AniLabRed,
-                modifier = Modifier.padding(bottom = 6.dp, start = 4.dp)
+                modifier = Modifier.padding(bottom = 4.dp, start = 4.dp)
             )
+        }
+
+        // Compact "Card" checkbox sits ABOVE the "Replying to @..." bar
+        if (isLiveMode) {
+            Row(
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(if (attachAnimeEnabled) AniLabRed.copy(alpha = 0.16f) else AniLabCard)
+                    .border(
+                        width = 1.dp,
+                        color = if (attachAnimeEnabled) AniLabRed.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(100.dp)
+                    )
+                    .clickable(onClick = onToggleAttachAnime)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                    .testTag("live_attach_anime_toggle"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(13.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (attachAnimeEnabled) AniLabRed else Color.Transparent)
+                        .border(1.2.dp, if (attachAnimeEnabled) AniLabRed else AniLabTextSecondary, RoundedCornerShape(3.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (attachAnimeEnabled) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = "Card",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (attachAnimeEnabled) Color.White else AniLabTextSecondary,
+                    maxLines = 1
+                )
+            }
         }
 
         AnimatedVisibility(visible = !replyingToAuthor.isNullOrBlank()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .padding(bottom = 4.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(AniLabChipInactive)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = "Replying to @$replyingToAuthor",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = AniLabRed,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onCancelReply)
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                         .testTag("comment_reply_cancel"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "Cancel",
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = AniLabTextSecondary
                     )
@@ -613,9 +847,9 @@ fun EnhancedCommentComposer(
         AnimatedVisibility(visible = isGifAllow && !selectedGifUrl.isNullOrBlank()) {
             Box(
                 modifier = Modifier
-                    .padding(bottom = 8.dp)
-                    .height(86.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .padding(bottom = 6.dp)
+                    .height(58.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(AniLabCard)
             ) {
                 AsyncImage(
@@ -623,8 +857,8 @@ fun EnhancedCommentComposer(
                     contentDescription = "Selected GIF",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .width(120.dp)
-                        .height(86.dp)
+                        .width(82.dp)
+                        .height(58.dp)
                 )
                 IconButton(
                     onClick = onClearGif,
@@ -634,7 +868,7 @@ fun EnhancedCommentComposer(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(18.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.72f)),
                         contentAlignment = Alignment.Center
@@ -643,56 +877,10 @@ fun EnhancedCommentComposer(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Remove selected GIF",
                             tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        if (isLiveMode) {
-            Row(
-                modifier = Modifier
-                    .padding(bottom = 8.dp)
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(100.dp))
-                    .background(if (attachAnimeEnabled) AniLabRed.copy(alpha = 0.16f) else AniLabCard)
-                    .border(
-                        width = 1.dp,
-                        color = if (attachAnimeEnabled) AniLabRed.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(100.dp)
-                    )
-                    .clickable(onClick = onToggleAttachAnime)
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
-                    .testTag("live_attach_anime_toggle"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (attachAnimeEnabled) AniLabRed else Color.Transparent)
-                        .border(1.5.dp, if (attachAnimeEnabled) AniLabRed else AniLabTextSecondary, RoundedCornerShape(4.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (attachAnimeEnabled) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = Color.White,
                             modifier = Modifier.size(12.dp)
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Show anime card: ${currentAnimeCard.title}",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (attachAnimeEnabled) Color.White else AniLabTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
 
@@ -703,17 +891,17 @@ fun EnhancedCommentComposer(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 50.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(AniLabChipInactive)
-                    .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Box(modifier = Modifier.weight(1f).padding(vertical = 6.dp)) {
                     if (draft.isEmpty()) {
                         Text(
                             text = if (!replyingToAuthor.isNullOrBlank()) "Write a reply…" else placeholder,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                             color = AniLabTextMuted
                         )
                     }
@@ -723,7 +911,7 @@ fun EnhancedCommentComposer(
                         cursorBrush = SolidColor(AniLabRed),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = Color.White,
-                            fontSize = 14.sp
+                            fontSize = 13.sp
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -735,25 +923,26 @@ fun EnhancedCommentComposer(
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .clickable(onClick = onOpenGifPicker)
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                             .testTag("comment_gif_picker_button"),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "GIF",
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (selectedGifUrl != null) AniLabRed else AniLabTextSecondary
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .minimumInteractiveComponentSize()
+                    .size(38.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onSend)
                     .testTag("detail_comment_send"),
@@ -762,7 +951,7 @@ fun EnhancedCommentComposer(
                 Image(
                     painter = painterResource(id = R.drawable.ic_send_comment),
                     contentDescription = "Send message",
-                    modifier = Modifier.size(50.dp)
+                    modifier = Modifier.size(38.dp)
                 )
             }
         }
@@ -833,16 +1022,16 @@ fun LiveChatThreadItem(
             CommentAvatarBadge(
                 avatarUrl = root.avatarUrl,
                 initials = root.avatarInitials,
-                size = 46.dp,
-                fontSizeSp = 15,
+                size = 34.dp,
+                fontSizeSp = 12,
                 backgroundColor = AniLabChipInactive,
                 contentDescription = root.author
             )
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = root.author,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 15.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = Color.White,
@@ -858,7 +1047,7 @@ fun LiveChatThreadItem(
                     Image(
                         painter = painterResource(id = R.drawable.ic_more_option),
                         contentDescription = "Delete message",
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(16.dp),
                         colorFilter = ColorFilter.tint(Color.White)
                     )
                 }
@@ -866,46 +1055,46 @@ fun LiveChatThreadItem(
         }
 
         if (!root.replyToAuthor.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = "@${root.replyToAuthor}",
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 color = AniLabRed,
                 fontWeight = FontWeight.SemiBold
             )
         }
 
         if (root.content.isNotBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = root.content,
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp
                 ),
                 color = Color.White
             )
         }
         if (!root.gifUrl.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             CommentGifPreview(gifUrl = root.gifUrl)
         }
         root.attachedAnime?.let { card ->
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             SharedAnimeMiniCard(
                 card = card,
                 onClick = { onAnimeCardClick(card.id) }
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable { onToggleLike(root.id) }
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .padding(horizontal = 3.dp, vertical = 2.dp)
                     .testTag("live_msg_like_${root.id}"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -914,17 +1103,17 @@ fun LiveChatThreadItem(
                         id = if (rootLiked) R.drawable.ic_liked else R.drawable.ic_unlike
                     ),
                     contentDescription = if (rootLiked) "Unlike message" else "Like message",
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(16.dp)
                 )
-                Spacer(modifier = Modifier.width(7.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = "${root.likes}",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = if (rootLiked) AniLabRed else Color.White
                 )
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Row(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -933,41 +1122,41 @@ fun LiveChatThreadItem(
                         repliesExpanded = true
                         onReply(root)
                     }
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("live_msg_reply_${root.id}"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.reply_share_left),
                     contentDescription = "Reply",
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(13.dp),
                     colorFilter = ColorFilter.tint(Color.White)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "Reply",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = Color.White
                 )
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = root.timeAgo,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 color = AniLabTextSecondary
             )
         }
 
         if (thread.replies.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Row(
                 modifier = Modifier
-                    .padding(start = 32.dp)
+                    .padding(start = 26.dp)
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable { repliesExpanded = !repliesExpanded }
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("live_view_replies_${root.id}"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -977,24 +1166,24 @@ fun LiveChatThreadItem(
                     } else {
                         "View ${thread.replies.size} ${if (thread.replies.size == 1) "reply" else "replies"}"
                     },
-                    fontSize = 14.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = AniLabRed
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Image(
                     painter = painterResource(id = R.drawable.ic_arrow_down),
                     contentDescription = null,
                     modifier = Modifier
-                        .size(14.dp)
+                        .size(12.dp)
                         .rotate(if (repliesExpanded) 180f else 0f),
                     colorFilter = ColorFilter.tint(AniLabRed)
                 )
             }
 
             if (repliesExpanded) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     thread.replies.forEach { reply ->
                         val replyLiked = reply.id in likedIds
                         val replyOwn = reply.id in ownIds ||
@@ -1016,12 +1205,7 @@ fun LiveChatThreadItem(
 
     if (showDeleteConfirm) {
         CommentDeleteConfirmDialog(
-            title = "Delete message?",
-            message = if (thread.replies.isNotEmpty()) {
-                "Are you sure you want to delete this message? All ${thread.replies.size} ${if (thread.replies.size == 1) "reply" else "replies"} will also be deleted."
-            } else {
-                "Are you sure you want to delete this message?"
-            },
+            label = "Delete message",
             onConfirm = {
                 showDeleteConfirm = false
                 onDelete(root.id)
@@ -1050,29 +1234,29 @@ private fun LiveChatReplyInlineRow(
             painter = painterResource(id = R.drawable.ic_reply_comment),
             contentDescription = null,
             modifier = Modifier
-                .padding(start = 10.dp)
-                .width(24.dp)
-                .height(28.dp)
+                .padding(start = 8.dp)
+                .width(18.dp)
+                .height(22.dp)
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(top = 4.dp)
+                .padding(top = 2.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CommentAvatarBadge(
                     avatarUrl = reply.avatarUrl,
                     initials = reply.avatarInitials,
-                    size = 38.dp,
-                    fontSizeSp = 13,
+                    size = 28.dp,
+                    fontSizeSp = 10,
                     backgroundColor = AniLabChipInactive,
                     contentDescription = reply.author
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = reply.author,
-                    fontSize = 14.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 1,
@@ -1087,49 +1271,49 @@ private fun LiveChatReplyInlineRow(
                         Image(
                             painter = painterResource(id = R.drawable.ic_more_option),
                             contentDescription = "Delete your reply",
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                             colorFilter = ColorFilter.tint(Color.White)
                         )
                     }
                 }
             }
             if (!reply.replyToAuthor.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "@${reply.replyToAuthor}",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = AniLabRed,
                     fontWeight = FontWeight.SemiBold
                 )
             }
             if (reply.content.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = reply.content,
-                    fontSize = 14.sp,
-                    lineHeight = 19.sp,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
                     color = Color.White
                 )
             }
             if (!reply.gifUrl.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 CommentGifPreview(gifUrl = reply.gifUrl)
             }
             reply.attachedAnime?.let { card ->
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 SharedAnimeMiniCard(
                     card = card,
                     onClick = { onAnimeCardClick(card.id) }
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onToggleLike)
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .padding(horizontal = 3.dp, vertical = 2.dp)
                         .testTag("live_msg_like_${reply.id}"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1138,42 +1322,42 @@ private fun LiveChatReplyInlineRow(
                             id = if (isLiked) R.drawable.ic_liked else R.drawable.ic_unlike
                         ),
                         contentDescription = if (isLiked) "Unlike reply" else "Like reply",
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "${reply.likes}",
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         color = if (isLiked) AniLabRed else Color.White
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onReply)
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .padding(horizontal = 3.dp, vertical = 2.dp)
                         .testTag("live_msg_reply_${reply.id}"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.reply_share_left),
                         contentDescription = "Reply",
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(13.dp),
                         colorFilter = ColorFilter.tint(Color.White)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "Reply",
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         color = Color.White
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = reply.timeAgo,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = AniLabTextSecondary
                 )
             }
@@ -1181,8 +1365,7 @@ private fun LiveChatReplyInlineRow(
     }
     if (showDeleteConfirm) {
         CommentDeleteConfirmDialog(
-            title = "Delete reply?",
-            message = "Are you sure you want to delete this reply?",
+            label = "Delete reply",
             onConfirm = {
                 showDeleteConfirm = false
                 onDelete()
@@ -1236,26 +1419,25 @@ fun AnimeCommentThreadItem(
     var showDeleteConfirm by remember(comment.id) { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // item_comment.xml top row: 48dp Circle Avatar + author/tag + own-only more/delete or Report
         Row(verticalAlignment = Alignment.CenterVertically) {
             CommentAvatarBadge(
                 avatarUrl = comment.avatarUrl,
                 initials = comment.avatarInitials,
-                size = 46.dp,
-                fontSizeSp = 15,
+                size = 34.dp,
+                fontSizeSp = 12,
                 backgroundColor = AniLabChipInactive,
                 contentDescription = comment.author
             )
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = comment.author,
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 15.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = Color.White,
@@ -1267,16 +1449,16 @@ fun AnimeCommentThreadItem(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(AniLabRed.copy(alpha = 0.22f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
                         ) {
-                            Text("TOP", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = AniLabRed)
+                            Text("TOP", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = AniLabRed)
                         }
                     }
                 }
                 if (!comment.episodeTag.isNullOrBlank()) {
                     Text(
                         text = comment.episodeTag,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         color = AniLabTextSecondary
                     )
                 }
@@ -1289,7 +1471,7 @@ fun AnimeCommentThreadItem(
                     Image(
                         painter = painterResource(id = R.drawable.ic_more_option),
                         contentDescription = "Delete your comment",
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(16.dp),
                         colorFilter = ColorFilter.tint(Color.White)
                     )
                 }
@@ -1299,7 +1481,7 @@ fun AnimeCommentThreadItem(
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onReport)
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
                         .testTag("detail_comment_report_${comment.id}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1309,30 +1491,29 @@ fun AnimeCommentThreadItem(
         }
 
         if (comment.content.isNotBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = comment.content,
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp
                 ),
                 color = Color.White
             )
         }
         if (!comment.gifUrl.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             CommentGifPreview(gifUrl = comment.gifUrl)
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(2.dp))
 
-        // Original item_comment.xml action row: love heart + Reply icon + timeAgo
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onToggleLike)
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .padding(horizontal = 3.dp, vertical = 2.dp)
                     .testTag("detail_comment_like_${comment.id}"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1341,17 +1522,17 @@ fun AnimeCommentThreadItem(
                         id = if (isLiked) R.drawable.ic_liked else R.drawable.ic_unlike
                     ),
                     contentDescription = if (isLiked) "Unlike comment" else "Like comment",
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(16.dp)
                 )
-                Spacer(modifier = Modifier.width(7.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = "${comment.likes}",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = if (isLiked) AniLabRed else Color.White
                 )
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Row(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -1360,42 +1541,41 @@ fun AnimeCommentThreadItem(
                         repliesExpanded = true
                         onReply(comment.id, comment.author)
                     }
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("detail_comment_reply_${comment.id}"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.reply_share_left),
                     contentDescription = "Reply",
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(13.dp),
                     colorFilter = ColorFilter.tint(Color.White)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "Reply",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = Color.White
                 )
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = comment.timeAgo,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 color = AniLabTextSecondary
             )
         }
 
-        // Original red collapsible "View N replies" + ic_arrow_down
         if (comment.replies.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Row(
                 modifier = Modifier
-                    .padding(start = 32.dp)
+                    .padding(start = 26.dp)
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable { repliesExpanded = !repliesExpanded }
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("comment_view_replies_${comment.id}"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1405,24 +1585,24 @@ fun AnimeCommentThreadItem(
                     } else {
                         "View ${comment.replies.size} ${if (comment.replies.size == 1) "reply" else "replies"}"
                     },
-                    fontSize = 14.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = AniLabRed
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Image(
                     painter = painterResource(id = R.drawable.ic_arrow_down),
                     contentDescription = null,
                     modifier = Modifier
-                        .size(14.dp)
+                        .size(12.dp)
                         .rotate(if (repliesExpanded) 180f else 0f),
                     colorFilter = ColorFilter.tint(AniLabRed)
                 )
             }
 
             if (repliesExpanded) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     comment.replies.forEach { reply ->
                         CommentReplyInlineRow(
                             reply = reply,
@@ -1440,12 +1620,7 @@ fun AnimeCommentThreadItem(
 
     if (showDeleteConfirm) {
         CommentDeleteConfirmDialog(
-            title = "Delete comment?",
-            message = if (comment.replies.isNotEmpty()) {
-                "Are you sure you want to delete this comment? All ${comment.replies.size} ${if (comment.replies.size == 1) "reply" else "replies"} will also be deleted."
-            } else {
-                "Are you sure you want to delete this comment?"
-            },
+            label = "Delete comment",
             onConfirm = {
                 showDeleteConfirm = false
                 onDelete()
@@ -1469,34 +1644,33 @@ private fun CommentReplyInlineRow(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top
     ) {
-        // Original L-shaped branch connector matching item_comment.xml
         Image(
             painter = painterResource(id = R.drawable.ic_reply_comment),
             contentDescription = null,
             modifier = Modifier
-                .padding(start = 10.dp)
-                .width(24.dp)
-                .height(28.dp)
+                .padding(start = 8.dp)
+                .width(18.dp)
+                .height(22.dp)
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(top = 4.dp)
+                .padding(top = 2.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CommentAvatarBadge(
                     avatarUrl = reply.avatarUrl,
                     initials = reply.avatarInitials,
-                    size = 38.dp,
-                    fontSizeSp = 13,
+                    size = 28.dp,
+                    fontSizeSp = 10,
                     backgroundColor = AniLabChipInactive,
                     contentDescription = reply.author
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = reply.author,
-                    fontSize = 14.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 1,
@@ -1508,42 +1682,42 @@ private fun CommentReplyInlineRow(
                         Image(
                             painter = painterResource(id = R.drawable.ic_more_option),
                             contentDescription = "Delete your reply",
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                             colorFilter = ColorFilter.tint(Color.White)
                         )
                     }
                 }
             }
             if (!reply.replyToAuthor.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "@${reply.replyToAuthor}",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = AniLabRed,
                     fontWeight = FontWeight.SemiBold
                 )
             }
             if (reply.content.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = reply.content,
-                    fontSize = 14.sp,
-                    lineHeight = 19.sp,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
                     color = Color.White
                 )
             }
             if (!reply.gifUrl.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 CommentGifPreview(gifUrl = reply.gifUrl)
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onToggleLike)
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .padding(horizontal = 3.dp, vertical = 2.dp)
                         .testTag("reply_like_${reply.id}"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1552,41 +1726,41 @@ private fun CommentReplyInlineRow(
                             id = if (isLiked) R.drawable.ic_liked else R.drawable.ic_unlike
                         ),
                         contentDescription = if (isLiked) "Unlike reply" else "Like reply",
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "${reply.likes}",
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         color = if (isLiked) AniLabRed else Color.White
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onReply)
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                        .padding(horizontal = 3.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.reply_share_left),
                         contentDescription = "Reply",
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(13.dp),
                         colorFilter = ColorFilter.tint(Color.White)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "Reply",
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         color = Color.White
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = reply.timeAgo,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = AniLabTextSecondary
                 )
             }
@@ -1594,8 +1768,7 @@ private fun CommentReplyInlineRow(
     }
     if (showDeleteConfirm) {
         CommentDeleteConfirmDialog(
-            title = "Delete reply?",
-            message = "Are you sure you want to delete this reply?",
+            label = "Delete reply",
             onConfirm = {
                 showDeleteConfirm = false
                 onDelete()
@@ -1605,45 +1778,52 @@ private fun CommentReplyInlineRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CommentDeleteConfirmDialog(
-    title: String,
-    message: String,
+    label: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = AniLabSurface,
-        titleContentColor = Color.White,
-        textContentColor = AniLabTextBody,
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+        containerColor = AniLabCard,
+        contentColor = Color.White,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 8.dp, bottom = 6.dp)
+                    .width(38.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(AniLabButtonGray)
             )
-        },
-        text = {
-            Text(
-                text = message,
-                fontSize = 13.sp,
-                color = AniLabTextBody
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                modifier = Modifier.testTag("confirm_delete_comment")
-            ) {
-                Text("Delete", color = AniLabRed, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = AniLabTextSecondary)
-            }
         }
-    )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onConfirm)
+                .padding(horizontal = 24.dp, vertical = 20.dp)
+                .testTag("comment_delete_confirm"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_delete),
+                contentDescription = null,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Text(
+                text = label,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
+            )
+        }
+        HorizontalDivider(color = AniLabBorder, thickness = 1.dp)
+        Spacer(modifier = Modifier.height(28.dp))
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

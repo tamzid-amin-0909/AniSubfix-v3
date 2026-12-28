@@ -143,31 +143,117 @@ object SafeGifFilter {
 }
 
 object ProfanityFilter {
+    private fun normalize(raw: String): String = raw
+        .lowercase()
+        .replace(Regex("[@4]"), "a")
+        .replace('3', 'e')
+        .replace(Regex("[1!|]"), "i")
+        .replace('0', 'o')
+        .replace(Regex("[$5]"), "s")
+        .replace(Regex("[7+]"), "t")
+        .replace(Regex("[*•#?]+"), "*")
+
     private val BANNED_PATTERNS: List<Regex> = listOf(
-        """\bf[\W_]*u[\W_]*c[\W_]*k(?:ing|er|ers|ed|s|tard)?\b""",
-        """\bm[\W_]*o[\W_]*t[\W_]*h[\W_]*e[\W_]*r[\W_]*f[\W_]*u[\W_]*c[\W_]*k""",
-        """\bs[\W_]*h[\W_]*[i1!][\W_]*t(?:ty|head|s|ting|ted)?\b""",
-        """\bb[\W_]*[i1!][\W_]*t[\W_]*c[\W_]*h(?:es|ing|ed|y)?\b""",
-        """\ba[\W_]*s[\W_]*s[\W_]*h[\W_]*o[\W_]*l[\W_]*e(?:s)?\b""",
-        """\bd[\W_]*[i1!][\W_]*c[\W_]*k(?:head|s)?\b""",
-        """\bp[\W_]*u[\W_]*s[\W_]*s[\W_]*y\b""",
-        """\bc[\W_]*u[\W_]*n[\W_]*t(?:s)?\b""",
-        """\bn[\W_]*[i1!][\W_]*g[\W_]*g(?:a|er|ers|as)\b""",
-        """\bf[\W_]*a[\W_]*g(?:g[\W_]*o[\W_]*t|s)?\b""",
-        """\br[\W_]*e[\W_]*t[\W_]*a[\W_]*r[\W_]*d(?:ed|s)?\b""",
-        """\bw[\W_]*h[\W_]*o[\W_]*r[\W_]*e(?:s)?\b""",
-        """\bs[\W_]*l[\W_]*u[\W_]*t(?:s|ty)?\b""",
-        """\bb[\W_]*a[\W_]*s[\W_]*t[\W_]*a[\W_]*r[\W_]*d(?:s)?\b""",
-        """\bc[\W_]*o[\W_]*c[\W_]*k(?:sucker|s)?\b""",
-        """\bp[\W_]*o[\W_]*r[\W_]*n(?:o|ography)?\b""",
-        """\bs[\W_]*t[\W_]*f[\W_]*u\b""",
-        """\bk[\W_]*y[\W_]*s\b"""
+        // Censored / wildcard variants (e.g. puss*, f*ck, sh*t, b*tch, c*nt, d*ck, n*gg*, a*s)
+        """(?<![a-z])p[\W_]*u[\W_]*s[\W_]*s[\W_]*[*y1i]""",
+        """(?<![a-z])p[\W_]*[*][\W_]*s[\W_]*s[\W_]*y""",
+        """(?<![a-z])f[\W_]*[u*][\W_]*c[\W_]*k""",
+        """(?<![a-z])f[\W_]*u[\W_]*[*][\W_]*k""",
+        """(?<![a-z])f[\W_]*c[\W_]*k(?![a-z])""",
+        """(?<![a-z])s[\W_]*h[\W_]*[i*][\W_]*t""",
+        """(?<![a-z])b[\W_]*[i*][\W_]*t[\W_]*c[\W_]*h""",
+        """(?<![a-z])b[\W_]*t[\W_]*c[\W_]*h(?![a-z])""",
+        """(?<![a-z])c[\W_]*[u*][\W_]*n[\W_]*t""",
+        """(?<![a-z])d[\W_]*[i*][\W_]*c[\W_]*k""",
+        """(?<![a-z])n[\W_]*[i*][\W_]*g[\W_]*g[\W_]*[a*e]""",
+        """(?<![a-z])a[\W_]*[*][\W_]*s(?![a-z])""",
+        // Strong curse words & NSFW terms (caught even with digits/suffixes like pussy123, fuckboy)
+        """motherfuck""",
+        """bullshit""",
+        """dipshit""",
+        """asshole""",
+        """dumbass""",
+        """jackass""",
+        """fatass""",
+        """dickhead""",
+        """cocksuck""",
+        """blowjob""",
+        """handjob""",
+        """boobjob""",
+        """pornhub""",
+        """hentai""",
+        """ahegao""",
+        """ecchi""",
+        """nsfw""",
+        """onlyfans""",
+        """dildo""",
+        """vibrator""",
+        """orgasm""",
+        """masturbat""",
+        """ejaculat""",
+        """penis""",
+        """vagina""",
+        """clitor""",
+        """testicl""",
+        """nipple""",
+        """boob(?:s|ies|y)?""",
+        """titt(?:y|ies)""",
+        """whore""",
+        """retard""",
+        """faggot""",
+        """nigger""",
+        """nigga""",
+        """pussy""",
+        """bastard""",
+        """porno(?:graphy)?""",
+        """nude(?:s|ity)?(?![a-z])""",
+        """naked(?![a-z])""",
+        """sext(?:ing|s)?""",
+        // Short words strictly letter-bounded so digits (sex69, ass99) are caught without flagging 'classic', 'title', 'grape', 'document'
+        """(?<![a-z])fuck(?:s|ed|er|ers|ing|in|tard|boy|face|wit|off)?(?![a-z])""",
+        """(?<![a-z])shit(?:s|ty|ted|ting|head|hole|face)?(?![a-z])""",
+        """(?<![a-z])bitch(?:es|ed|ing|y)?(?![a-z])""",
+        """(?<![a-z])cunt(?:s)?(?![a-z])""",
+        """(?<![a-z])dick(?:s)?(?![a-z])""",
+        """(?<![a-z])cock(?:s)?(?![a-z])""",
+        """(?<![a-z])ass(?:es)?(?![a-z])""",
+        """(?<![a-z])arse(?:s|hole)?(?![a-z])""",
+        """(?<![a-z])sex(?:y|ual)?(?![a-z])""",
+        """(?<![a-z])porn(?![a-z])""",
+        """(?<![a-z])xxx+(?![a-z])""",
+        """(?<![a-z])tit(?:s)?(?![a-z])""",
+        """(?<![a-z])cum(?:s|ming|shot)?(?![a-z])""",
+        """(?<![a-z])jizz(?![a-z])""",
+        """(?<![a-z])anal(?![a-z])""",
+        """(?<![a-z])fap(?:s|ping)?(?![a-z])""",
+        """(?<![a-z])milf(?:s)?(?![a-z])""",
+        """(?<![a-z])rape(?:s|d|ist)?(?![a-z])""",
+        """(?<![a-z])rapist(?:s)?(?![a-z])""",
+        """(?<![a-z])slut(?:s|ty)?(?![a-z])""",
+        """(?<![a-z])hoe(?:s)?(?![a-z])""",
+        """(?<![a-z])fag(?:s)?(?![a-z])""",
+        """(?<![a-z])stfu(?![a-z])""",
+        """(?<![a-z])gtfo(?![a-z])""",
+        """(?<![a-z])kys(?![a-z])""",
+        """(?<![a-z])bdsm(?![a-z])""",
+        """(?<![a-z])fetish(?:es)?(?![a-z])""",
+        """(?<![a-z])horny(?![a-z])""",
+        """(?<![a-z])lewd(?![a-z])""",
+        """(?<![a-z])oppai(?![a-z])""",
+        """(?<![a-z])thot(?:s)?(?![a-z])""",
+        """(?<![a-z])simp(?![a-z])""",
+        """(?<![a-z])r18(?![a-z])"""
     ).map { Regex(it, RegexOption.IGNORE_CASE) }
 
     fun containsProfanity(text: String): Boolean {
         val clean = text.trim()
         if (clean.isEmpty()) return false
-        return BANNED_PATTERNS.any { it.containsMatchIn(clean) }
+        val normalized = normalize(clean)
+        if (BANNED_PATTERNS.any { it.containsMatchIn(clean) || it.containsMatchIn(normalized) }) {
+            return true
+        }
+        val collapsed = normalized.replace(Regex("""[\s._-]+"""), "")
+        return collapsed != normalized && BANNED_PATTERNS.any { it.containsMatchIn(collapsed) }
     }
 }
 
@@ -760,7 +846,7 @@ class CommentsBackendClient {
             client.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    error(parseErrorMessage(text, "Failed to load comments"))
+                    error(parseErrorMessage(text, "Failed to load comments", resp.code))
                 }
                 val obj = JSONObject(text)
                 val commentsArr = obj.optJSONArray("comments") ?: JSONArray()
@@ -827,7 +913,7 @@ class CommentsBackendClient {
             client.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    error(parseErrorMessage(text, "Could not post comment"))
+                    error(parseErrorMessage(text, "Could not post comment", resp.code))
                 }
                 invalidateCommentsCache(animeId)
                 parseComment(JSONObject(text))
@@ -850,7 +936,7 @@ class CommentsBackendClient {
                 .build()
             client.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(parseErrorMessage(text, "Like failed"))
+                if (!resp.isSuccessful) error(parseErrorMessage(text, "Like failed", resp.code))
                 val obj = JSONObject(text)
                 obj.optBoolean("liked", false) to obj.optInt("likes", 0)
             }
@@ -973,8 +1059,14 @@ class CommentsBackendClient {
         return LiveChatConnection(socket)
     }
 
-    private fun parseErrorMessage(raw: String, fallback: String): String =
-        runCatching { JSONObject(raw).optString("error").ifBlank { fallback } }.getOrDefault(fallback)
+    private fun parseErrorMessage(raw: String, fallback: String, statusCode: Int = 0): String {
+        val parsed = runCatching { JSONObject(raw).optString("error") }.getOrDefault("")
+        if (parsed.isNotBlank()) return parsed
+        if (statusCode >= 500 || raw.contains("error code: 1101", ignoreCase = true)) {
+            return "Comments server database is not ready yet. Please redeploy cloudflare-comments Worker."
+        }
+        return fallback
+    }
 
     private fun parseGifArray(arr: JSONArray): List<GifItem> = buildList {
         for (i in 0 until arr.length()) {

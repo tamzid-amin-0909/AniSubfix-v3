@@ -466,8 +466,13 @@ fun EditProfileSubScreen(
                 BasicTextField(
                     value = displayName,
                     onValueChange = { raw ->
-                        displayName = ProfileNameValidator.sanitizeInput(raw)
-                        nameError = null
+                        val sanitized = ProfileNameValidator.sanitizeInput(raw)
+                        displayName = sanitized
+                        nameError = if (sanitized.isNotBlank() && ProfanityFilter.containsProfanity(sanitized)) {
+                            "Inappropriate words are not allowed in username."
+                        } else {
+                            null
+                        }
                     },
                     singleLine = true,
                     cursorBrush = SolidColor(AniLabRed),
