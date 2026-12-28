@@ -3317,6 +3317,8 @@ class AniLabRepository(context: Context) {
         prefsRepo.setSignedIn(signedIn, displayName, email)
     suspend fun updateProfile(displayName: String, avatarIndex: Int) =
         prefsRepo.updateProfile(displayName, avatarIndex)
+    suspend fun setDisplayName(displayName: String) =
+        prefsRepo.setDisplayName(displayName)
     suspend fun setRememberMe(enabled: Boolean) = prefsRepo.setRememberMe(enabled)
     suspend fun setShowAdultServers(enabled: Boolean) {
         cachedNormalHomeFeed = null

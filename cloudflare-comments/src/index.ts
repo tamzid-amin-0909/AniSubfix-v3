@@ -213,6 +213,43 @@ function containsProfanity(text: string): boolean {
   return false;
 }
 
+const RESERVED_AUTHOR_EXACT = new Set([
+  "demo", "admin", "administrator", "owner", "mod", "moderator",
+  "staff", "dev", "developer", "official", "system", "support",
+  "anilab", "founder", "creator", "ceo", "boss", "root", "sysadmin",
+  "superuser", "team", "bot", "automod", "manager", "security",
+  "verified", "verify", "helpdesk", "gm", "anonymous"
+]);
+
+const RESERVED_AUTHOR_PATTERNS: RegExp[] = [
+  /admin(?:istrator)?/i,
+  /moderator/i,
+  /(?<![a-z])owner(?![a-z])/i,
+  /(?<![a-z])staff(?![a-z])/i,
+  /(?<![a-z])mod(?:s)?(?![a-z])/i,
+  /(?<![a-z])dev(?:eloper|s)?(?![a-z])/i,
+  /(?<![a-z])official(?![a-z])/i,
+  /(?<![a-z])system(?![a-z])/i,
+  /(?<![a-z])support(?![a-z])/i,
+  /anilab/i,
+  /(?<![a-z])founder(?![a-z])/i,
+  /(?<![a-z])sysadmin(?![a-z])/i,
+  /(?<![a-z])superuser(?![a-z])/i,
+  /(?<![a-z])automod(?![a-z])/i,
+  /(?<![a-z])security(?![a-z])/i,
+  /(?<![a-z])verified(?![a-z])/i
+];
+
+function isReservedAuthorName(raw: string): boolean {
+  const clean = raw.trim();
+  if (!clean) return true;
+  const normalized = normalizeProfanityText(clean).replace(/[\s._-]+/g, "");
+  if (RESERVED_AUTHOR_EXACT.has(normalized)) return true;
+  if (RESERVED_AUTHOR_EXACT.has(clean.toLowerCase())) return true;
+  const leetspeak = normalizeProfanityText(clean);
+  return RESERVED_AUTHOR_PATTERNS.some((re) => re.test(clean) || re.test(leetspeak));
+}
+
 function containsNsfwTerm(text: string): boolean {
   const lower = text.toLowerCase();
   return NSFW_BLOCK_TERMS.some((term) => lower.includes(term));
@@ -548,7 +585,10 @@ async function handlePostComment(request: Request, env: Env, animeId: string): P
   const userId = sanitizeText(request.headers.get("x-user-id") ?? body.userId, 64);
   if (!USER_ID_REGEX.test(userId)) return errorJson("Invalid userId", 401);
 
-  const author = sanitizeText(body.author, MAX_AUTHOR_LEN) || "AniLab Viewer";
+  const author = sanitizeText(body.author, MAX_AUTHOR_LEN);
+  if (!author || isReservedAuthorName(author)) {
+    return errorJson("Please set a valid username (Admin, Owner, Mod, Demo, etc. are reserved).", 400);
+  }
   const avatarUrl = validateMalAvatarUrl(body.avatarUrl);
   const content = sanitizeText(body.content, MAX_CONTENT_LEN);
   if (containsProfanity(content) || containsProfanity(author)) {
@@ -1016,7 +1056,11 @@ export class LiveChatRoom extends DurableObject<Env> {
         return;
       }
 
-      const author = sanitizeText(data.author, MAX_AUTHOR_LEN) || "AniLab Viewer";
+      const author = sanitizeText(data.author, MAX_AUTHOR_LEN);
+      if (!author || isReservedAuthorName(author)) {
+        ws.send(JSON.stringify({ type: "error", message: "Please set a valid username (Admin, Owner, Mod, Demo, etc. are reserved)." }));
+        return;
+      }
       const avatarUrl = validateMalAvatarUrl(data.avatarUrl);
       const content = sanitizeText(data.content, MAX_CONTENT_LEN);
       if (containsProfanity(content) || containsProfanity(author)) {

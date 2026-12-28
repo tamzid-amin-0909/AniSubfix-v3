@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -249,8 +250,8 @@ fun LiquidMorphPosterImage(
                         )
                     } else {
                         tween(
-                            durationMillis = 260,
-                            easing = KineMasterTransformEasing
+                            durationMillis = 900,
+                            easing = CubicBezierEasing(0.37f, 0f, 0.63f, 1f)
                         )
                     }
                 )

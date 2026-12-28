@@ -2164,6 +2164,7 @@ fun PlayerScreen(
                                 onLoadGifs = viewModel::loadGifs,
                                 onClearError = viewModel::clearCommentError,
                                 onAnimeCardClick = onAnimeCardClick,
+                                onSaveDisplayName = { name, onSaved -> viewModel.saveCommentDisplayName(name, onSaved) },
                                 onInputFocusChanged = { isCommentInputFocused = it },
                                 modifier = Modifier.weight(1f)
                             )

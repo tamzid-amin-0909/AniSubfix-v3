@@ -93,7 +93,10 @@ import com.example.data.model.LiveChatMessage
 import com.example.data.model.SharedAnimeCard
 import com.example.ui.components.AnimeCharactersRow
 import com.example.ui.components.AnimeCommentThreadItem
+import com.example.ui.components.CommentCardHeaderChip
+import com.example.ui.components.CommentListSkeleton
 import com.example.ui.components.CommentModeIconButtons
+import com.example.ui.components.CommentNameRequiredDialog
 import com.example.ui.components.CommentTabMode
 import com.example.ui.components.DetailRarityAmbientOverlay
 import com.example.ui.components.EnhancedCommentComposer
@@ -115,6 +118,7 @@ import com.example.ui.theme.AniLabTextBody
 import com.example.ui.theme.AniLabTextMuted
 import com.example.ui.theme.AniLabTextSecondary
 import com.example.data.remote.comments.ProfanityFilter
+import com.example.data.remote.comments.ReservedNameFilter
 import com.example.ui.viewmodel.DetailUiState
 import com.example.ui.viewmodel.DetailViewModel
 import kotlinx.coroutines.launch
@@ -184,6 +188,7 @@ fun DetailScreen(
             var replyToLive by remember { mutableStateOf<LiveChatMessage?>(null) }
             var replyToAnime by remember { mutableStateOf<Pair<String, String>?>(null) }
             var showGifPicker by remember { mutableStateOf(false) }
+            var showNameRequiredDialog by remember { mutableStateOf(false) }
             var statusMessage by remember { mutableStateOf<String?>(null) }
             val navigateToDownloads = LocalNavigateToDownloads.current
             val commentsExtras = current.commentsExtras
@@ -221,10 +226,57 @@ fun DetailScreen(
             val coroutineScope = rememberCoroutineScope()
             val nextEpisodeToPlay = current.watchProgress?.episodeNumber ?: 1
 
+            // Hoisted above LazyColumn so scrolling down & back up never resets the hero poster
+            val clickedCardPoster = remember(anime.id) {
+                PosterResolver.peekHomeCardPoster(anime.id)
+            }
+            var allowDetailBackdrop by remember(anime.id) {
+                mutableStateOf(clickedCardPoster == null)
+            }
+            androidx.compose.runtime.LaunchedEffect(anime.id) {
+                if (clickedCardPoster != null && !allowDetailBackdrop) {
+                    kotlinx.coroutines.delay(2000L)
+                    allowDetailBackdrop = true
+                }
+            }
+
             androidx.compose.runtime.LaunchedEffect(commentsExtras.isGifAllow) {
                 if (!commentsExtras.isGifAllow) {
                     selectedGifUrl = null
                     showGifPicker = false
+                }
+            }
+
+            androidx.compose.runtime.LaunchedEffect(commentsExtras.commentPostSuccessNonce) {
+                if (commentsExtras.commentPostSuccessNonce > 0 && selectedBottomTab == 1) {
+                    val composerIndex = if (commentsExtras.isCharactersLoading || commentsExtras.characters.isNotEmpty()) 6 else 5
+                    runCatching { detailListState.animateScrollToItem(composerIndex) }
+                }
+            }
+
+            fun dispatchCurrentDetailSend() {
+                val isLive = commentsExtras.commentMode == CommentTabMode.LIVE
+                val hasProfanity = commentDraft.trim().isNotEmpty() && ProfanityFilter.containsProfanity(commentDraft)
+                if (isLive) {
+                    viewModel.sendLiveMessage(
+                        content = commentDraft,
+                        gifUrl = if (commentsExtras.isGifAllow) selectedGifUrl else null,
+                        replyTo = replyToLive,
+                        attachAnimeCard = if (attachAnimeEnabled) currentAnimeShareCard else null
+                    )
+                    if (!hasProfanity) replyToLive = null
+                } else {
+                    viewModel.addComment(
+                        content = commentDraft,
+                        gifUrl = if (commentsExtras.isGifAllow) selectedGifUrl else null,
+                        parentCommentId = replyToAnime?.first,
+                        replyToAuthor = replyToAnime?.second
+                    )
+                    if (!hasProfanity) replyToAnime = null
+                }
+                if (!hasProfanity) {
+                    commentDraft = ""
+                    selectedGifUrl = null
                 }
             }
 
@@ -266,19 +318,6 @@ fun DetailScreen(
                                         isBanner = false
                                     )
                                 }
-                            }
-                        }
-                        val clickedCardPoster = remember(anime.id) {
-                            PosterResolver.peekHomeCardPoster(anime.id)
-                        }
-                        var allowDetailBackdrop by remember(anime.id) {
-                            mutableStateOf(clickedCardPoster == null)
-                        }
-                        androidx.compose.runtime.LaunchedEffect(anime.id) {
-                            if (clickedCardPoster != null) {
-                                allowDetailBackdrop = false
-                                kotlinx.coroutines.delay(2000L)
-                                allowDetailBackdrop = true
                             }
                         }
                         val displayBackdropUrl = if (!allowDetailBackdrop && clickedCardPoster != null) {
@@ -910,6 +949,13 @@ fun DetailScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (isLive) {
+                                CommentCardHeaderChip(
+                                    enabled = attachAnimeEnabled,
+                                    onToggle = { attachAnimeEnabled = !attachAnimeEnabled },
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                            }
                             CommentModeIconButtons(
                                 selectedMode = commentsExtras.commentMode,
                                 isLiveConnected = commentsExtras.isLiveConnected,
@@ -963,28 +1009,16 @@ fun DetailScreen(
                                 }
                             },
                             onSend = {
-                                val hasProfanity = commentDraft.trim().isNotEmpty() && ProfanityFilter.containsProfanity(commentDraft)
-                                if (isLive) {
-                                    viewModel.sendLiveMessage(
-                                        content = commentDraft,
-                                        gifUrl = if (commentsExtras.isGifAllow) selectedGifUrl else null,
-                                        replyTo = replyToLive,
-                                        attachAnimeCard = if (attachAnimeEnabled) currentAnimeShareCard else null
-                                    )
-                                    if (!hasProfanity) replyToLive = null
-                                } else {
-                                    viewModel.addComment(
-                                        content = commentDraft,
-                                        gifUrl = if (commentsExtras.isGifAllow) selectedGifUrl else null,
-                                        parentCommentId = replyToAnime?.first,
-                                        replyToAuthor = replyToAnime?.second
-                                    )
-                                    if (!hasProfanity) replyToAnime = null
+                                val hasContent = commentDraft.trim().isNotEmpty() ||
+                                    (commentsExtras.isGifAllow && !selectedGifUrl.isNullOrBlank())
+                                if (!hasContent) return@EnhancedCommentComposer
+                                val needsName = ReservedNameFilter.isPlaceholderOrEmpty(commentsExtras.profileDisplayName) ||
+                                    ReservedNameFilter.isReserved(commentsExtras.profileDisplayName)
+                                if (needsName) {
+                                    showNameRequiredDialog = true
+                                    return@EnhancedCommentComposer
                                 }
-                                if (!hasProfanity) {
-                                    commentDraft = ""
-                                    selectedGifUrl = null
-                                }
+                                dispatchCurrentDetailSend()
                             },
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
@@ -992,7 +1026,14 @@ fun DetailScreen(
                     }
 
                     if (commentsExtras.commentMode == CommentTabMode.LIVE) {
-                        if (commentsExtras.liveMessages.isEmpty()) {
+                        if (commentsExtras.isLiveHistoryLoading && commentsExtras.liveMessages.isEmpty()) {
+                            item(key = "live_skeleton") {
+                                CommentListSkeleton(
+                                    count = 4,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                        } else if (commentsExtras.liveMessages.isEmpty()) {
                             item(key = "live_empty") {
                                 Text(
                                     text = "No live messages yet. Say hi or share what you're watching!",
@@ -1021,7 +1062,14 @@ fun DetailScreen(
                             }
                         }
                     } else {
-                        if (current.comments.isEmpty()) {
+                        if (commentsExtras.isAnimeCommentsLoading && current.comments.isEmpty()) {
+                            item(key = "comments_skeleton") {
+                                CommentListSkeleton(
+                                    count = 4,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                        } else if (current.comments.isEmpty()) {
                             item(key = "comments_empty") {
                                 Text(
                                     text = "Be the first to leave a comment on ${anime.title}.",
@@ -1068,6 +1116,19 @@ fun DetailScreen(
             }
 
             val downloadOptions by viewModel.downloadOptions.collectAsStateWithLifecycle()
+
+            if (showNameRequiredDialog) {
+                CommentNameRequiredDialog(
+                    initialName = commentsExtras.profileDisplayName,
+                    onSave = { validName ->
+                        showNameRequiredDialog = false
+                        viewModel.saveCommentDisplayName(validName) {
+                            dispatchCurrentDetailSend()
+                        }
+                    },
+                    onDismiss = { showNameRequiredDialog = false }
+                )
+            }
 
             if (showGifPicker && commentsExtras.isGifAllow) {
                 SfwGifPickerSheet(

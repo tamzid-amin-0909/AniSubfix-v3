@@ -235,6 +235,19 @@ object ProfileNameValidator {
             .take(MAX_LENGTH)
 
     fun isValid(raw: String): Boolean = VALID_REGEX.matches(raw.trim())
+
+    fun validationError(raw: String): String? {
+        val clean = sanitizeInput(raw)
+        return when {
+            clean.isBlank() -> "Enter a valid name (A-Z, a-z, 0-9, -)."
+            clean.equals("Demo", ignoreCase = true) -> "Please choose your own name (not Demo)."
+            com.example.data.remote.comments.ReservedNameFilter.isReserved(clean) ->
+                "Names like Admin, Owner, Mod, or Staff are reserved."
+            com.example.data.remote.comments.ProfanityFilter.containsProfanity(clean) ->
+                "Inappropriate words are not allowed in username."
+            else -> null
+        }
+    }
 }
 
 class UserPreferencesRepository(private val context: Context) {
@@ -480,7 +493,10 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.IS_SIGNED_IN] = signedIn
             val sanitized = displayName?.let(ProfileNameValidator::sanitizeInput).orEmpty()
-            if (sanitized.isNotBlank() && !com.example.data.remote.comments.ProfanityFilter.containsProfanity(sanitized)) {
+            if (sanitized.isNotBlank() &&
+                !com.example.data.remote.comments.ProfanityFilter.containsProfanity(sanitized) &&
+                !com.example.data.remote.comments.ReservedNameFilter.isReserved(sanitized)
+            ) {
                 prefs[Keys.DISPLAY_NAME] = sanitized
             } else if (signedIn && prefs[Keys.DISPLAY_NAME].isNullOrBlank()) {
                 prefs[Keys.DISPLAY_NAME] = "Demo"
@@ -492,12 +508,18 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateProfile(displayName: String, avatarIndex: Int) {
         val sanitized = ProfileNameValidator.sanitizeInput(displayName)
         context.dataStore.edit { prefs ->
-            if (sanitized.isNotBlank() &&
-                !com.example.data.remote.comments.ProfanityFilter.containsProfanity(sanitized)
-            ) {
+            if (ProfileNameValidator.validationError(sanitized) == null) {
                 prefs[Keys.DISPLAY_NAME] = sanitized
             }
             prefs[Keys.AVATAR_INDEX] = avatarIndex
+        }
+    }
+
+    suspend fun setDisplayName(displayName: String) {
+        val sanitized = ProfileNameValidator.sanitizeInput(displayName)
+        if (ProfileNameValidator.validationError(sanitized) != null) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DISPLAY_NAME] = sanitized
         }
     }
 

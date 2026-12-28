@@ -68,13 +68,17 @@ import com.example.data.model.SharedAnimeCard
 import com.example.data.model.StreamServer
 import com.example.ui.components.AnimeCommentThreadItem
 import com.example.ui.components.AsyncPosterImage
+import com.example.ui.components.CommentCardHeaderChip
+import com.example.ui.components.CommentListSkeleton
 import com.example.ui.components.CommentModeIconButtons
+import com.example.ui.components.CommentNameRequiredDialog
 import com.example.ui.components.CommentTabMode
 import com.example.ui.components.EnhancedCommentComposer
 import com.example.ui.components.LiveChatThreadItem
 import com.example.ui.components.SfwGifPickerSheet
 import com.example.ui.components.groupLiveChatThreads
 import com.example.data.remote.comments.ProfanityFilter
+import com.example.data.remote.comments.ReservedNameFilter
 import com.example.ui.viewmodel.CommentsExtrasState
 import com.example.util.NetworkUtils
 import com.example.ui.theme.AniLabBorder
@@ -953,6 +957,7 @@ fun PlayerCommentsOverlay(
     onLoadGifs: (String) -> Unit,
     onClearError: () -> Unit,
     onAnimeCardClick: (String) -> Unit,
+    onSaveDisplayName: (name: String, onSaved: () -> Unit) -> Unit = { _, _ -> },
     onInputFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -962,6 +967,8 @@ fun PlayerCommentsOverlay(
     var replyToLive by remember { mutableStateOf<LiveChatMessage?>(null) }
     var replyToAnime by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showGifPicker by remember { mutableStateOf(false) }
+    var showNameRequiredDialog by remember { mutableStateOf(false) }
+    val commentsListState = rememberLazyListState()
     val isLive = commentsExtras.commentMode == CommentTabMode.LIVE
 
     val top5CommentIds = remember(comments) {
@@ -977,6 +984,37 @@ fun PlayerCommentsOverlay(
         if (!commentsExtras.isGifAllow) {
             selectedGifUrl = null
             showGifPicker = false
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(commentsExtras.commentPostSuccessNonce) {
+        if (commentsExtras.commentPostSuccessNonce > 0) {
+            runCatching { commentsListState.animateScrollToItem(0) }
+        }
+    }
+
+    fun dispatchCurrentSend() {
+        val hasProfanity = draft.trim().isNotEmpty() && ProfanityFilter.containsProfanity(draft)
+        if (isLive) {
+            onSendLiveMessage(
+                draft,
+                if (commentsExtras.isGifAllow) selectedGifUrl else null,
+                replyToLive,
+                if (attachAnimeEnabled) currentAnimeCard else null
+            )
+            if (!hasProfanity) replyToLive = null
+        } else {
+            onSendComment(
+                draft,
+                if (commentsExtras.isGifAllow) selectedGifUrl else null,
+                replyToAnime?.first,
+                replyToAnime?.second
+            )
+            if (!hasProfanity) replyToAnime = null
+        }
+        if (!hasProfanity) {
+            draft = ""
+            selectedGifUrl = null
         }
     }
 
@@ -1016,6 +1054,13 @@ fun PlayerCommentsOverlay(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (isLive) {
+                CommentCardHeaderChip(
+                    enabled = attachAnimeEnabled,
+                    onToggle = { attachAnimeEnabled = !attachAnimeEnabled },
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+            }
             CommentModeIconButtons(
                 selectedMode = commentsExtras.commentMode,
                 isLiveConnected = commentsExtras.isLiveConnected,
@@ -1039,12 +1084,20 @@ fun PlayerCommentsOverlay(
         }
 
         LazyColumn(
+            state = commentsListState,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (isLive) {
-                if (commentsExtras.liveMessages.isEmpty()) {
+                if (commentsExtras.isLiveHistoryLoading && commentsExtras.liveMessages.isEmpty()) {
+                    item(key = "player_live_skeleton") {
+                        CommentListSkeleton(
+                            count = 5,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                        )
+                    }
+                } else if (commentsExtras.liveMessages.isEmpty()) {
                     item(key = "player_live_empty") {
                         Text(
                             text = "No live messages yet. Say hi or share what you're watching!",
@@ -1072,7 +1125,14 @@ fun PlayerCommentsOverlay(
                     }
                 }
             } else {
-                if (comments.isEmpty()) {
+                if (commentsExtras.isAnimeCommentsLoading && comments.isEmpty()) {
+                    item(key = "player_comments_skeleton") {
+                        CommentListSkeleton(
+                            count = 5,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                        )
+                    }
+                } else if (comments.isEmpty()) {
                     item(key = "player_comments_empty") {
                         Text(
                             text = "Be the first to comment on ${currentAnimeCard.title}.",
@@ -1142,32 +1202,33 @@ fun PlayerCommentsOverlay(
                 isGifAllow = commentsExtras.isGifAllow,
                 onInputFocusChanged = onInputFocusChanged,
                 onSend = {
-                    val hasProfanity = draft.trim().isNotEmpty() && ProfanityFilter.containsProfanity(draft)
-                    if (isLive) {
-                        onSendLiveMessage(
-                            draft,
-                            if (commentsExtras.isGifAllow) selectedGifUrl else null,
-                            replyToLive,
-                            if (attachAnimeEnabled) currentAnimeCard else null
-                        )
-                        if (!hasProfanity) replyToLive = null
-                    } else {
-                        onSendComment(
-                            draft,
-                            if (commentsExtras.isGifAllow) selectedGifUrl else null,
-                            replyToAnime?.first,
-                            replyToAnime?.second
-                        )
-                        if (!hasProfanity) replyToAnime = null
+                    val hasContent = draft.trim().isNotEmpty() ||
+                        (commentsExtras.isGifAllow && !selectedGifUrl.isNullOrBlank())
+                    if (!hasContent) return@EnhancedCommentComposer
+                    val needsName = ReservedNameFilter.isPlaceholderOrEmpty(commentsExtras.profileDisplayName) ||
+                        ReservedNameFilter.isReserved(commentsExtras.profileDisplayName)
+                    if (needsName) {
+                        showNameRequiredDialog = true
+                        return@EnhancedCommentComposer
                     }
-                    if (!hasProfanity) {
-                        draft = ""
-                        selectedGifUrl = null
-                    }
+                    dispatchCurrentSend()
                 },
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
+    }
+
+    if (showNameRequiredDialog) {
+        CommentNameRequiredDialog(
+            initialName = commentsExtras.profileDisplayName,
+            onSave = { validName ->
+                showNameRequiredDialog = false
+                onSaveDisplayName(validName) {
+                    dispatchCurrentSend()
+                }
+            },
+            onDismiss = { showNameRequiredDialog = false }
+        )
     }
 
     if (showGifPicker && commentsExtras.isGifAllow) {

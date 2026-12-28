@@ -468,8 +468,8 @@ fun EditProfileSubScreen(
                     onValueChange = { raw ->
                         val sanitized = ProfileNameValidator.sanitizeInput(raw)
                         displayName = sanitized
-                        nameError = if (sanitized.isNotBlank() && ProfanityFilter.containsProfanity(sanitized)) {
-                            "Inappropriate words are not allowed in username."
+                        nameError = if (sanitized.isNotBlank()) {
+                            ProfileNameValidator.validationError(sanitized)
                         } else {
                             null
                         }
@@ -617,13 +617,12 @@ fun EditProfileSubScreen(
         Button(
             onClick = {
                 val cleaned = ProfileNameValidator.sanitizeInput(displayName)
-                when {
-                    cleaned.isBlank() -> nameError = "Enter a valid name (A-Z, a-z, 0-9, -)."
-                    ProfanityFilter.containsProfanity(cleaned) -> nameError = "Please choose a respectful name."
-                    else -> {
-                        onSaveProfile(cleaned, selectedAvatar)
-                        onBack()
-                    }
+                val error = ProfileNameValidator.validationError(cleaned)
+                if (error != null) {
+                    nameError = error
+                } else {
+                    onSaveProfile(cleaned, selectedAvatar)
+                    onBack()
                 }
             },
             colors = ButtonDefaults.buttonColors(containerColor = AniLabRed, contentColor = Color.White),

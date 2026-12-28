@@ -257,6 +257,59 @@ object ProfanityFilter {
     }
 }
 
+object ReservedNameFilter {
+    private val RESERVED_EXACT = setOf(
+        "demo", "admin", "administrator", "owner", "mod", "moderator",
+        "staff", "dev", "developer", "official", "system", "support",
+        "anilab", "founder", "creator", "ceo", "boss", "root", "sysadmin",
+        "superuser", "team", "bot", "automod", "manager", "security",
+        "verified", "verify", "helpdesk", "gm", "anonymous", "anilabviewer"
+    )
+
+    private val RESERVED_PATTERNS = listOf(
+        """admin(?:istrator)?""",
+        """moderator""",
+        """(?<![a-z])owner(?![a-z])""",
+        """(?<![a-z])staff(?![a-z])""",
+        """(?<![a-z])mod(?:s)?(?![a-z])""",
+        """(?<![a-z])dev(?:eloper|s)?(?![a-z])""",
+        """(?<![a-z])official(?![a-z])""",
+        """(?<![a-z])system(?![a-z])""",
+        """(?<![a-z])support(?![a-z])""",
+        """anilab""",
+        """(?<![a-z])founder(?![a-z])""",
+        """(?<![a-z])sysadmin(?![a-z])""",
+        """(?<![a-z])superuser(?![a-z])""",
+        """(?<![a-z])automod(?![a-z])""",
+        """(?<![a-z])security(?![a-z])""",
+        """(?<![a-z])verified(?![a-z])"""
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
+    private fun normalize(raw: String): String = raw
+        .lowercase()
+        .replace(Regex("[@4]"), "a")
+        .replace('3', 'e')
+        .replace(Regex("[1!|]"), "i")
+        .replace('0', 'o')
+        .replace(Regex("[$5]"), "s")
+        .replace(Regex("[7+]"), "t")
+
+    fun isPlaceholderOrEmpty(raw: String): Boolean {
+        val clean = raw.trim()
+        return clean.isEmpty() || clean.equals("Demo", ignoreCase = true)
+    }
+
+    fun isReserved(raw: String): Boolean {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return false
+        val lower = clean.lowercase()
+        val normalized = normalize(clean)
+        val collapsed = normalized.replace(Regex("""[\s._-]+"""), "")
+        if (lower in RESERVED_EXACT || collapsed in RESERVED_EXACT) return true
+        return RESERVED_PATTERNS.any { it.containsMatchIn(clean) || it.containsMatchIn(normalized) }
+    }
+}
+
 object AniListCharacterCache {
     private val cache = ConcurrentHashMap<String, List<MalCharacterItem>>()
     @Volatile
@@ -886,6 +939,9 @@ class CommentsBackendClient {
         episodeTag: String? = null
     ): Result<AnimeComment> = withContext(Dispatchers.IO) {
         runCatching {
+            if (ReservedNameFilter.isPlaceholderOrEmpty(author) || ReservedNameFilter.isReserved(author)) {
+                error("Please set a valid username (Admin, Owner, Mod, Demo, etc. are reserved).")
+            }
             if (ProfanityFilter.containsProfanity(content) || ProfanityFilter.containsProfanity(author)) {
                 error("Please keep chat respectful — profanity is not allowed.")
             }
@@ -905,19 +961,40 @@ class CommentsBackendClient {
                 if (!episodeTag.isNullOrBlank()) put("episodeTag", episodeTag.take(24))
             }
             val url = "${normalizeBase(baseUrl)}/api/comments/${encode(animeId)}"
-            val req = Request.Builder()
-                .url(url)
-                .header("x-user-id", userId)
-                .post(payload.toString().toRequestBody(jsonMediaType))
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    error(parseErrorMessage(text, "Could not post comment", resp.code))
+            val bodyBytes = payload.toString()
+            val retryDelaysMs = longArrayOf(0L, 400L, 950L)
+            var lastError: Throwable? = null
+            for (attempt in retryDelaysMs.indices) {
+                val waitMs = retryDelaysMs[attempt]
+                if (waitMs > 0L) delay(waitMs)
+                try {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("x-user-id", userId)
+                        .post(bodyBytes.toRequestBody(jsonMediaType))
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        val text = resp.body?.string().orEmpty()
+                        if (resp.isSuccessful) {
+                            invalidateCommentsCache(animeId)
+                            return@runCatching parseComment(JSONObject(text))
+                        }
+                        val errMsg = parseErrorMessage(text, "Could not post comment", resp.code)
+                        if (resp.code in 500..599 && attempt < retryDelaysMs.lastIndex) {
+                            lastError = IllegalStateException(errMsg)
+                        } else {
+                            throw IllegalArgumentException(errMsg)
+                        }
+                    }
+                } catch (e: IllegalArgumentException) {
+                    // Non-retryable client/validation/rate-limit error
+                    throw e
+                } catch (e: Throwable) {
+                    lastError = e
+                    if (attempt == retryDelaysMs.lastIndex) throw e
                 }
-                invalidateCommentsCache(animeId)
-                parseComment(JSONObject(text))
             }
+            throw (lastError ?: IllegalStateException("Could not post comment"))
         }
     }
 

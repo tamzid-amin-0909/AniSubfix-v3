@@ -22,11 +22,14 @@ import com.example.data.model.SharedAnimeCard
 import com.example.data.model.StreamDownloadOptions
 import com.example.data.model.VideoQuality
 import com.example.data.model.WatchlistStatus
+import com.example.data.local.ProfileNameValidator
 import com.example.data.remote.comments.AniListCharacterCache
 import com.example.data.remote.comments.LiveChatConnection
 import com.example.data.remote.comments.LiveChatEvent
 import com.example.data.remote.comments.ProfanityFilter
+import com.example.data.remote.comments.ReservedNameFilter
 import com.example.data.remote.comments.SafeGifFilter
+import kotlinx.coroutines.delay
 import com.example.data.repository.AniLabRepository
 import com.example.ui.components.CommentTabMode
 import com.example.ui.components.ShufflePreviewRegistry
@@ -69,7 +72,11 @@ data class CommentsExtrasState(
     val isCharactersLoading: Boolean = false,
     val selectedAvatarUrl: String = "",
     val selectedAvatarName: String = "",
-    val isGifAllow: Boolean = true
+    val isGifAllow: Boolean = true,
+    val isAnimeCommentsLoading: Boolean = false,
+    val isLiveHistoryLoading: Boolean = false,
+    val profileDisplayName: String = "",
+    val commentPostSuccessNonce: Int = 0
 )
 
 @Immutable
@@ -256,7 +263,8 @@ class DetailViewModel(
         val audioChoice = values[9] as AudioType?
         val extras = (values[10] as CommentsExtrasState).copy(
             selectedAvatarUrl = prefs.commentAvatarUrl,
-            selectedAvatarName = prefs.commentAvatarName
+            selectedAvatarName = prefs.commentAvatarName,
+            profileDisplayName = prefs.displayName
         )
 
         repository.syncInterceptorMode(prefs.serverMode)
@@ -332,6 +340,7 @@ class DetailViewModel(
 
     init {
         loadDetail()
+        loadAnimeCommentsIfNeeded()
         viewModelScope.launch {
             repository.isGifAllow.collect { allowed ->
                 commentsExtrasState.update { it.copy(isGifAllow = allowed) }
@@ -461,6 +470,7 @@ class DetailViewModel(
     private fun loadAnimeCommentsIfNeeded() {
         if (animeCommentsLoaded || animeCommentsLoading) return
         animeCommentsLoading = true
+        commentsExtrasState.update { it.copy(isAnimeCommentsLoading = true) }
         viewModelScope.launch {
             try {
                 repository.getAnimeComments(animeId).onSuccess { resp ->
@@ -473,7 +483,24 @@ class DetailViewModel(
                 }
             } finally {
                 animeCommentsLoading = false
+                commentsExtrasState.update { it.copy(isAnimeCommentsLoading = false) }
             }
+        }
+    }
+
+    fun saveCommentDisplayName(raw: String, onSaved: (() -> Unit)? = null) {
+        val cleaned = ProfileNameValidator.sanitizeInput(raw).trim()
+        val error = ProfileNameValidator.validationError(cleaned)
+        if (error != null) {
+            commentsExtrasState.update { it.copy(statusError = error) }
+            return
+        }
+        viewModelScope.launch {
+            repository.setDisplayName(cleaned)
+            commentsExtrasState.update {
+                it.copy(profileDisplayName = cleaned, statusError = null)
+            }
+            onSaved?.invoke()
         }
     }
 
@@ -516,7 +543,13 @@ class DetailViewModel(
             val prefs = repository.preferencesFlow.first()
             val configured = repository.commentsBackendClient.isConfigured(prefs.commentsBackendUrl)
             val uid = repository.ensureCommentUserId()
-            commentsExtrasState.update { it.copy(isBackendConfigured = configured, currentUserId = uid) }
+            commentsExtrasState.update {
+                it.copy(
+                    isBackendConfigured = configured,
+                    currentUserId = uid,
+                    isLiveHistoryLoading = configured && it.liveMessages.isEmpty()
+                )
+            }
             if (!configured) return@launch
             liveChatConnection = repository.connectGlobalLiveChat { event ->
                 when (event) {
@@ -527,6 +560,7 @@ class DetailViewModel(
                         commentsExtrasState.update {
                             it.copy(
                                 isLiveConnected = true,
+                                isLiveHistoryLoading = false,
                                 liveMessages = event.messages.take(300),
                                 liveOnlineCount = event.onlineCount
                             )
@@ -538,6 +572,7 @@ class DetailViewModel(
                                 .distinctBy { it.id }
                                 .take(300)
                             state.copy(
+                                isLiveHistoryLoading = false,
                                 liveMessages = updated,
                                 liveOnlineCount = event.onlineCount
                             )
@@ -563,11 +598,15 @@ class DetailViewModel(
                         }
                     }
                     is LiveChatEvent.Error -> {
-                        commentsExtrasState.update { it.copy(statusError = event.message) }
+                        commentsExtrasState.update {
+                            it.copy(isLiveHistoryLoading = false, statusError = event.message)
+                        }
                     }
                     is LiveChatEvent.Disconnected -> {
                         liveChatConnection = null
-                        commentsExtrasState.update { it.copy(isLiveConnected = false) }
+                        commentsExtrasState.update {
+                            it.copy(isLiveConnected = false, isLiveHistoryLoading = false)
+                        }
                     }
                 }
             }
@@ -594,17 +633,26 @@ class DetailViewModel(
 
         viewModelScope.launch {
             val prefs = repository.preferencesFlow.first()
+            if (ReservedNameFilter.isPlaceholderOrEmpty(prefs.displayName)) {
+                commentsExtrasState.update { it.copy(statusError = "Please set a username before commenting.") }
+                return@launch
+            }
             val uid = repository.ensureCommentUserId()
             val author = repository.resolveCommentAuthor(prefs)
+            if (ReservedNameFilter.isReserved(author)) {
+                commentsExtrasState.update { it.copy(statusError = "That username is reserved. Please pick another name.") }
+                return@launch
+            }
             val initials = author.split(" ").filter { it.isNotBlank() }.take(2)
                 .joinToString("") { it.first().uppercase() }.ifBlank { "AL" }
             val replyPreview = replyTo?.let {
                 it.content.ifBlank { if (!it.gifUrl.isNullOrBlank()) "[GIF]" else "" }.take(80)
             }
-            val conn = liveChatConnection
             val avatarUrl = prefs.commentAvatarUrl.takeIf { SafeGifFilter.isSafeMalAvatarUrl(it) }
-            if (conn != null && repository.commentsBackendClient.isConfigured(prefs.commentsBackendUrl)) {
-                val sent = conn.sendMessage(
+            val configured = repository.commentsBackendClient.isConfigured(prefs.commentsBackendUrl)
+            if (configured) {
+                var conn = liveChatConnection
+                var sent = conn?.sendMessage(
                     userId = uid,
                     author = author,
                     avatarUrl = avatarUrl,
@@ -614,13 +662,42 @@ class DetailViewModel(
                     replyToAuthor = replyTo?.author,
                     replyToPreview = replyPreview,
                     attachedAnime = attachAnimeCard
-                )
+                ) ?: false
+
                 if (!sent) {
-                    commentsExtrasState.update { it.copy(statusError = "Reconnecting to Live Chat...") }
+                    commentsExtrasState.update { it.copy(statusError = "Reconnecting and retrying...") }
                     liveChatConnection = null
                     ensureLiveChatConnected()
+                    var attempt = 0
+                    while (attempt < 9 && !sent) {
+                        delay(200L)
+                        conn = liveChatConnection
+                        if (conn != null && commentsExtrasState.value.isLiveConnected) {
+                            sent = conn.sendMessage(
+                                userId = uid,
+                                author = author,
+                                avatarUrl = avatarUrl,
+                                content = clean,
+                                gifUrl = safeGif,
+                                replyToId = replyTo?.id,
+                                replyToAuthor = replyTo?.author,
+                                replyToPreview = replyPreview,
+                                attachedAnime = attachAnimeCard
+                            )
+                        }
+                        attempt++
+                    }
+                }
+
+                if (sent) {
+                    commentsExtrasState.update {
+                        it.copy(
+                            statusError = null,
+                            commentPostSuccessNonce = if (replyTo == null) it.commentPostSuccessNonce + 1 else it.commentPostSuccessNonce
+                        )
+                    }
                 } else {
-                    commentsExtrasState.update { it.copy(statusError = null) }
+                    commentsExtrasState.update { it.copy(statusError = "Could not send message. Please try again.") }
                 }
                 return@launch
             }
@@ -646,7 +723,8 @@ class DetailViewModel(
                 state.copy(
                     statusError = null,
                     ownLiveIds = state.ownLiveIds + localMsg.id,
-                    liveMessages = (listOf(localMsg) + state.liveMessages).take(300)
+                    liveMessages = (listOf(localMsg) + state.liveMessages).take(300),
+                    commentPostSuccessNonce = if (replyTo == null) state.commentPostSuccessNonce + 1 else state.commentPostSuccessNonce
                 )
             }
         }
@@ -746,7 +824,15 @@ class DetailViewModel(
 
         viewModelScope.launch {
             val prefs = repository.preferencesFlow.first()
+            if (ReservedNameFilter.isPlaceholderOrEmpty(prefs.displayName)) {
+                commentsExtrasState.update { it.copy(statusError = "Please set a username before commenting.") }
+                return@launch
+            }
             val author = repository.resolveCommentAuthor(prefs)
+            if (ReservedNameFilter.isReserved(author)) {
+                commentsExtrasState.update { it.copy(statusError = "That username is reserved. Please pick another name.") }
+                return@launch
+            }
             val initials = author.split(" ").filter { it.isNotBlank() }.take(2)
                 .joinToString("") { it.first().uppercase() }.ifBlank { "AL" }
             val remote = repository.postAnimeComment(
@@ -784,7 +870,12 @@ class DetailViewModel(
                             }
                         }
                     }
-                    commentsExtrasState.update { it.copy(totalCommentsCount = it.totalCommentsCount + 1) }
+                    commentsExtrasState.update {
+                        it.copy(
+                            totalCommentsCount = it.totalCommentsCount + 1,
+                            commentPostSuccessNonce = if (parentCommentId == null) it.commentPostSuccessNonce + 1 else it.commentPostSuccessNonce
+                        )
+                    }
                 } else {
                     commentsExtrasState.update {
                         it.copy(statusError = remote.exceptionOrNull()?.message ?: "Could not post comment")
@@ -832,7 +923,11 @@ class DetailViewModel(
                 }
             }
             commentsExtrasState.update {
-                it.copy(statusError = null, totalCommentsCount = maxOf(it.totalCommentsCount + 1, commentsState.value.size))
+                it.copy(
+                    statusError = null,
+                    totalCommentsCount = maxOf(it.totalCommentsCount + 1, commentsState.value.size),
+                    commentPostSuccessNonce = if (parentCommentId == null) it.commentPostSuccessNonce + 1 else it.commentPostSuccessNonce
+                )
             }
         }
     }

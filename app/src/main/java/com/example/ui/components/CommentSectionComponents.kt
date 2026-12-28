@@ -89,6 +89,7 @@ import com.example.data.model.CommentReply
 import com.example.data.model.GifItem
 import com.example.data.model.LiveChatMessage
 import com.example.data.model.MalCharacterItem
+import com.example.data.local.ProfileNameValidator
 import com.example.data.model.SharedAnimeCard
 import com.example.data.remote.comments.SafeGifFilter
 import com.example.ui.theme.AniLabAvatarBg
@@ -758,52 +759,6 @@ fun EnhancedCommentComposer(
             )
         }
 
-        // Compact "Card" checkbox sits ABOVE the "Replying to @..." bar
-        if (isLiveMode) {
-            Row(
-                modifier = Modifier
-                    .padding(bottom = 4.dp)
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(100.dp))
-                    .background(if (attachAnimeEnabled) AniLabRed.copy(alpha = 0.16f) else AniLabCard)
-                    .border(
-                        width = 1.dp,
-                        color = if (attachAnimeEnabled) AniLabRed.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(100.dp)
-                    )
-                    .clickable(onClick = onToggleAttachAnime)
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                    .testTag("live_attach_anime_toggle"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(13.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(if (attachAnimeEnabled) AniLabRed else Color.Transparent)
-                        .border(1.2.dp, if (attachAnimeEnabled) AniLabRed else AniLabTextSecondary, RoundedCornerShape(3.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (attachAnimeEnabled) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(10.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = "Card",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (attachAnimeEnabled) Color.White else AniLabTextSecondary,
-                    maxLines = 1
-                )
-            }
-        }
-
         AnimatedVisibility(visible = !replyingToAuthor.isNullOrBlank()) {
             Row(
                 modifier = Modifier
@@ -844,41 +799,135 @@ fun EnhancedCommentComposer(
             }
         }
 
-        AnimatedVisibility(visible = isGifAllow && !selectedGifUrl.isNullOrBlank()) {
-            Box(
+        val showGifPreview = isGifAllow && !selectedGifUrl.isNullOrBlank()
+        val showCardPreview = isLiveMode && attachAnimeEnabled
+        AnimatedVisibility(visible = showGifPreview || showCardPreview) {
+            Row(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .padding(bottom = 6.dp)
-                    .height(58.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(AniLabCard)
+                    .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                AsyncImage(
-                    model = selectedGifUrl,
-                    contentDescription = "Selected GIF",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .width(82.dp)
-                        .height(58.dp)
-                )
-                IconButton(
-                    onClick = onClearGif,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .testTag("comment_selected_gif_remove")
-                ) {
+                if (showCardPreview) {
                     Box(
                         modifier = Modifier
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.72f)),
-                        contentAlignment = Alignment.Center
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AniLabCard)
+                            .border(1.dp, AniLabRed.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                            .padding(start = 6.dp, end = 28.dp, top = 5.dp, bottom = 5.dp)
+                            .testTag("comment_selected_card_preview")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Remove selected GIF",
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(32.dp)
+                                    .height(46.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(AniLabButtonGray)
+                            ) {
+                                val posterData = currentAnimeCard.posterUrl
+                                if (posterData.startsWith("https://") || posterData.startsWith("http://")) {
+                                    AsyncImage(
+                                        model = posterData,
+                                        contentDescription = currentAnimeCard.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(
+                                modifier = Modifier.width(126.dp),
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = currentAnimeCard.title,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val meta = listOfNotNull(
+                                    currentAnimeCard.type.takeIf { it.isNotBlank() },
+                                    currentAnimeCard.episodeTag?.takeIf { it.isNotBlank() }
+                                ).joinToString(" • ").ifBlank { "Watching" }
+                                Text(
+                                    text = meta,
+                                    fontSize = 9.5.sp,
+                                    color = AniLabRed,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onToggleAttachAnime,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(0.dp)
+                                .testTag("comment_selected_card_remove")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove attached card",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (showGifPreview) {
+                    Box(
+                        modifier = Modifier
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AniLabCard)
+                    ) {
+                        AsyncImage(
+                            model = selectedGifUrl,
+                            contentDescription = "Selected GIF",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .width(82.dp)
+                                .height(58.dp)
                         )
+                        IconButton(
+                            onClick = onClearGif,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .testTag("comment_selected_gif_remove")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove selected GIF",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1980,3 +2029,270 @@ fun SfwGifPickerSheet(
         }
     }
 }
+
+@Composable
+fun CommentCardHeaderChip(
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(100.dp))
+            .background(if (enabled) AniLabRed.copy(alpha = 0.16f) else AniLabCard)
+            .border(
+                width = 1.dp,
+                color = if (enabled) AniLabRed.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(100.dp)
+            )
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag("live_attach_anime_toggle"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(13.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(if (enabled) AniLabRed else Color.Transparent)
+                .border(
+                    width = 1.2.dp,
+                    color = if (enabled) AniLabRed else AniLabTextSecondary,
+                    shape = RoundedCornerShape(3.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (enabled) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = "Card",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) Color.White else AniLabTextSecondary,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun CommentListSkeleton(
+    count: Int = 4,
+    modifier: Modifier = Modifier
+) {
+    val shimmerTransition = rememberInfiniteTransition(label = "comment_skeleton_shimmer")
+    val shimmerAlpha by shimmerTransition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.62f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(800),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "comment_skeleton_alpha"
+    )
+    val barColor = AniLabCard.copy(alpha = (shimmerAlpha + 0.25f).coerceAtMost(0.95f))
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("comments_skeleton_list"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        repeat(count) { idx ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(barColor)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(if (idx % 2 == 0) 96.dp else 124.dp)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(barColor)
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(if (idx % 2 == 0) 0.88f else 0.72f)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(barColor)
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(if (idx % 2 == 0) 0.56f else 0.44f)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(barColor)
+                )
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(9.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(barColor)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(38.dp)
+                            .height(9.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(barColor)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(46.dp)
+                            .height(9.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(barColor)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CommentNameRequiredDialog(
+    initialName: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var nameDraft by remember(initialName) {
+        val seed = ProfileNameValidator.sanitizeInput(initialName)
+        mutableStateOf(if (seed.equals("Demo", ignoreCase = true)) "" else seed)
+    }
+    var attemptedSubmit by remember { mutableStateOf(false) }
+    val liveError = remember(nameDraft, attemptedSubmit) {
+        if (nameDraft.isNotBlank() || attemptedSubmit) {
+            ProfileNameValidator.validationError(nameDraft)
+        } else {
+            null
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AniLabSurface,
+        titleContentColor = Color.White,
+        textContentColor = AniLabTextBody,
+        title = {
+            Text(
+                text = "Set your display name",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Choose a display name before posting a comment or live chat message.",
+                    fontSize = 12.5.sp,
+                    color = AniLabTextSecondary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AniLabCard)
+                        .border(
+                            width = 1.dp,
+                            color = if (liveError != null) AniLabRed else Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    if (nameDraft.isEmpty()) {
+                        Text(
+                            text = "e.g. Gojo-Fan99",
+                            fontSize = 13.sp,
+                            color = AniLabTextMuted
+                        )
+                    }
+                    BasicTextField(
+                        value = nameDraft,
+                        onValueChange = { raw ->
+                            nameDraft = ProfileNameValidator.sanitizeInput(raw)
+                        },
+                        singleLine = true,
+                        cursorBrush = SolidColor(AniLabRed),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = Color.White,
+                            fontSize = 13.sp
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                attemptedSubmit = true
+                                if (ProfileNameValidator.validationError(nameDraft) == null) {
+                                    onSave(nameDraft.trim())
+                                }
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("comment_name_dialog_input")
+                    )
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = liveError ?: "Letters, numbers, and - only",
+                        fontSize = 10.5.sp,
+                        color = if (liveError != null) AniLabRed else AniLabTextMuted,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "${nameDraft.length}/${ProfileNameValidator.MAX_LENGTH}",
+                        fontSize = 10.5.sp,
+                        color = AniLabTextSecondary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    attemptedSubmit = true
+                    if (ProfileNameValidator.validationError(nameDraft) == null) {
+                        onSave(nameDraft.trim())
+                    }
+                },
+                modifier = Modifier.testTag("comment_name_dialog_save")
+            ) {
+                Text("Save & Send", color = AniLabRed, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("comment_name_dialog_cancel")
+            ) {
+                Text("Cancel", color = AniLabTextSecondary)
+            }
+        }
+    )
+}
+
