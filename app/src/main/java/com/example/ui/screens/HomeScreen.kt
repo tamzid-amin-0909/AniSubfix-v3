@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -45,7 +47,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +68,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.Coil
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.example.R
 import com.example.data.model.AnimeItem
 import com.example.data.model.ServerMode
@@ -77,6 +85,7 @@ import com.example.ui.components.LocalBottomChromePadding
 import com.example.ui.components.LocalHomeCardScale
 import com.example.ui.components.LocalPerfSignature
 import com.example.ui.components.LocalReduceAnimations
+import com.example.ui.components.PosterResolver
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ServerModePill
 import com.example.ui.components.ShuffleDeckOverlay
@@ -91,12 +100,17 @@ import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.HomeViewModel
 import coil.size.Precision
 import coil.size.Scale
+import coil.size.Size as CoilSize
 import com.example.util.AniLabDiagnosticLogger
 import com.example.util.AniLabPerfConfig
 import com.example.util.DiagnosticScreen
 import com.example.util.TrackLazyListScrollPerformance
 import com.example.util.TrackPagerScrollPerformance
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 private val HomePillShape = RoundedCornerShape(100.dp)
@@ -113,10 +127,13 @@ fun HomeScreen(
     onSeeAllClick: (String, String) -> Unit,
     onSearchClick: () -> Unit,
     onNotificationsClick: () -> Unit,
+    showPostSplashSkeleton: Boolean = false,
+    onPostSplashSkeletonFinished: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val cardScale = LocalHomeCardScale.current
     val onLogoClick = remember(viewModel, context) {
         {
             viewModel.toggleCatalogSource { next ->
@@ -528,6 +545,111 @@ fun HomeScreen(
                             onRemoveWatchlist = { anime -> viewModel.toggleWatchlist(anime, true) },
                             onClose = viewModel::closeShuffleOverlay,
                             modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    // One-shot post-splash skeleton overlay: keeps cached Home mounted underneath
+                    // while preloading above-the-fold hero + row posters so Home reveals smoothly
+                    // with minimal crossfade and zero scroll lag.
+                    var keepPostSplashSkeleton by remember { mutableStateOf(showPostSplashSkeleton) }
+                    LaunchedEffect(showPostSplashSkeleton) {
+                        if (!showPostSplashSkeleton) {
+                            keepPostSplashSkeleton = false
+                            return@LaunchedEffect
+                        }
+                        keepPostSplashSkeleton = true
+                        val startMs = System.nanoTime() / 1_000_000L
+                        val targets = buildList {
+                            feed.spotlight.firstOrNull()?.let { hero ->
+                                val key = hero.bannerKey.ifBlank { hero.posterKey }.trim()
+                                if (key.isNotEmpty()) {
+                                    add(Triple(key, 1080 to 640, Scale.FIT))
+                                }
+                            }
+                            current.continueWatching.take(4).forEach { cw ->
+                                val key = (PosterResolver.peekHomeCardPoster(cw.animeId) ?: cw.posterKey).trim()
+                                if (key.isNotEmpty()) {
+                                    add(Triple(key, 225 to 300, Scale.FILL))
+                                }
+                            }
+                            val cardW = (225 * cardScale).toInt().coerceIn(180, 420)
+                            val cardH = (300 * cardScale).toInt().coerceIn(240, 560)
+                            val row1 = feed.topTvSeries.ifEmpty { feed.topAiring }
+                            row1.take(4).forEach { item ->
+                                val key = item.posterKey.trim()
+                                if (key.isNotEmpty()) add(Triple(key, cardW to cardH, Scale.FILL))
+                            }
+                            feed.latestEpisodes.take(4).forEach { item ->
+                                val key = item.posterKey.trim()
+                                if (key.isNotEmpty()) add(Triple(key, cardW to cardH, Scale.FILL))
+                            }
+                        }.distinctBy { it.first }
+
+                        val loader = Coil.imageLoader(context)
+                        val useOriginal = AniLabPerfConfig.isOriginalPosterQuality()
+                        val useHardware = AniLabPerfConfig.shouldUseHardwareBitmaps()
+                        val useRgb565 = AniLabPerfConfig.shouldUseRgb565()
+                        val bitmapTag = if (useOriginal) "${AniLabPerfConfig.bitmapMode.tag}_orig" else AniLabPerfConfig.bitmapMode.tag
+
+                        withTimeoutOrNull(1400L) {
+                            coroutineScope {
+                                targets.map { (key, dims, imgScale) ->
+                                    async {
+                                        val imageData = PosterResolver.resolveImageData(key)
+                                        val reqW = if (useOriginal) 0 else AniLabPerfConfig.scaledPx(dims.first)
+                                        val reqH = if (useOriginal) 0 else AniLabPerfConfig.scaledPx(dims.second)
+                                        val memKey = PosterResolver.memoryCacheKey(
+                                            imageData = imageData,
+                                            widthPx = reqW,
+                                            heightPx = reqH,
+                                            scale = imgScale,
+                                            bitmapModeTag = bitmapTag
+                                        )
+                                        val req = ImageRequest.Builder(context)
+                                            .data(imageData)
+                                            .memoryCacheKey(memKey)
+                                            .apply {
+                                                if (useOriginal) {
+                                                    size(CoilSize.ORIGINAL)
+                                                    precision(Precision.EXACT)
+                                                } else {
+                                                    size(reqW, reqH)
+                                                    precision(Precision.INEXACT)
+                                                }
+                                            }
+                                            .scale(imgScale)
+                                            .allowHardware(useHardware)
+                                            .allowRgb565(useRgb565)
+                                            .memoryCachePolicy(CachePolicy.ENABLED)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
+                                            .networkCachePolicy(CachePolicy.ENABLED)
+                                            .build()
+                                        val res = runCatching { loader.execute(req) }.getOrNull()
+                                        if (res is SuccessResult) {
+                                            PosterResolver.markImageLoaded(key)
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+                        }
+
+                        val elapsed = (System.nanoTime() / 1_000_000L) - startMs
+                        val minWait = 420L - elapsed
+                        if (minWait > 0L) delay(minWait)
+                        keepPostSplashSkeleton = false
+                        delay(220L)
+                        onPostSplashSkeletonFinished()
+                    }
+
+                    AnimatedVisibility(
+                        visible = keepPostSplashSkeleton,
+                        exit = fadeOut(animationSpec = tween(220)),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        AniLabHomeSkeleton(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("home_post_splash_skeleton")
                         )
                     }
                 }

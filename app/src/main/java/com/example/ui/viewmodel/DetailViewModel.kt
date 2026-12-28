@@ -73,6 +73,7 @@ data class CommentsExtrasState(
     val selectedAvatarUrl: String = "",
     val selectedAvatarName: String = "",
     val isGifAllow: Boolean = true,
+    val showBranding: Boolean = false,
     val isAnimeCommentsLoading: Boolean = false,
     val isLiveHistoryLoading: Boolean = false,
     val profileDisplayName: String = "",
@@ -344,6 +345,11 @@ class DetailViewModel(
         viewModelScope.launch {
             repository.isGifAllow.collect { allowed ->
                 commentsExtrasState.update { it.copy(isGifAllow = allowed) }
+            }
+        }
+        viewModelScope.launch {
+            repository.showBranding.collect { enabled ->
+                commentsExtrasState.update { it.copy(showBranding = enabled) }
             }
         }
         viewModelScope.launch {

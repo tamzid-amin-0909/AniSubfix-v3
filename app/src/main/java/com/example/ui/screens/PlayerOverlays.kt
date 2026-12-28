@@ -1241,7 +1241,8 @@ fun PlayerCommentsOverlay(
                 selectedGifUrl = url
                 showGifPicker = false
             },
-            onDismiss = { showGifPicker = false }
+            onDismiss = { showGifPicker = false },
+            showBranding = commentsExtras.showBranding
         )
     }
 }

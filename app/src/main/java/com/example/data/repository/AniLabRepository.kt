@@ -210,6 +210,8 @@ class AniLabRepository(context: Context) {
     val remoteGateState: StateFlow<RemoteGateResult?> = _remoteGateState.asStateFlow()
     private val _isGifAllow = MutableStateFlow(true)
     val isGifAllow: StateFlow<Boolean> = _isGifAllow.asStateFlow()
+    private val _showBranding = MutableStateFlow(false)
+    val showBranding: StateFlow<Boolean> = _showBranding.asStateFlow()
 
     val commentsBackendClient = com.example.data.remote.comments.CommentsBackendClient()
 
@@ -733,9 +735,11 @@ class AniLabRepository(context: Context) {
                     }
                 }
                 _isGifAllow.value = cfg.isGifAllow ?: true
+                _showBranding.value = cfg.isShowBrandingEnabled()
             }
             is RemoteGateResult.Blocked -> {
                 cachedNormalHomeFeed = null
+                _showBranding.value = false
             }
         }
         _remoteGateState.value = result

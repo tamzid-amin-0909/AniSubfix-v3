@@ -108,6 +108,7 @@ import com.example.ui.components.LocalNavigateToDownloads
 import com.example.ui.components.LocalPerfSignature
 import com.example.ui.components.LocalReduceAnimations
 import com.example.ui.components.LocalShowHdBadge
+import com.example.ui.components.LocalShowKlipyBranding
 import com.example.ui.components.LocalShowRatingBadge
 import com.example.ui.theme.AniLabTheme
 import com.example.ui.navigation.AniLabRoutes
@@ -261,6 +262,8 @@ fun AniLabApp(
     BindFrameMetricsLogger(activity = hostActivity, enabled = loggingEnabled)
 
     val remoteGate by repository.remoteGateState.collectAsStateWithLifecycle()
+    val showKlipyBranding by repository.showBranding.collectAsStateWithLifecycle()
+    var pendingPostSplashHomeSkeleton by remember { mutableStateOf(false) }
     var dismissedOptionalUpdate by remember { mutableStateOf(false) }
     var viewingDownloadsDuringGate by remember { mutableStateOf(false) }
     var isProfileInSubScreen by remember { mutableStateOf(false) }
@@ -401,6 +404,7 @@ fun AniLabApp(
             LocalHomeCardScale provides prefs.homeCardScale,
             LocalShowRatingBadge provides prefs.showRatingBadge,
             LocalShowHdBadge provides prefs.showHdBadge,
+            LocalShowKlipyBranding provides showKlipyBranding,
             LocalBottomChromePadding provides compactBottomChromePadding
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -562,6 +566,7 @@ fun AniLabApp(
                                     scope.launch {
                                         val completedOnboarding = repository.hasCompletedOnboarding()
                                         val targetRoute = if (completedOnboarding) {
+                                            pendingPostSplashHomeSkeleton = true
                                             AniLabRoutes.ROUTE_HOME
                                         } else {
                                             AniLabRoutes.ROUTE_WELCOME
@@ -638,13 +643,18 @@ fun AniLabApp(
                                     }
                                 }
                             }
+                            val onPostSplashSkeletonDone = remember {
+                                { pendingPostSplashHomeSkeleton = false }
+                            }
                             HomeScreen(
                                 viewModel = vm,
                                 onAnimeClick = onAnimeClick,
                                 onWatchClick = onWatchClick,
                                 onSeeAllClick = onSeeAllClick,
                                 onSearchClick = onSearchClick,
-                                onNotificationsClick = onNotificationsClick
+                                onNotificationsClick = onNotificationsClick,
+                                showPostSplashSkeleton = pendingPostSplashHomeSkeleton,
+                                onPostSplashSkeletonFinished = onPostSplashSkeletonDone
                             )
                         }
 

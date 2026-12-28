@@ -812,6 +812,13 @@ class PlayerViewModel(
             }
         }
         viewModelScope.launch {
+            repository.showBranding.collect { enabled ->
+                _uiState.update {
+                    it.copy(commentsExtras = it.commentsExtras.copy(showBranding = enabled))
+                }
+            }
+        }
+        viewModelScope.launch {
             repository.preferencesFlow.collect { prefs ->
                 _uiState.update {
                     it.copy(

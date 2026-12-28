@@ -1145,7 +1145,8 @@ fun DetailScreen(
                         selectedGifUrl = url
                         showGifPicker = false
                     },
-                    onDismiss = { showGifPicker = false }
+                    onDismiss = { showGifPicker = false },
+                    showBranding = commentsExtras.showBranding
                 )
             }
 

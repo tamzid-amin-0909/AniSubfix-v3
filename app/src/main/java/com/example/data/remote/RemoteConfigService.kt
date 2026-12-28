@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
@@ -31,9 +32,14 @@ data class UpdaterConfigResponse(
     val testUrl: String? = null,
     val morelikethis: String? = null,
     val isGifAllow: Boolean? = null,
+    @Json(name = "ShowBranding") val showBrandingUpper: Boolean? = null,
+    val showBranding: Boolean? = null,
     val android: UpdaterAndroidConfig? = null
 ) {
     fun hasValidSchema(): Boolean = isTest != null && openForAll != null
+
+    /** Defaults strictly to false when missing, null, or false. */
+    fun isShowBrandingEnabled(): Boolean = (showBrandingUpper ?: showBranding) == true
 
     fun parsedRemoteMoreLikeThisLayout(): com.example.data.local.RelatedLayoutMode? =
         when (morelikethis?.trim()) {
