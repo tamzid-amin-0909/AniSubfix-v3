@@ -22,6 +22,7 @@ import com.example.ui.components.PosterResolver
 import com.example.util.AniLabCrashReporter
 import com.example.util.AniLabDiagnosticLogger
 import com.example.util.AniLabPerfConfig
+import com.example.util.TvUtils
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,7 +131,7 @@ class AniLabApplication : Application(), ImageLoaderFactory {
                         "User-Agent",
                         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
                     )
-                    .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    .header("Accept", "image/webp,image/png,image/jpeg,image/apng,image/*;q=0.8")
                 when {
                     host.contains("anilist.co") -> {
                         builder.header("Referer", "https://anilist.co/")
@@ -146,7 +147,8 @@ class AniLabApplication : Application(), ImageLoaderFactory {
             }
             .build()
 
-        val useHardwareBitmaps = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        val isTv = TvUtils.isAndroidTv(this)
+        val useHardwareBitmaps = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isTv
 
         return ImageLoader.Builder(this)
             .okHttpClient(imageOkHttp)
@@ -158,9 +160,9 @@ class AniLabApplication : Application(), ImageLoaderFactory {
                     add(GifDecoder.Factory())
                 }
             }
-            .bitmapFactoryMaxParallelism(2)
-            .fetcherDispatcher(Dispatchers.IO.limitedParallelism(4))
-            .decoderDispatcher(Dispatchers.Default.limitedParallelism(3))
+            .bitmapFactoryMaxParallelism(if (isTv) 3 else 2)
+            .fetcherDispatcher(Dispatchers.IO.limitedParallelism(if (isTv) 8 else 6))
+            .decoderDispatcher(Dispatchers.Default.limitedParallelism(if (isTv) 4 else 3))
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.25)
@@ -177,7 +179,7 @@ class AniLabApplication : Application(), ImageLoaderFactory {
             .networkCachePolicy(CachePolicy.ENABLED)
             .respectCacheHeaders(false)
             .allowHardware(useHardwareBitmaps)
-            .allowRgb565(!useHardwareBitmaps)
+            .allowRgb565(!useHardwareBitmaps && !isTv)
             .crossfade(false)
             .build()
             .also { PosterResolver.markImageLoaderReady() }

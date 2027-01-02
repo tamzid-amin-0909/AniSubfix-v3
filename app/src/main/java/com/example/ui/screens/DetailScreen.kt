@@ -95,6 +95,7 @@ import com.example.ui.components.AniLabEpisodesRowSkeleton
 import com.example.ui.components.AniLabErrorState
 import com.example.ui.components.AniLabLoadingSkeleton
 import com.example.ui.components.AnimePosterCard
+import com.example.ui.components.AsyncPosterImage
 import com.example.ui.components.LiquidMorphPosterImage
 import com.example.ui.components.LocalNavigateToDownloads
 import com.example.data.model.LiveChatMessage
@@ -435,6 +436,7 @@ fun DetailScreen(
                             ) {
                                 LiquidMorphPosterImage(
                                     posterKeyOrUrl = anime.posterKey.ifBlank { displayBackdropUrl },
+                                    fallbackKeyOrUrl = anime.bannerKey.ifBlank { displayBackdropUrl },
                                     contentDescription = anime.title,
                                     targetWidthPx = 360,
                                     targetHeightPx = 520,
@@ -590,10 +592,10 @@ fun DetailScreen(
                                             },
                                             modifier = Modifier
                                                 .size(44.dp)
+                                                .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.09f)
                                                 .clip(CircleShape)
                                                 .background(Color.Black.copy(alpha = 0.35f))
                                                 .border(1.dp, if (inWatchlist) AniLabRed else Color.White.copy(alpha = 0.3f), CircleShape)
-                                                .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.09f)
                                                 .testTag("detail_bookmark_button")
                                         ) {
                                             Image(
@@ -894,7 +896,10 @@ fun DetailScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = AniLabTextBody,
                                         modifier = Modifier
+                                            .tvFocusGlow(shape = RoundedCornerShape(6.dp), focusedScale = 1.06f, borderWidth = 1.5.dp)
+                                            .clip(RoundedCornerShape(6.dp))
                                             .clickable { onGenreClick(genre) }
+                                            .padding(horizontal = if (isTv) 4.dp else 0.dp, vertical = if (isTv) 2.dp else 0.dp)
                                             .testTag("detail_genre_$slug")
                                     )
                                 }
@@ -922,7 +927,10 @@ fun DetailScreen(
                             color = AniLabRed,
                             modifier = Modifier
                                 .padding(top = 4.dp)
+                                .tvFocusGlow(shape = RoundedCornerShape(6.dp), focusedScale = 1.05f, borderWidth = 1.5.dp)
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable { showFullSynopsisSheet = true }
+                                .padding(horizontal = if (isTv) 6.dp else 0.dp, vertical = if (isTv) 2.dp else 0.dp)
                         )
                     }
                 }
@@ -965,6 +973,7 @@ fun DetailScreen(
                             modifier = Modifier
                                 .width(185.dp)
                                 .height(42.dp)
+                                .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.04f, borderWidth = 2.dp)
                                 .clip(RoundedCornerShape(100.dp))
                                 .background(AniLabCard)
                                 .padding(horizontal = 14.dp),
@@ -1020,8 +1029,8 @@ fun DetailScreen(
                             VerticalPriorityHorizontalScroll {
                                 LazyRow(
                                     state = episodesRowState,
-                                    contentPadding = PaddingValues(horizontal = 24.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    contentPadding = if (isTv) PaddingValues(horizontal = 24.dp, vertical = 10.dp) else PaddingValues(horizontal = 24.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 10.dp),
                                     modifier = Modifier.testTag("detail_episodes_row")
                                 ) {
                                     itemsIndexed(
@@ -1458,6 +1467,8 @@ private fun DetailUnderlineTab(
 ) {
     Column(
         modifier = modifier
+            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.03f, borderWidth = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(top = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1493,24 +1504,28 @@ private fun AniLabEpisodeCard(
     onPlay: () -> Unit,
     onToggleDownload: () -> Unit
 ) {
+    val safePrimary = remember(bannerKey, fallbackPosterKey) {
+        bannerKey.trim().ifBlank { fallbackPosterKey.trim() }
+    }
     Box(
         modifier = Modifier
             .width(150.dp)
             .height(113.dp)
+            .tvFocusGlow(shape = DetailEpisodeCardShape, glowColor = AniLabRed, focusedScale = 1.07f)
             .clip(DetailEpisodeCardShape)
             .background(AniLabCard)
             .clickable(onClick = onPlay)
             .testTag("episode_card_${episode.number}")
     ) {
-        LiquidMorphPosterImage(
-            posterKeyOrUrl = bannerKey,
+        AsyncPosterImage(
+            posterKeyOrUrl = safePrimary,
+            fallbackKeyOrUrl = fallbackPosterKey.takeIf { it.isNotBlank() && it != safePrimary },
             contentDescription = "Episode ${episode.number}",
-            targetWidthPx = 240,
-            targetHeightPx = 180,
+            targetWidthPx = 300,
+            targetHeightPx = 226,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            scale = Scale.FIT,
-            fallbackKeyOrUrl = fallbackPosterKey
+            scale = Scale.FILL
         )
         Box(
             modifier = Modifier
@@ -1550,6 +1565,7 @@ private fun AniLabEpisodeCard(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(6.dp)
+                .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.15f, borderWidth = 2.dp)
                 .size(26.dp)
                 .clip(CircleShape)
                 .background(Color(0x88121318))

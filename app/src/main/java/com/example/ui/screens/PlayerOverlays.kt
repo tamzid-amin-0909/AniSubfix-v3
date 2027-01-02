@@ -884,9 +884,9 @@ fun PlayerEpisodesDrawer(
                     Box(
                         modifier = Modifier
                             .height(if (isTv) 110.dp else 98.dp)
-                            .clip(DrawerEpCardShape10)
                             .then(if (selected && isTv) Modifier.focusRequester(currentEpFocusRequester) else Modifier)
                             .tvFocusGlow(shape = DrawerEpCardShape10, focusedScale = 1.05f)
+                            .clip(DrawerEpCardShape10)
                             .background(if (isFiller && !selected) AniLabFiller else AniLabChipInactive)
                             .then(
                                 when {
@@ -902,8 +902,13 @@ fun PlayerEpisodesDrawer(
                             }
                             .testTag("drawer_ep_$epNum")
                     ) {
+                        val epFallback = remember(stream.animeId) {
+                            com.example.ui.components.PosterResolver.peekHomeCardPoster(stream.animeId)
+                                ?: com.example.ui.components.PosterResolver.peekLastPoster(stream.animeId)
+                        }
                         AsyncPosterImage(
-                            posterKeyOrUrl = stream.posterKey,
+                            posterKeyOrUrl = stream.posterKey.ifBlank { epFallback.orEmpty() },
+                            fallbackKeyOrUrl = epFallback,
                             contentDescription = "Episode $epNum",
                             modifier = Modifier
                                 .fillMaxSize()

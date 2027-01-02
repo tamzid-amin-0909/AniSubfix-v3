@@ -288,6 +288,7 @@ fun AnimePosterCard(
         }
         AsyncPosterImage(
             posterKeyOrUrl = anime.posterKey,
+            fallbackKeyOrUrl = anime.bannerKey.takeIf { it.isNotBlank() },
             contentDescription = anime.title,
             targetWidthPx = (225 * cardScale).toInt().coerceIn(180, 420),
             targetHeightPx = (300 * cardScale).toInt().coerceIn(240, 560),
@@ -450,9 +451,10 @@ fun ContinueWatchingCard(
         }
         AsyncPosterImage(
             posterKeyOrUrl = safeContinuePoster,
+            fallbackKeyOrUrl = progress.posterKey.takeIf { it != safeContinuePoster },
             contentDescription = progress.title,
-            targetWidthPx = 225,
-            targetHeightPx = 300,
+            targetWidthPx = if (isTv) 480 else 225,
+            targetHeightPx = if (isTv) 284 else 300,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop
         )

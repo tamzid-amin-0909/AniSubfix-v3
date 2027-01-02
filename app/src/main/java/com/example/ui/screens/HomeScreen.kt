@@ -372,10 +372,11 @@ fun HomeScreen(
                                         actionLabel = null
                                     )
                                     Spacer(modifier = Modifier.height(12.dp))
+                                    val isTvRow = LocalIsTv.current
                                     LazyRow(
                                         state = continueRowState,
-                                        contentPadding = RowContentPadding,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        contentPadding = if (isTvRow) PaddingValues(horizontal = 28.dp, vertical = 10.dp) else RowContentPadding,
+                                        horizontalArrangement = Arrangement.spacedBy(if (isTvRow) 14.dp else 12.dp)
                                     ) {
                                         itemsIndexed(
                                             items = current.continueWatching,
@@ -1130,7 +1131,7 @@ private fun HorizontalPosterRow(
     val cardWidthModifier = remember(cardWidthDp) { Modifier.width(cardWidthDp) }
     LazyRow(
         state = listState,
-        contentPadding = if (isTv) PaddingValues(horizontal = 28.dp) else RowContentPadding,
+        contentPadding = if (isTv) PaddingValues(horizontal = 28.dp, vertical = 10.dp) else RowContentPadding,
         horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 8.dp)
     ) {
         itemsIndexed(

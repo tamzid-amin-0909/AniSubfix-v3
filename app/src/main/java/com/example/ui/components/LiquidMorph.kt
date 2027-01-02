@@ -53,6 +53,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.size.Precision
+import com.example.util.LocalIsTv
 import coil.size.Scale
 import coil.size.Size
 import com.example.R
@@ -131,6 +132,7 @@ fun LiquidMorphPosterImage(
     val context = LocalContext.current
     val perfSignature = LocalPerfSignature.current
     val reduceAnimations = LocalReduceAnimations.current
+    val isTv = LocalIsTv.current
     val disabledPages = LocalMorphDisabledPages.current
     val posterMorphAllowed = MorphPage.DETAIL_POSTERS.tag !in disabledPages
     val resolvedKey = posterKeyOrUrl.trim()
@@ -141,7 +143,7 @@ fun LiquidMorphPosterImage(
     val morphProgress = remember { Animatable(1f) }
 
     val candidates = remember(resolvedKey, fallbackKeyOrUrl) {
-        buildList {
+        val raw = buildList {
             if (resolvedKey.isNotEmpty()) {
                 add(resolvedKey)
                 PosterResolver.fallbackUrlFor(resolvedKey)?.let(::add)
@@ -152,9 +154,11 @@ fun LiquidMorphPosterImage(
                 PosterResolver.fallbackUrlFor(fb)?.let(::add)
             }
         }.distinct()
+        val healthy = raw.filterNot { PosterResolver.hasRecentlyFailed(it) }
+        if (healthy.isNotEmpty()) healthy + raw.filter { PosterResolver.hasRecentlyFailed(it) } else raw
     }
 
-    LaunchedEffect(candidates, targetWidthPx, targetHeightPx, scale, precision, perfSignature, reduceAnimations, morphStyle, durationMs) {
+    LaunchedEffect(candidates, targetWidthPx, targetHeightPx, scale, precision, perfSignature, reduceAnimations, morphStyle, durationMs, isTv) {
         if (candidates.isEmpty()) return@LaunchedEffect
         val primaryKey = candidates.first()
         if (currentFrame?.key == primaryKey) return@LaunchedEffect
@@ -162,8 +166,8 @@ fun LiquidMorphPosterImage(
         val useOriginal = AniLabPerfConfig.isOriginalPosterQuality()
         val scaledWidth = AniLabPerfConfig.scaledPx(targetWidthPx)
         val scaledHeight = AniLabPerfConfig.scaledPx(targetHeightPx)
-        val useRgb565 = AniLabPerfConfig.shouldUseRgb565()
-        val allowHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        val useRgb565 = AniLabPerfConfig.shouldUseRgb565() && !isTv
+        val allowHardware = !isTv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             AniLabPerfConfig.shouldUseHardwareBitmaps()
 
         var loadedKey: String? = null
@@ -216,6 +220,8 @@ fun LiquidMorphPosterImage(
                 loadedKey = candidate
                 loadedDrawable = result.drawable
                 break
+            } else {
+                PosterResolver.markImageFailed(candidate)
             }
         }
         val finalKey = loadedKey ?: return@LaunchedEffect

@@ -3159,7 +3159,7 @@ class PlayerViewModel(
 
 internal class SeekProgressGuard(
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
-    private val guardWindowMs: Long = 1_500L
+    private val guardWindowMs: Long = 3_500L
 ) {
     @Volatile
     var pendingTargetSec: Int? = null

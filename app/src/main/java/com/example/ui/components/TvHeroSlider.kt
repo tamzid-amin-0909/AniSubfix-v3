@@ -207,6 +207,7 @@ fun TvHeroSlider(
         ) { bgAnime ->
             AsyncPosterImage(
                 posterKeyOrUrl = bgAnime.bannerKey.ifBlank { bgAnime.posterKey },
+                fallbackKeyOrUrl = bgAnime.posterKey,
                 contentDescription = null,
                 targetWidthPx = 960,
                 targetHeightPx = 540,
@@ -264,6 +265,7 @@ fun TvHeroSlider(
                 val anime = items[page]
                 AsyncPosterImage(
                     posterKeyOrUrl = anime.posterKey.ifBlank { anime.bannerKey },
+                    fallbackKeyOrUrl = anime.bannerKey.takeIf { it.isNotBlank() },
                     contentDescription = anime.title,
                     targetWidthPx = 420,
                     targetHeightPx = 600,

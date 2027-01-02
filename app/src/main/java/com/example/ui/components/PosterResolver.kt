@@ -43,6 +43,7 @@ import coil.size.Scale
 import coil.size.Size
 import com.example.R
 import com.example.util.AniLabPerfConfig
+import com.example.util.LocalIsTv
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.delay
 
@@ -76,6 +77,30 @@ object PosterResolver {
         return synchronized(loadedImageKeys) {
             loadedImageKeys.containsKey(key)
         }
+    }
+
+    private const val FAILED_URL_TTL_MS = 45_000L
+    private val failedImageUrls = ConcurrentHashMap<String, Long>()
+
+    fun markImageFailed(key: String) {
+        val clean = key.trim()
+        if (!isRemoteUrl(clean)) return
+        failedImageUrls[clean] = System.currentTimeMillis()
+        if (failedImageUrls.size > 300) {
+            val cutoff = System.currentTimeMillis() - FAILED_URL_TTL_MS
+            failedImageUrls.entries.removeIf { it.value < cutoff }
+        }
+    }
+
+    fun hasRecentlyFailed(key: String): Boolean {
+        val clean = key.trim()
+        if (clean.isEmpty()) return false
+        val failedAt = failedImageUrls[clean] ?: return false
+        if (System.currentTimeMillis() - failedAt > FAILED_URL_TTL_MS) {
+            failedImageUrls.remove(clean)
+            return false
+        }
+        return true
     }
 
     private const val LAST_IMAGE_PREFS = "anilab_last_images"
@@ -443,8 +468,9 @@ fun AsyncPosterImage(
     val context = LocalContext.current
     val perfSignature = LocalPerfSignature.current
     val reduceAnimations = LocalReduceAnimations.current
+    val isTv = LocalIsTv.current
     val candidates = remember(posterKeyOrUrl, fallbackKeyOrUrl) {
-        buildList {
+        val raw = buildList {
             val primary = posterKeyOrUrl.trim()
             if (primary.isNotEmpty()) {
                 add(primary)
@@ -456,6 +482,8 @@ fun AsyncPosterImage(
                 PosterResolver.fallbackUrlFor(fb)?.let(::add)
             }
         }.distinct()
+        val healthy = raw.filterNot { PosterResolver.hasRecentlyFailed(it) }
+        if (healthy.isNotEmpty()) healthy + raw.filter { PosterResolver.hasRecentlyFailed(it) } else raw
     }
     var candidateIndex by remember(candidates) { mutableIntStateOf(0) }
     val activeKey = candidates.getOrNull(candidateIndex).orEmpty()
@@ -490,13 +518,13 @@ fun AsyncPosterImage(
         }
     }
 
-    val request = remember(activeKey, isRemote, targetWidthPx, targetHeightPx, scale, precision, crossfadeEnabled, perfSignature, context) {
+    val request = remember(activeKey, isRemote, targetWidthPx, targetHeightPx, scale, precision, crossfadeEnabled, perfSignature, isTv, context) {
         val imageData = PosterResolver.resolveImageData(activeKey)
         val useOriginal = AniLabPerfConfig.isOriginalPosterQuality()
         val scaledWidth = AniLabPerfConfig.scaledPx(targetWidthPx)
         val scaledHeight = AniLabPerfConfig.scaledPx(targetHeightPx)
-        val useHardwareBitmaps = AniLabPerfConfig.shouldUseHardwareBitmaps()
-        val useRgb565 = AniLabPerfConfig.shouldUseRgb565()
+        val useHardwareBitmaps = AniLabPerfConfig.shouldUseHardwareBitmaps() && !isTv
+        val useRgb565 = AniLabPerfConfig.shouldUseRgb565() && !isTv
         val memCacheKey = if (useOriginal) {
             PosterResolver.memoryCacheKey(
                 imageData = imageData,
@@ -612,6 +640,7 @@ fun AsyncPosterImage(
                 }
             },
             onError = {
+                PosterResolver.markImageFailed(activeKey)
                 if (candidateIndex + 1 < candidates.size) {
                     candidateIndex += 1
                 }

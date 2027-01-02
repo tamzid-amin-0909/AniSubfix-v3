@@ -105,6 +105,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -209,6 +210,7 @@ import com.example.util.TrackLazyListScrollPerformance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -345,6 +347,9 @@ fun PlayerScreen(
     val playPauseFocusRequester = remember { FocusRequester() }
 
     var controlsVisible by remember { mutableStateOf(true) }
+    var controlsInteractionNonce by remember { mutableIntStateOf(0) }
+    var suppressNextCenterKeyUp by remember { mutableStateOf(false) }
+    var lastControlsVisibleForFocus by remember { mutableStateOf(false) }
     var lockIndicatorVisible by remember { mutableStateOf(false) }
     var lockIndicatorNonce by remember { mutableIntStateOf(0) }
     var embedControlsVisible by remember { mutableStateOf(true) }
@@ -358,7 +363,7 @@ fun PlayerScreen(
         if (!showCommentsPanel) isCommentInputFocused = false
     }
 
-    LaunchedEffect(controlsVisible, state.controlsLocked, state.isUsingEmbedPlayer, activePanel, showVolumeSlider, state.isPlaying) {
+    LaunchedEffect(controlsVisible, controlsInteractionNonce, state.controlsLocked, state.isUsingEmbedPlayer, activePanel, showVolumeSlider, state.isPlaying) {
         if (controlsVisible && !state.controlsLocked && !state.isUsingEmbedPlayer && activePanel == PlayerOverlayPanel.NONE && !showVolumeSlider && state.isPlaying) {
             delay(3_500L)
             controlsVisible = false
@@ -404,6 +409,7 @@ fun PlayerScreen(
     val vttCueFlow = remember { MutableStateFlow("") }
     var hasRenderedFirstFrame by remember { mutableStateOf(false) }
     var lastPreparedMediaKey by remember { mutableStateOf<String?>(null) }
+    var lastRetriedQualityMediaKey by remember { mutableStateOf<String?>(null) }
     var exoIsPlaying by remember { mutableStateOf(false) }
     var exoPlaybackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
 
@@ -484,7 +490,7 @@ fun PlayerScreen(
             .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
-                setSeekParameters(SeekParameters.EXACT)
+                setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
             }
     }
@@ -816,7 +822,13 @@ fun PlayerScreen(
                     "EXO_ERROR",
                     "ep=${curState.currentEpisodeNumber} code=${error.errorCodeName}"
                 )
-                if (curState.selectedQualityId != "AUTO") {
+                if (!curState.isPlaying) {
+                    viewModel.onBufferingChanged(false)
+                    return
+                }
+                val currentMediaKey = lastPreparedMediaKey
+                if (curState.selectedQualityId != "AUTO" && currentMediaKey != lastRetriedQualityMediaKey) {
+                    lastRetriedQualityMediaKey = currentMediaKey
                     viewModel.selectQuality(com.example.data.model.VideoQuality.AUTO)
                     runCatching {
                         exoPlayer.prepare()
@@ -929,6 +941,7 @@ fun PlayerScreen(
         val mediaKey = "${targetStream.animeId}:${targetStream.episodeNumber}:$srvId:$url"
         if (mediaKey == lastPreparedMediaKey) return@LaunchedEffect
         lastPreparedMediaKey = mediaKey
+        lastRetriedQualityMediaKey = null
 
         activeHeadersRef.set(
             com.example.data.player.mediaRequestHeaders(
@@ -1097,13 +1110,32 @@ fun PlayerScreen(
             }
         }
 
-        exoPlayer.trackSelectionParameters = builder.build()
+        val nextParams = builder.build()
+        if (nextParams != exoPlayer.trackSelectionParameters) {
+            exoPlayer.trackSelectionParameters = nextParams
+        }
     }
 
-    // Collect explicit user seeks (seekbar drag/tap, Skip Intro, double-tap +/-10s)
+    // Collect explicit user seeks (seekbar drag/tap, Skip Intro, D-pad/double-tap +/-10s)
+    // Coalesce rapid back-to-back seeks while keeping single seeks instantaneous.
     LaunchedEffect(viewModel, exoPlayer) {
-        viewModel.seekCommands.collect { targetSec ->
-            exoPlayer.seekTo((targetSec * 1000L).coerceAtLeast(0L))
+        var lastSeekDispatchMs = 0L
+        viewModel.seekCommands.collectLatest { targetSec ->
+            if (exoPlayer.playbackState == Player.STATE_IDLE) return@collectLatest
+            val now = android.os.SystemClock.elapsedRealtime()
+            val sinceLast = now - lastSeekDispatchMs
+            if (sinceLast in 0L..220L) {
+                delay(110L)
+            }
+            lastSeekDispatchMs = android.os.SystemClock.elapsedRealtime()
+            val rawTargetMs = (targetSec * 1000L).coerceAtLeast(0L)
+            val durMs = exoPlayer.duration
+            val safeTargetMs = if (durMs > 2_000L) {
+                rawTargetMs.coerceIn(0L, durMs - 1_000L)
+            } else {
+                rawTargetMs
+            }
+            exoPlayer.seekTo(safeTargetMs)
         }
     }
 
@@ -1113,8 +1145,8 @@ fun PlayerScreen(
             val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             val durMs = exoPlayer.duration
             val readyToSync = preparedEpisodeNumber == state.currentEpisodeNumber &&
-                (exoPlayer.playbackState == Player.STATE_READY ||
-                    (exoPlayer.playbackState == Player.STATE_BUFFERING && durMs > 0L))
+                exoPlayer.playbackState == Player.STATE_READY &&
+                durMs > 0L
             if (readyToSync) {
                 val posSec = (posMs / 1000L).toInt()
                 val durSec = (durMs.coerceAtLeast(0L) / 1000L).toInt()
@@ -1186,10 +1218,12 @@ fun PlayerScreen(
             if (isTv) {
                 LaunchedEffect(controlsVisible, activePanel, state.isUsingEmbedPlayer, stream.episodeNumber) {
                     if (activePanel != PlayerOverlayPanel.NONE || state.isUsingEmbedPlayer) return@LaunchedEffect
-                    if (controlsVisible) {
+                    val transitionedToVisible = controlsVisible && !lastControlsVisibleForFocus
+                    lastControlsVisibleForFocus = controlsVisible
+                    if (transitionedToVisible) {
                         delay(80L)
                         runCatching { playPauseFocusRequester.requestFocus() }
-                    } else {
+                    } else if (!controlsVisible) {
                         runCatching { tvFocusRequester.requestFocus() }
                     }
                 }
@@ -1205,11 +1239,20 @@ fun PlayerScreen(
                                 .focusRequester(tvFocusRequester)
                                 .focusable()
                                 .onPreviewKeyEvent { event ->
+                                    if (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) {
+                                        if (event.type == KeyEventType.KeyUp && suppressNextCenterKeyUp) {
+                                            suppressNextCenterKeyUp = false
+                                            return@onPreviewKeyEvent true
+                                        }
+                                    }
                                     if (event.type != KeyEventType.KeyDown || state.controlsLocked || state.isUsingEmbedPlayer) {
                                         return@onPreviewKeyEvent false
                                     }
                                     if (activePanel != PlayerOverlayPanel.NONE) {
                                         return@onPreviewKeyEvent false
+                                    }
+                                    if (controlsVisible) {
+                                        controlsInteractionNonce++
                                     }
                                     when (event.key) {
                                         Key.MediaPlayPause -> {
@@ -1219,22 +1262,28 @@ fun PlayerScreen(
                                             seekFeedbackLabel = if (nextPlaying) "Playing" else "Paused"
                                             seekFeedbackNonce++
                                             controlsVisible = true
+                                            controlsInteractionNonce++
                                             true
                                         }
                                         Key.MediaPlay -> {
                                             if (!viewModel.uiState.value.isPlaying) viewModel.togglePlayPause()
                                             controlsVisible = true
+                                            controlsInteractionNonce++
                                             true
                                         }
                                         Key.MediaPause -> {
                                             if (viewModel.uiState.value.isPlaying) viewModel.togglePlayPause()
                                             controlsVisible = true
+                                            controlsInteractionNonce++
                                             true
                                         }
                                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                                            // Only intercept OK/Enter when controls are hidden so focused buttons work normally!
+                                            // Only intercept OK/Enter when controls are hidden so focused buttons work normally,
+                                            // and swallow the matching KeyUp so Play/Pause is never accidentally triggered.
                                             if (!controlsVisible) {
+                                                suppressNextCenterKeyUp = true
                                                 controlsVisible = true
+                                                controlsInteractionNonce++
                                                 true
                                             } else {
                                                 false
@@ -1247,6 +1296,7 @@ fun PlayerScreen(
                                             seekFeedbackLabel = "« 10s"
                                             seekFeedbackNonce++
                                             controlsVisible = true
+                                            controlsInteractionNonce++
                                             true
                                         }
                                         Key.DirectionLeft -> {
@@ -1257,6 +1307,7 @@ fun PlayerScreen(
                                                 seekFeedbackLabel = "« 10s"
                                                 seekFeedbackNonce++
                                                 controlsVisible = true
+                                                controlsInteractionNonce++
                                                 true
                                             } else {
                                                 false
@@ -1269,6 +1320,7 @@ fun PlayerScreen(
                                             seekFeedbackLabel = "10s »"
                                             seekFeedbackNonce++
                                             controlsVisible = true
+                                            controlsInteractionNonce++
                                             true
                                         }
                                         Key.DirectionRight -> {
@@ -1279,6 +1331,7 @@ fun PlayerScreen(
                                                 seekFeedbackLabel = "10s »"
                                                 seekFeedbackNonce++
                                                 controlsVisible = true
+                                                controlsInteractionNonce++
                                                 true
                                             } else {
                                                 false
@@ -1287,6 +1340,7 @@ fun PlayerScreen(
                                         Key.DirectionUp, Key.DirectionDown -> {
                                             if (!controlsVisible) {
                                                 controlsVisible = true
+                                                controlsInteractionNonce++
                                                 true
                                             } else {
                                                 false
@@ -1436,13 +1490,18 @@ fun PlayerScreen(
                                 contentScale = frameScale,
                                 shutter = {
                                     if (!hasRenderedFirstFrame) {
+                                        val shutterFallback = remember(stream.animeId) {
+                                            PosterResolver.peekHomeCardPoster(stream.animeId)
+                                                ?: PosterResolver.peekLastPoster(stream.animeId)
+                                        }
                                         AsyncPosterImage(
-                                            posterKeyOrUrl = stream.posterKey,
+                                            posterKeyOrUrl = stream.posterKey.ifBlank { shutterFallback.orEmpty() },
+                                            fallbackKeyOrUrl = shutterFallback,
                                             contentDescription = stream.animeTitle,
                                             modifier = Modifier.fillMaxSize(),
                                             targetWidthPx = 720,
                                             targetHeightPx = 405,
-                                            scale = Scale.FIT,
+                                            scale = Scale.FILL,
                                             contentScale = ContentScale.Crop
                                         )
                                     }
@@ -1623,8 +1682,8 @@ fun PlayerScreen(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .height(if (isTv) 38.dp else 34.dp)
-                                        .clip(RoundedCornerShape(8.dp))
                                         .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.08f)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(Color(0x99121318))
                                         .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                                         .clickable { activePanel = PlayerOverlayPanel.QUALITY_SETTINGS }
@@ -1752,8 +1811,8 @@ fun PlayerScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .height(36.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
                                                     .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.07f)
+                                                    .clip(RoundedCornerShape(10.dp))
                                                     .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                                                     .background(Color(0x99121318))
                                                     .clickable { activePanel = PlayerOverlayPanel.EPISODES }
@@ -1771,8 +1830,8 @@ fun PlayerScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .height(36.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
                                                     .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.07f)
+                                                    .clip(RoundedCornerShape(10.dp))
                                                     .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                                                     .background(Color(0x99121318))
                                                     .clickable { activePanel = PlayerOverlayPanel.QUALITY_SETTINGS }
@@ -1790,8 +1849,8 @@ fun PlayerScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .height(36.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
                                                     .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.07f)
+                                                    .clip(RoundedCornerShape(10.dp))
                                                     .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                                                     .background(Color(0x99121318))
                                                     .clickable { activePanel = PlayerOverlayPanel.SUBTITLES }
@@ -1809,8 +1868,8 @@ fun PlayerScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .height(36.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
                                                     .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.07f)
+                                                    .clip(RoundedCornerShape(10.dp))
                                                     .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                                                     .background(Color(0x99121318))
                                                     .clickable { activePanel = PlayerOverlayPanel.SPEED }
@@ -3187,10 +3246,12 @@ private fun PlayerSeekBarSection(
     outroEndSeconds: Int?,
     onSeekTo: (Int) -> Unit
 ) {
+    val isTv = LocalIsTv.current
     val positionSeconds by positionFlow.collectAsStateWithLifecycle()
     val safeDuration = durationSeconds.coerceAtLeast(1)
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    var isSeekFocused by remember { mutableStateOf(false) }
 
     val displayFraction = if (isDragging) {
         dragFraction
@@ -3234,7 +3295,31 @@ private fun PlayerSeekBarSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(26.dp)
+                .height(if (isTv) 34.dp else 26.dp)
+                .tvFocusGlow(shape = RoundedCornerShape(10.dp), glowColor = AniLabRed, focusedScale = 1.01f, borderWidth = 2.dp)
+                .onFocusChanged { isSeekFocused = it.isFocused || it.hasFocus }
+                .then(
+                    if (isTv) {
+                        Modifier
+                            .focusable()
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionLeft, Key.MediaRewind -> {
+                                        onSeekTo((positionSeconds - 10).coerceIn(0, safeDuration))
+                                        true
+                                    }
+                                    Key.DirectionRight, Key.MediaFastForward -> {
+                                        onSeekTo((positionSeconds + 10).coerceIn(0, safeDuration))
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                    } else {
+                        Modifier
+                    }
+                )
                 .pointerInput(safeDuration) {
                     detectTapGestures { offset ->
                         val fraction = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -3260,11 +3345,12 @@ private fun PlayerSeekBarSection(
                         }
                     )
                 }
+                .padding(horizontal = if (isTv) 6.dp else 0.dp)
                 .testTag("player_seek_bar"),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val trackHeight = 3.dp.toPx()
+                val trackHeight = (if (isSeekFocused || isDragging) 5.dp else 3.5.dp).toPx()
                 val markerHeight = 6.5.dp.toPx()
                 val centerY = size.height / 2f
                 val w = size.width
@@ -3320,10 +3406,17 @@ private fun PlayerSeekBarSection(
                     }
                 }
 
-                // 5. White circular scrubber thumb on very top
+                // 5. White circular scrubber thumb on very top (+ glowing halo when focused/dragging)
+                if (isSeekFocused || isDragging) {
+                    drawCircle(
+                        color = AniLabRed.copy(alpha = 0.45f),
+                        radius = 12.dp.toPx(),
+                        center = Offset(thumbX, centerY)
+                    )
+                }
                 drawCircle(
                     color = Color.White,
-                    radius = 6.dp.toPx(),
+                    radius = (if (isSeekFocused || isDragging) 8.dp else 6.dp).toPx(),
                     center = Offset(thumbX, centerY)
                 )
             }
