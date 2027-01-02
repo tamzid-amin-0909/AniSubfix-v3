@@ -424,6 +424,190 @@ fun DetailScreen(
                             )
                         }
 
+                        if (isTv) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.BottomStart)
+                                    .padding(horizontal = 36.dp, vertical = 22.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(28.dp)
+                            ) {
+                                LiquidMorphPosterImage(
+                                    posterKeyOrUrl = anime.posterKey.ifBlank { displayBackdropUrl },
+                                    contentDescription = anime.title,
+                                    targetWidthPx = 360,
+                                    targetHeightPx = 520,
+                                    contentScale = ContentScale.Crop,
+                                    scale = Scale.FILL,
+                                    modifier = Modifier
+                                        .width(156.dp)
+                                        .height(224.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                                        .background(AniLabCard)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = anime.title,
+                                        style = MaterialTheme.typography.headlineLarge.copy(
+                                            fontSize = 30.sp,
+                                            lineHeight = 34.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .tvFocusGlow(shape = RoundedCornerShape(6.dp), focusedScale = 1.06f, borderWidth = 1.5.dp)
+                                                .clickable { showRatingSheet = true }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                .testTag("detail_rating_trigger"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_star),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "%.1f".format(anime.rating),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = AniLabRed
+                                            )
+                                        }
+                                        Text(
+                                            text = "${anime.year}",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White.copy(alpha = 0.9f)
+                                        )
+                                        DetailOutlineTag(anime.ageRating)
+                                        DetailOutlineTag(anime.quality)
+                                        DetailOutlineTag(anime.type)
+                                    }
+                                    if (anime.synopsis.isNotBlank()) {
+                                        Text(
+                                            text = anime.synopsis,
+                                            fontSize = 13.sp,
+                                            lineHeight = 19.sp,
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { onPlayEpisode(anime.id, nextEpisodeToPlay) },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = AniLabRed,
+                                                contentColor = Color.White
+                                            ),
+                                            shape = RoundedCornerShape(100.dp),
+                                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .height(44.dp)
+                                                .focusRequester(playButtonFocusRequester)
+                                                .tvFocusGlow(shape = RoundedCornerShape(100.dp), glowColor = Color.White, focusedScale = 1.05f)
+                                                .testTag("detail_watch_button")
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_play_home),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                colorFilter = ColorFilter.tint(Color.White)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = if (current.watchProgress != null) {
+                                                    "Play Ep ${current.watchProgress.episodeNumber}"
+                                                } else {
+                                                    "Play"
+                                                },
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        val allDownloaded = anime.episodes.isNotEmpty() &&
+                                            current.downloadedEpisodeNumbers.size >= anime.episodes.size
+                                        OutlinedButton(
+                                            onClick = { showDownloadSheet = true },
+                                            shape = RoundedCornerShape(100.dp),
+                                            border = BorderStroke(1.5.dp, AniLabRed),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = Color.Black.copy(alpha = 0.25f),
+                                                contentColor = AniLabRed
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .height(44.dp)
+                                                .tvFocusGlow(shape = RoundedCornerShape(100.dp), glowColor = AniLabRed, focusedScale = 1.05f)
+                                                .testTag("detail_download_button")
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_download_fill),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                colorFilter = ColorFilter.tint(AniLabRed)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = if (allDownloaded) "Downloaded" else "Download",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = AniLabRed
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (inWatchlist) {
+                                                    viewModel.removeFromWatchlist()
+                                                    statusMessage = "Removed from My List"
+                                                } else {
+                                                    viewModel.setWatchlistStatus(anime, WatchlistStatus.PLAN_TO_WATCH)
+                                                    statusMessage = if (summonRarity != null) {
+                                                        "Added to My List as ★ ${summonRarity.title}"
+                                                    } else {
+                                                        "Added to My List"
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.35f))
+                                                .border(1.dp, if (inWatchlist) AniLabRed else Color.White.copy(alpha = 0.3f), CircleShape)
+                                                .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.09f)
+                                                .testTag("detail_bookmark_button")
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_bookmark),
+                                                contentDescription = if (inWatchlist) "Remove from My List" else "Add to My List",
+                                                modifier = Modifier.size(20.dp),
+                                                colorFilter = ColorFilter.tint(if (inWatchlist) AniLabRed else Color.White)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Top Bar: Back (start) + Cast (end) matching fragment_movie_detail.xml
                         Row(
                             modifier = Modifier
@@ -475,6 +659,7 @@ fun DetailScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 24.dp)
                     ) {
+                        if (!isTv) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -662,6 +847,7 @@ fun DetailScreen(
                                     color = AniLabRed
                                 )
                             }
+                        }
                         }
 
                         if (statusMessage != null) {

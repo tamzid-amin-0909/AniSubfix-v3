@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +61,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -160,13 +162,14 @@ fun TvHeroSlider(
     }
 
     val surfaceColor = AniLabSurface
-    val backdropBrush = remember(themeColor, surfaceColor) {
+    val ambientAccent = remember(themeColor) { themeColor.copy(alpha = 0.24f) }
+    val backdropHorizontalBrush = remember(surfaceColor, ambientAccent) {
         Brush.horizontalGradient(
             colors = listOf(
-                themeColor.copy(alpha = 0.28f),
-                themeColor.copy(alpha = 0.42f),
-                surfaceColor.copy(alpha = 0.92f),
-                surfaceColor
+                surfaceColor.copy(alpha = 0.94f),
+                surfaceColor.copy(alpha = 0.78f),
+                ambientAccent.copy(alpha = 0.30f),
+                surfaceColor.copy(alpha = 0.88f)
             )
         )
     }
@@ -174,8 +177,16 @@ fun TvHeroSlider(
         Brush.verticalGradient(
             colors = listOf(
                 Color.Transparent,
-                surfaceColor.copy(alpha = 0.35f),
+                surfaceColor.copy(alpha = 0.45f),
                 surfaceColor
+            )
+        )
+    }
+    val topBlendBrush = remember(surfaceColor) {
+        Brush.verticalGradient(
+            colors = listOf(
+                surfaceColor.copy(alpha = 0.68f),
+                Color.Transparent
             )
         )
     }
@@ -183,41 +194,71 @@ fun TvHeroSlider(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(420.dp)
+            .height(450.dp)
             .background(surfaceColor)
     ) {
-        // Subtle ambient theme-color tint across hero background
+        // Cinema full-bleed ambient backdrop image crossfading per active slide
+        AnimatedContent(
+            targetState = currentAnime,
+            transitionSpec = {
+                fadeIn(tween(500)) togetherWith fadeOut(tween(400))
+            },
+            label = "tv_hero_ambient_backdrop"
+        ) { bgAnime ->
+            AsyncPosterImage(
+                posterKeyOrUrl = bgAnime.bannerKey.ifBlank { bgAnime.posterKey },
+                contentDescription = null,
+                targetWidthPx = 960,
+                targetHeightPx = 540,
+                contentScale = ContentScale.Crop,
+                scale = Scale.FILL,
+                precision = Precision.INEXACT,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = 0.38f }
+            )
+        }
+
+        // Layered AniLab obsidian scrim + subtle anime theme-color wash
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(backdropBrush)
+                .background(backdropHorizontalBrush)
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(120.dp)
+                .height(96.dp)
+                .align(Alignment.TopCenter)
+                .background(topBlendBrush)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
                 .align(Alignment.BottomCenter)
                 .background(bottomBlendBrush)
         )
 
-        // Split TV layout: Left framed image, Right logo + details + focus buttons
+        // Split Cinema TV layout: Left framed poster, Right logo + metadata + focus actions
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 42.dp, end = 42.dp, top = 74.dp, bottom = 36.dp),
+                .padding(start = 36.dp, end = 42.dp, top = 76.dp, bottom = 36.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(38.dp)
         ) {
-            // Left: Contained slider image pager so artwork stays sharp and never bursts
+            // Left: Framed crisp poster card with focus glow
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
                 modifier = Modifier
                     .fillMaxHeight()
-                    .aspectRatio(0.72f)
-                    .tvFocusGlow(shape = TvImageCardShape, glowColor = themeColor, focusedScale = 1.04f)
-                    .shadow(20.dp, TvImageCardShape, ambientColor = themeColor, spotColor = themeColor)
+                    .aspectRatio(0.70f)
+                    .tvFocusGlow(shape = TvImageCardShape, glowColor = AniLabRed, focusedScale = 1.05f)
+                    .shadow(24.dp, TvImageCardShape, ambientColor = themeColor, spotColor = themeColor)
                     .clip(TvImageCardShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), TvImageCardShape)
                     .background(Color(0xFF14151C))
             ) { page ->
                 val anime = items[page]

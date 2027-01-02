@@ -201,6 +201,7 @@ fun SectionHeader(
                 color = AniLabRed,
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
+                    .tvFocusGlow(shape = RoundedCornerShape(12.dp), glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 1.5.dp)
                     .clickable(onClick = onActionClick)
                     .padding(horizontal = 8.dp, vertical = 6.dp)
                     .testTag("see_all_${title.lowercase().replace(" ", "_")}")
@@ -420,11 +421,14 @@ fun ContinueWatchingCard(
     val fraction = (progress.positionSeconds.toFloat() / progress.durationSeconds.coerceAtLeast(1).toFloat())
         .coerceIn(0.04f, 1f)
 
+    val isTv = com.example.util.LocalIsTv.current
     val cardScale = LocalHomeCardScale.current
+    val cwWidth = if (isTv) (240f * cardScale.coerceIn(0.85f, 1.25f)).dp else (150f * cardScale).dp
+    val cwHeight = if (isTv) (142f * cardScale.coerceIn(0.85f, 1.25f)).dp else (200f * cardScale).dp
     Box(
         modifier = modifier
-            .width((150f * cardScale).dp)
-            .height((200f * cardScale).dp)
+            .width(cwWidth)
+            .height(cwHeight)
             .tvFocusGlow(shape = PosterCardShape, glowColor = AniLabRed, focusedScale = 1.06f)
             .then(
                 if (useHwLayer) {

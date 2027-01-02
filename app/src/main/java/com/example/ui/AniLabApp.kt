@@ -110,6 +110,8 @@ import com.example.ui.components.LocalReduceAnimations
 import com.example.ui.components.LocalShowHdBadge
 import com.example.ui.components.LocalShowKlipyBranding
 import com.example.ui.components.LocalShowRatingBadge
+import com.example.ui.components.TvCinemaNavigationRail
+import com.example.ui.components.TvRailDestination
 import com.example.ui.theme.AniLabTheme
 import com.example.ui.navigation.AniLabRoutes
 import com.example.ui.screens.CrashDetectedDialog
@@ -150,6 +152,7 @@ import com.example.util.AniLabDiagnosticLogger
 import com.example.util.AniLabPerfConfig
 import com.example.util.BindFrameMetricsLogger
 import com.example.util.DiagnosticScreen
+import com.example.util.LocalIsTv
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -411,35 +414,91 @@ fun AniLabApp(
             Box(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (showBottomChrome && useRail) {
-                        NavigationRail(
-                            containerColor = AniLabSurface,
-                            contentColor = AniLabTextPrimary,
-                            modifier = Modifier.fillMaxHeight()
-                        ) {
-                            TopLevelTabs.forEach { tab ->
-                                val selected = currentRoute == tab.route
-                                val tint = if (selected) AniLabRed else AniLabTextMuted
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { navigateToTopLevel(tab.route) },
-                                    icon = {
-                                        Image(
-                                            painter = painterResource(id = tab.iconRes),
-                                            contentDescription = tab.label,
-                                            modifier = Modifier.size(22.dp),
-                                            colorFilter = ColorFilter.tint(tint)
-                                        )
-                                    },
-                                    label = { Text(tab.label, maxLines = 1) },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = AniLabRed,
-                                        selectedTextColor = AniLabRed,
-                                        indicatorColor = AniLabRedOpacity,
-                                        unselectedIconColor = AniLabTextMuted,
-                                        unselectedTextColor = AniLabTextMuted
+                        val isTv = LocalIsTv.current
+                        if (isTv) {
+                            val tvDestinations = remember(currentRoute, navController) {
+                                listOf(
+                                    TvRailDestination(
+                                        key = "home",
+                                        label = "Home",
+                                        iconRes = R.drawable.ic_home,
+                                        testTag = "nav_home",
+                                        isSelected = currentRoute == AniLabRoutes.ROUTE_HOME,
+                                        onClick = { navigateToTopLevel(AniLabRoutes.ROUTE_HOME) }
                                     ),
-                                    modifier = Modifier.testTag(tab.testTag)
+                                    TvRailDestination(
+                                        key = "search",
+                                        label = "Search",
+                                        iconRes = R.drawable.ic_search,
+                                        testTag = "nav_search",
+                                        isSelected = currentRoute == AniLabRoutes.ROUTE_SEARCH,
+                                        onClick = { navController.navigate(AniLabRoutes.ROUTE_SEARCH) }
+                                    ),
+                                    TvRailDestination(
+                                        key = "schedule",
+                                        label = "Schedule",
+                                        iconRes = R.drawable.ic_calendar,
+                                        testTag = "nav_schedule",
+                                        isSelected = currentRoute == AniLabRoutes.ROUTE_SCHEDULE,
+                                        onClick = { navigateToTopLevel(AniLabRoutes.ROUTE_SCHEDULE) }
+                                    ),
+                                    TvRailDestination(
+                                        key = "my_list",
+                                        label = "My List",
+                                        iconRes = R.drawable.ic_my_list,
+                                        testTag = "nav_my_list",
+                                        isSelected = currentRoute == AniLabRoutes.ROUTE_MY_LIST,
+                                        onClick = { navigateToTopLevel(AniLabRoutes.ROUTE_MY_LIST) }
+                                    ),
+                                    TvRailDestination(
+                                        key = "notifications",
+                                        label = "Alerts",
+                                        iconRes = R.drawable.ic_notification,
+                                        testTag = "nav_notifications",
+                                        isSelected = currentRoute == AniLabRoutes.ROUTE_NOTIFICATIONS,
+                                        onClick = { navController.navigate(AniLabRoutes.ROUTE_NOTIFICATIONS) }
+                                    )
                                 )
+                            }
+                            TvCinemaNavigationRail(
+                                destinations = tvDestinations,
+                                displayName = prefs.commentAvatarName.ifBlank { prefs.displayName },
+                                avatarUrl = prefs.commentAvatarUrl,
+                                isProfileSelected = currentRoute == AniLabRoutes.ROUTE_PROFILE,
+                                onLogoClick = { navigateToTopLevel(AniLabRoutes.ROUTE_HOME) },
+                                onProfileClick = { navigateToTopLevel(AniLabRoutes.ROUTE_PROFILE) }
+                            )
+                        } else {
+                            NavigationRail(
+                                containerColor = AniLabSurface,
+                                contentColor = AniLabTextPrimary,
+                                modifier = Modifier.fillMaxHeight()
+                            ) {
+                                TopLevelTabs.forEach { tab ->
+                                    val selected = currentRoute == tab.route
+                                    val tint = if (selected) AniLabRed else AniLabTextMuted
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { navigateToTopLevel(tab.route) },
+                                        icon = {
+                                            Image(
+                                                painter = painterResource(id = tab.iconRes),
+                                                contentDescription = tab.label,
+                                                modifier = Modifier.size(22.dp),
+                                                colorFilter = ColorFilter.tint(tint)
+                                            )
+                                        },
+                                        label = { Text(tab.label, maxLines = 1) },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = AniLabRed,
+                                            selectedTextColor = AniLabRed,
+                                            indicatorColor = AniLabRedOpacity,
+                                            unselectedIconColor = AniLabTextMuted,
+                                            unselectedTextColor = AniLabTextMuted
+                                        ),
+                                        modifier = Modifier.testTag(tab.testTag)
+                                    )
+                                }
                             }
                         }
                     }

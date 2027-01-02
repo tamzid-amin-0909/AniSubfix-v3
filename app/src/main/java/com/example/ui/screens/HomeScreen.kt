@@ -1122,14 +1122,16 @@ private fun HorizontalPosterRow(
     listState: LazyListState,
     onAnimeClick: (String) -> Unit
 ) {
+    val isTv = LocalIsTv.current
     val cardScale = LocalHomeCardScale.current
-    val showCardTitle = LocalShowHomeCardTitle.current
-    val cardWidthDp = remember(cardScale) { (150f * cardScale).dp }
+    val showCardTitle = LocalShowHomeCardTitle.current || isTv
+    val baseWidth = if (isTv) 158f else 150f
+    val cardWidthDp = remember(cardScale, isTv) { (baseWidth * cardScale).dp }
     val cardWidthModifier = remember(cardWidthDp) { Modifier.width(cardWidthDp) }
     LazyRow(
         state = listState,
-        contentPadding = RowContentPadding,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = if (isTv) PaddingValues(horizontal = 28.dp) else RowContentPadding,
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 8.dp)
     ) {
         itemsIndexed(
             items = items,
@@ -1146,15 +1148,15 @@ private fun HorizontalPosterRow(
                     scaleBadgesWithCard = true
                 )
                 if (showCardTitle) {
-                    Spacer(modifier = Modifier.height(5.dp))
+                    Spacer(modifier = Modifier.height(if (isTv) 7.dp else 5.dp))
                     Text(
                         text = anime.title,
                         style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            lineHeight = 15.sp
+                            fontSize = if (isTv) 13.sp else 12.sp,
+                            fontWeight = if (isTv) FontWeight.SemiBold else FontWeight.Medium,
+                            lineHeight = 16.sp
                         ),
-                        color = Color.White.copy(alpha = 0.92f),
+                        color = Color.White.copy(alpha = 0.94f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth()
