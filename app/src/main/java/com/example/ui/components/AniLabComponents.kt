@@ -89,6 +89,7 @@ import com.example.ui.theme.AniLabRed
 import com.example.ui.theme.AniLabRedOpacity
 import com.example.ui.theme.AniLabSurface
 import com.example.ui.theme.AniLabTextPrimary
+import com.example.util.tvFocusGlow
 import com.example.ui.theme.AniLabTextSecondary
 
 @Composable
@@ -264,6 +265,7 @@ fun AnimePosterCard(
     Box(
         modifier = modifier
             .aspectRatio(aspectRatio)
+            .tvFocusGlow(shape = PosterCardShape, glowColor = AniLabRed, focusedScale = 1.06f)
             .then(
                 if (useHwLayer) {
                     Modifier.graphicsLayer {
@@ -423,6 +425,7 @@ fun ContinueWatchingCard(
         modifier = modifier
             .width((150f * cardScale).dp)
             .height((200f * cardScale).dp)
+            .tvFocusGlow(shape = PosterCardShape, glowColor = AniLabRed, focusedScale = 1.06f)
             .then(
                 if (useHwLayer) {
                     Modifier.graphicsLayer {
@@ -477,6 +480,7 @@ fun ContinueWatchingCard(
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .minimumInteractiveComponentSize()
                 .padding(8.dp)
                 .size(28.dp)
                 .clip(CircleShape)
@@ -1048,6 +1052,7 @@ val LocalMorphDisabledPages = staticCompositionLocalOf<Set<String>> { emptySet()
 val LocalHomeCardScale = staticCompositionLocalOf { 1.0f }
 val LocalShowRatingBadge = staticCompositionLocalOf { true }
 val LocalShowHdBadge = staticCompositionLocalOf { true }
+val LocalShowHomeCardTitle = staticCompositionLocalOf { false }
 val LocalBottomChromePadding = staticCompositionLocalOf { 0.dp }
 
 @Composable

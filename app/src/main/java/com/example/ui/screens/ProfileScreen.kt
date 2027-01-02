@@ -157,7 +157,9 @@ fun ProfileScreen(
                 onUsePureBlackBackgroundChange = viewModel::setUsePureBlackBackground,
                 onHomeCardScaleChange = viewModel::setHomeCardScale,
                 onShowRatingBadgeChange = viewModel::setShowRatingBadge,
-                onShowHdBadgeChange = viewModel::setShowHdBadge
+                onShowHdBadgeChange = viewModel::setShowHdBadge,
+                onShowHomeCardTitleChange = viewModel::setShowHomeCardTitle,
+                onSaveToGalleryEnabledChange = viewModel::setSaveToGalleryEnabled
             )
             return@LiquidScreenMorphContainer
         }

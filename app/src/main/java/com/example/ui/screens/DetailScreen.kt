@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -291,12 +292,29 @@ fun DetailScreen(
             ) {
                 // 320dp full-bleed backdrop + top bar (fragment_movie_detail.xml: Back + Cast)
                 item(key = "backdrop", contentType = "backdrop") {
+                    var hideRarityGlow by remember(anime.id, summonRarity) { mutableStateOf(false) }
+                    val rarityGlowAlpha by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (hideRarityGlow) 0f else 1f,
+                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 1400),
+                        label = "detail_rarity_glow_fade"
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(320.dp)
                             .clipToBounds()
                             .background(AniLabCard)
+                            .then(
+                                if (summonRarity != null) {
+                                    Modifier.clickable(
+                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                        indication = null
+                                    ) { hideRarityGlow = !hideRarityGlow }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag("detail_backdrop_box")
                     ) {
                         val rawBackdrop = anime.bannerKey.ifBlank { anime.posterKey }
                         val allowAniZipCache = current.catalogSource != com.example.data.local.CatalogSource.MAL &&
@@ -356,16 +374,19 @@ fun DetailScreen(
                                 .background(detailBottomBrush)
                         )
 
-                        if (summonRarity != null) {
+                        if (summonRarity != null && rarityGlowAlpha > 0.005f) {
                             DetailRarityAmbientOverlay(
                                 rarity = summonRarity,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = rarityGlowAlpha }
                             )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(2.5.dp)
                                     .align(Alignment.BottomCenter)
+                                    .graphicsLayer { alpha = rarityGlowAlpha }
                                     .background(
                                         Brush.horizontalGradient(
                                             colors = listOf(
@@ -383,6 +404,7 @@ fun DetailScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
                                     .padding(start = 24.dp, bottom = 12.dp)
+                                    .graphicsLayer { alpha = rarityGlowAlpha }
                                     .testTag("detail_rarity_badge")
                             )
                         }

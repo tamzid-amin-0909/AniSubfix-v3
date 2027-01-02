@@ -85,12 +85,14 @@ import com.example.ui.components.LocalBottomChromePadding
 import com.example.ui.components.LocalHomeCardScale
 import com.example.ui.components.LocalPerfSignature
 import com.example.ui.components.LocalReduceAnimations
+import com.example.ui.components.LocalShowHomeCardTitle
 import com.example.ui.components.PosterResolver
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ServerModePill
 import com.example.ui.components.ShuffleDeckOverlay
 import com.example.ui.components.ShuffleFloatingButton
 import com.example.ui.components.ShufflePreviewRegistry
+import com.example.ui.components.TvHeroSlider
 import com.example.ui.components.VerticalPriorityHorizontalScroll
 import com.example.ui.components.isSafeNonRxAnime
 import com.example.ui.components.isSafeShuffleGenre
@@ -104,6 +106,7 @@ import coil.size.Size as CoilSize
 import com.example.util.AniLabDiagnosticLogger
 import com.example.util.AniLabPerfConfig
 import com.example.util.DiagnosticScreen
+import com.example.util.LocalIsTv
 import com.example.util.TrackLazyListScrollPerformance
 import com.example.util.TrackPagerScrollPerformance
 import kotlinx.coroutines.async
@@ -218,7 +221,11 @@ fun HomeScreen(
                     topUpcoming = rawFeed.topUpcoming.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
                     topOva = rawFeed.topOva.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
                     topSpecials = rawFeed.topSpecials.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
-                    personalizedSuggestions = rawFeed.personalizedSuggestions.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) }
+                    personalizedSuggestions = rawFeed.personalizedSuggestions.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) },
+                    customSections = rawFeed.customSections.mapNotNull { sec ->
+                        val clean = sec.items.filter { isSafeNonRxAnime(it) && hasValidHomePoster(it) }
+                        if (clean.isEmpty()) null else sec.copy(items = clean)
+                    }
                 )
             }
             val hasAnyShuffleSource = feed.spotlight.isNotEmpty() ||
@@ -323,31 +330,48 @@ fun HomeScreen(
                         ) {
                         if (feed.spotlight.isNotEmpty()) {
                             item(key = "hero_spotlight", contentType = "hero_spotlight") {
-                                HomeHeroSlider(
-                                    items = feed.spotlight,
-                                    watchlistIds = current.watchlistIds,
-                                    serverMode = current.serverMode,
-                                    isHeroVisibleProvider = { isHeroVisible },
-                                    isParentScrollingProvider = { homeListState.isScrollInProgress },
-                                    onPlayClick = onHeroPlayClick,
-                                    onToggleWatchlist = viewModel::toggleWatchlist,
-                                    onBannerClick = onHeroBannerClick,
-                                    onLogoClick = onLogoClick,
-                                    onSearchClick = onSearchClick,
-                                    onNotificationsClick = onNotificationsClick
-                                )
+                                if (LocalIsTv.current) {
+                                    TvHeroSlider(
+                                        items = feed.spotlight,
+                                        watchlistIds = current.watchlistIds,
+                                        serverMode = current.serverMode,
+                                        isHeroVisibleProvider = { isHeroVisible },
+                                        isParentScrollingProvider = { homeListState.isScrollInProgress },
+                                        onFetchLogoUrl = viewModel::fetchTitleLogoUrl,
+                                        onPlayClick = onHeroPlayClick,
+                                        onToggleWatchlist = viewModel::toggleWatchlist,
+                                        onBannerClick = onHeroBannerClick,
+                                        onLogoClick = onLogoClick,
+                                        onSearchClick = onSearchClick,
+                                        onNotificationsClick = onNotificationsClick
+                                    )
+                                } else {
+                                    HomeHeroSlider(
+                                        items = feed.spotlight,
+                                        watchlistIds = current.watchlistIds,
+                                        serverMode = current.serverMode,
+                                        isHeroVisibleProvider = { isHeroVisible },
+                                        isParentScrollingProvider = { homeListState.isScrollInProgress },
+                                        onPlayClick = onHeroPlayClick,
+                                        onToggleWatchlist = viewModel::toggleWatchlist,
+                                        onBannerClick = onHeroBannerClick,
+                                        onLogoClick = onLogoClick,
+                                        onSearchClick = onSearchClick,
+                                        onNotificationsClick = onNotificationsClick
+                                    )
+                                }
                             }
                         }
 
                         if (current.continueWatching.isNotEmpty()) {
                             item(key = "continue_watching", contentType = "continue_watching") {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    Spacer(modifier = Modifier.height(20.dp))
+                                    Spacer(modifier = Modifier.height(22.dp))
                                     SectionHeader(
                                         title = "Continue Watching",
                                         actionLabel = null
                                     )
-                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Spacer(modifier = Modifier.height(12.dp))
                                     LazyRow(
                                         state = continueRowState,
                                         contentPadding = RowContentPadding,
@@ -379,6 +403,23 @@ fun HomeScreen(
                             }
                         }
 
+                        if (feed.customSections.isNotEmpty()) {
+                            itemsIndexed(
+                                items = feed.customSections,
+                                key = { index, sec -> "custom_${sec.id}_$index" },
+                                contentType = { _, _ -> "poster_row" }
+                            ) { _, sec ->
+                                val rowState = rememberLazyListState()
+                                val seeAllKey = sec.seeAllKey.ifBlank { "top_tv" }
+                                HomePosterSection(
+                                    title = sec.title,
+                                    items = sec.items,
+                                    listState = rowState,
+                                    onSeeAllClick = { onSeeAllClick(sec.title, seeAllKey) },
+                                    onAnimeClick = onDirectAnimeClick
+                                )
+                            }
+                        } else {
                         val topTvItems = feed.topTvSeries.ifEmpty { feed.topAiring }
                         if (topTvItems.isNotEmpty()) {
                             item(key = "top_tv", contentType = "poster_row") {
@@ -511,6 +552,7 @@ fun HomeScreen(
                                     onAnimeClick = onDirectAnimeClick
                                 )
                             }
+                        }
                         }
                     }
                     }
@@ -667,13 +709,13 @@ private fun HomePosterSection(
     onAnimeClick: (String) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(22.dp))
         SectionHeader(
             title = title,
             actionLabel = "See all",
             onActionClick = onSeeAllClick
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         HorizontalPosterRow(
             items = items,
             listState = listState,
@@ -1081,9 +1123,9 @@ private fun HorizontalPosterRow(
     onAnimeClick: (String) -> Unit
 ) {
     val cardScale = LocalHomeCardScale.current
-    val cardWidthModifier = remember(cardScale) {
-        Modifier.width((150f * cardScale).dp)
-    }
+    val showCardTitle = LocalShowHomeCardTitle.current
+    val cardWidthDp = remember(cardScale) { (150f * cardScale).dp }
+    val cardWidthModifier = remember(cardWidthDp) { Modifier.width(cardWidthDp) }
     LazyRow(
         state = listState,
         contentPadding = RowContentPadding,
@@ -1095,13 +1137,30 @@ private fun HorizontalPosterRow(
             contentType = { _, _ -> "poster_card" }
         ) { _, anime ->
             val onCardClick = remember(onAnimeClick, anime.id) { { onAnimeClick(anime.id) } }
-            AnimePosterCard(
-                anime = anime,
-                onClick = onCardClick,
-                modifier = cardWidthModifier,
-                aspectRatio = 150f / 200f,
-                scaleBadgesWithCard = true
-            )
+            Column(modifier = cardWidthModifier) {
+                AnimePosterCard(
+                    anime = anime,
+                    onClick = onCardClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    aspectRatio = 150f / 200f,
+                    scaleBadgesWithCard = true
+                )
+                if (showCardTitle) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = anime.title,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 15.sp
+                        ),
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     }
 }

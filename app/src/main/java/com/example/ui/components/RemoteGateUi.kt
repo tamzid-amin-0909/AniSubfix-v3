@@ -90,7 +90,7 @@ fun openExternalUrl(context: Context, url: String) {
 
 /**
  * Full-screen/sheet "Anilab couldn't load." error UI matching the dark + rounded-top sheet design,
- * clickable website URL (https://anilab-server.pages.dev/), Try again button, Anilab Telegram
+ * clickable website URL (https://anilabpro.pages.dev/), Try again button, Anilab Telegram
  * button (https://t.me/AnilabPro), and Go to Downloads button directly below it.
  */
 @Composable

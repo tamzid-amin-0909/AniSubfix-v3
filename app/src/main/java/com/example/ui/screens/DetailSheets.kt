@@ -157,11 +157,10 @@ fun DownloadEpisodesBottomSheet(
         downloadOptions.servers.filter(::isDownloadableServerOption)
     }
 
-    val hasDubAvailable = remember(downloadableServers, downloadOptions.audioOptions) {
-        downloadableServers.any {
-            !it.kind.equals("ondemand", ignoreCase = true) &&
-                it.audioType.equals("Dub", ignoreCase = true)
-        } || downloadOptions.audioOptions.any(::isDubAudioOption)
+    val hasDubAvailable = remember(downloadableServers, downloadOptions.audioOptions, initialAudio) {
+        initialAudio == AudioType.DUB ||
+            downloadableServers.any { it.audioType.equals("Dub", ignoreCase = true) } ||
+            downloadOptions.audioOptions.any(::isDubAudioOption)
     }
 
     val selectedNumbers = remember {
@@ -176,7 +175,12 @@ fun DownloadEpisodesBottomSheet(
     }
 
     LaunchedEffect(hasDubAvailable, downloadOptions.isProbing, downloadableServers) {
-        if (!downloadOptions.isProbing && !hasDubAvailable && selectedTab == AudioType.DUB) {
+        if (!downloadOptions.isProbing &&
+            downloadableServers.isNotEmpty() &&
+            !hasDubAvailable &&
+            selectedTab == AudioType.DUB &&
+            initialAudio != AudioType.DUB
+        ) {
             selectedTab = AudioType.SUB
             selectedAudioKey = ""
             selectedAudioLabel = AudioType.SUB.label

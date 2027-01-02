@@ -1,0 +1,76 @@
+{
+  "sections": [
+    {
+      "id": "topTvSeries",
+      "displayName": "Top TV Series",
+      "rankingType": "tv",
+      "url": "https://api.myanimelist.net/v2/anime/ranking?ranking_type=tv&limit=18&offset=0&nsfw=true&fields=id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status,start_season,nsfw,synopsis",
+      "limit": 18,
+      "seeAllKey": "top_tv"
+    },
+    {
+      "id": "seasonalAnime",
+      "displayName": "New Releases",
+      "isSeasonal": true,
+      "url": "https://api.myanimelist.net/v2/anime/season/{year}/{season}?sort=anime_num_list_users&limit=18&offset=0&nsfw=true&fields=id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status,start_season,nsfw,synopsis",
+      "limit": 18,
+      "seeAllKey": "seasonal_current"
+    },
+    {
+      "id": "trending",
+      "displayName": "Most Favorite",
+      "rankingType": "favorite",
+      "url": "https://api.myanimelist.net/v2/anime/ranking?ranking_type=favorite&limit=18&offset=0&nsfw=true&fields=id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status,start_season,nsfw,synopsis",
+      "limit": 18,
+      "seeAllKey": "most_favorite"
+    },
+    {
+      "id": "topAiring",
+      "displayName": "Top Hits Anime",
+      "rankingType": "airing",
+      "url": "https://api.myanimelist.net/v2/anime/ranking?ranking_type=airing&limit=18&offset=0&nsfw=true&fields=id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status,start_season,nsfw,synopsis",
+      "limit": 18,
+      "seeAllKey": "top_hits"
+    },
+    {
+      "id": "topAllTime",
+      "displayName": "Top All-Time",
+      "rankingType": "all",
+      "url": "https://api.myanimelist.net/v2/anime/ranking?ranking_type=all&limit=25&offset=0&nsfw=true&fields=id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status,start_season,nsfw,synopsis",
+      "limit": 25,
+      "seeAllKey": "top_all_time"
+    },
+    {
+      "id": "popularMovies",
+      "displayName": "Top Movies",
+      "rankingType": "movie",
+      "url": "https://api.myanimelist.net/v2/anime/ranking?ranking_type=movie&limit=18&offset=0&nsfw=true&fields=id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status,start_season,nsfw,synopsis",
+      "limit": 18,
+      "seeAllKey": "movies"
+    },
+    {
+      "id": "topOva",
+      "displayName": "Top OVA",
+      "rankingType": "ova",
+      "url": "https://api.myanimelist.net/v2/anime/ranking?ranking_type=ova&limit=18&offset=0&nsfw=true&fields=id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status,start_season,nsfw,synopsis",
+      "limit": 18,
+      "seeAllKey": "top_ova"
+    },
+    {
+      "id": "topSpecials",
+      "displayName": "Top Specials",
+      "rankingType": "special",
+      "url": "https://api.myanimelist.net/v2/anime/ranking?ranking_type=special&limit=18&offset=0&nsfw=true&fields=id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status,start_season,nsfw,synopsis",
+      "limit": 18,
+      "seeAllKey": "top_specials"
+    },
+    {
+      "id": "malSuggestions",
+      "displayName": "Suggested For You",
+      "requiresAuth": true,
+      "url": "https://api.myanimelist.net/v2/anime/suggestions?limit=18&offset=0&nsfw=true&fields=id,title,alternative_titles,main_picture,rating,mean,num_episodes,media_type,genres,status,start_season,nsfw,synopsis",
+      "limit": 18,
+      "seeAllKey": "mal_suggestions"
+    }
+  ]
+}

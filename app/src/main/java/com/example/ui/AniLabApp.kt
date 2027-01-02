@@ -404,6 +404,7 @@ fun AniLabApp(
             LocalHomeCardScale provides prefs.homeCardScale,
             LocalShowRatingBadge provides prefs.showRatingBadge,
             LocalShowHdBadge provides prefs.showHdBadge,
+            com.example.ui.components.LocalShowHomeCardTitle provides prefs.showHomeCardTitle,
             LocalShowKlipyBranding provides showKlipyBranding,
             LocalBottomChromePadding provides compactBottomChromePadding
         ) {

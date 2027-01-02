@@ -269,10 +269,33 @@ class HlsEpisodeDownloader(
         var resolutionDepth = 0
         while (parsed.isMaster && parsed.variants.isNotEmpty() && resolutionDepth < 2) {
             resolutionDepth++
-            if (selectedAudioTrack == null) {
-                selectedAudioTrack = parsed.audioTracks.firstOrNull {
-                    it.uri.isNotBlank() && it.audioType.equals(audioType, ignoreCase = true)
-                } ?: parsed.audioTracks.firstOrNull { it.uri.isNotBlank() }
+            if (selectedAudioTrack == null && parsed.audioTracks.isNotEmpty()) {
+                val wantDub = audioType.equals("Dub", ignoreCase = true) ||
+                    audioType.contains("dub", ignoreCase = true) ||
+                    audioType.contains("english", ignoreCase = true)
+                val usableTracks = parsed.audioTracks.filter { it.uri.isNotBlank() }
+                selectedAudioTrack = if (wantDub) {
+                    usableTracks.firstOrNull {
+                        it.audioType.equals("Dub", ignoreCase = true) &&
+                            (it.language.startsWith("en", ignoreCase = true) ||
+                                it.label.contains("english", ignoreCase = true) ||
+                                it.label.contains("dub", ignoreCase = true))
+                    } ?: usableTracks.firstOrNull {
+                        it.audioType.equals("Dub", ignoreCase = true)
+                    } ?: usableTracks.firstOrNull {
+                        it.language.startsWith("en", ignoreCase = true) ||
+                            it.label.contains("english", ignoreCase = true) ||
+                            it.label.contains("dub", ignoreCase = true)
+                    } ?: usableTracks.firstOrNull {
+                        !StreamPlaylistParser.isJapaneseAudioTrack(it.label, it.language)
+                    } ?: usableTracks.firstOrNull()
+                } else {
+                    usableTracks.firstOrNull {
+                        StreamPlaylistParser.isJapaneseAudioTrack(it.label, it.language)
+                    } ?: usableTracks.firstOrNull {
+                        it.audioType.equals("Sub", ignoreCase = true)
+                    } ?: usableTracks.firstOrNull()
+                }
             }
             val selected = if (targetHeight > 0) {
                 parsed.variants.minByOrNull { kotlin.math.abs(it.height - targetHeight) }

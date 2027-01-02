@@ -246,6 +246,14 @@ class ProfileViewModel(
         viewModelScope.launch { repository.setShowHdBadge(enabled) }
     }
 
+    fun setShowHomeCardTitle(enabled: Boolean) {
+        viewModelScope.launch { repository.setShowHomeCardTitle(enabled) }
+    }
+
+    fun setSaveToGalleryEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setSaveToGalleryEnabled(enabled) }
+    }
+
     fun setMalAccessToken(token: String) {
         viewModelScope.launch { repository.setMalAccessToken(token) }
     }

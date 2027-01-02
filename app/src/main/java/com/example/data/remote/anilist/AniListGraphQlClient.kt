@@ -5,11 +5,13 @@ import com.example.data.model.AnimeItem
 import com.example.data.model.AppNotification
 import com.example.data.model.CatalogResponse
 import com.example.data.model.HomeFeedResponse
+import com.example.data.model.HomeSectionBlock
 import com.example.data.model.NotificationsResponse
 import com.example.data.model.ScheduleDay
 import com.example.data.model.ScheduleResponse
 import com.example.data.model.ScheduleSlot
 import com.example.data.model.SortOption
+import com.example.data.remote.AniListHomeConfig
 import com.example.data.remote.NetworkTimeZoneResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -162,10 +164,11 @@ class AniListGraphQlClient(
 
     suspend fun fetchHomeFeed(
         hideAdult: Boolean = true,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        remoteConfig: AniListHomeConfig? = null
     ): HomeFeedResponse {
         val now = System.currentTimeMillis()
-        if (!forceRefresh) {
+        if (!forceRefresh && remoteConfig == null) {
             cachedHomeFeed?.let { (ts, cached) ->
                 if (now - ts < HOME_CACHE_TTL_MS) return cached
             }
@@ -173,7 +176,7 @@ class AniListGraphQlClient(
         val adultArg = if (hideAdult) ", isAdult: false" else ""
         val nowSec = now / 1000L
         val weekAgoSec = nowSec - (7L * 24 * 3600)
-        val query = """
+        val defaultQuery = """
             query {
               trending: Page(page: 1, perPage: 20) {
                 media(type: ANIME, sort: [TRENDING_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
@@ -210,21 +213,30 @@ class AniListGraphQlClient(
             }
         """.trimIndent()
 
-        val root = postGraphQl(query)
+        val resolvedRemoteQuery = remoteConfig?.query
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.replace("{nowSec}", nowSec.toString())
+            ?.replace("{weekAgoSec}", weekAgoSec.toString())
+            ?.replace("{adultArg}", adultArg)
+
+        val root = if (resolvedRemoteQuery != null) {
+            runCatching { postGraphQl(resolvedRemoteQuery) }.getOrNull()
+                ?: postGraphQl(defaultQuery)
+        } else {
+            postGraphQl(defaultQuery)
+        }
         val data = root.optJSONObject("data") ?: error("Empty AniList home response")
 
         fun hasValidImg(item: AnimeItem): Boolean =
             item.posterKey.isNotBlank() && !item.posterKey.equals("null", ignoreCase = true)
 
-        val trending = AniListMapper.parseJsonArrayOfMedia(
-            data.optJSONObject("trending")?.optJSONArray("media")
-        ).filter(::hasValidImg)
-        val latestSchedules = data.optJSONObject("latestSchedules")?.optJSONArray("airingSchedules")
-        val latestList = buildList {
-            val seen = HashSet<String>()
-            if (latestSchedules != null) {
-                for (i in 0 until latestSchedules.length()) {
-                    val sched = latestSchedules.optJSONObject(i) ?: continue
+        fun parseSchedules(fieldObj: JSONObject?): List<AnimeItem> {
+            val arr = fieldObj?.optJSONArray("airingSchedules") ?: return emptyList()
+            return buildList {
+                val seen = HashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val sched = arr.optJSONObject(i) ?: continue
                     val mediaObj = sched.optJSONObject("media") ?: continue
                     if (hideAdult && mediaObj.optBoolean("isAdult", false)) continue
                     val parsed = AniListMapper.parseMediaSummary(mediaObj, trendingRank = i + 1)
@@ -239,6 +251,11 @@ class AniListGraphQlClient(
                 }
             }
         }
+
+        val trending = AniListMapper.parseJsonArrayOfMedia(
+            data.optJSONObject("trending")?.optJSONArray("media")
+        ).filter(::hasValidImg)
+        val latestList = parseSchedules(data.optJSONObject("latestSchedules"))
         val topTvSeries = AniListMapper.parseJsonArrayOfMedia(
             data.optJSONObject("topTvSeries")?.optJSONArray("media")
         ).filter(::hasValidImg)
@@ -260,6 +277,25 @@ class AniListGraphQlClient(
         val topAllTime = AniListMapper.parseJsonArrayOfMedia(
             data.optJSONObject("topAllTime")?.optJSONArray("media")
         ).filter(::hasValidImg)
+
+        val customSections = remoteConfig?.sections.orEmpty().mapNotNull { sec ->
+            val secObj = data.optJSONObject(sec.field) ?: return@mapNotNull null
+            val items = if (sec.isLatestSchedule || secObj.has("airingSchedules")) {
+                parseSchedules(secObj)
+            } else {
+                AniListMapper.parseJsonArrayOfMedia(secObj.optJSONArray("media"))
+                    .filter(::hasValidImg)
+            }
+            if (items.isEmpty()) null
+            else HomeSectionBlock(
+                id = sec.field,
+                title = sec.displayName,
+                items = items,
+                source = "anilist",
+                seeAllKey = sec.seeAllKey
+            )
+        }
+
         val genresArr = data.optJSONArray("GenreCollection")
         val rawServerGenres = buildList {
             if (genresArr != null) {
@@ -279,7 +315,10 @@ class AniListGraphQlClient(
         cachedGenres = genres
 
         val newReleases = latestList.ifEmpty { topAiring }
+            .ifEmpty { customSections.firstOrNull()?.items.orEmpty() }
         val heroSpotlight = newReleases
+            .ifEmpty { trending }
+            .ifEmpty { topTvSeries }
             .take(6)
             .map { item ->
                 val poster = item.posterKey.ifBlank { item.bannerKey }
@@ -299,7 +338,8 @@ class AniListGraphQlClient(
             topSpecials = topSpecials,
             genres = genres,
             serverTimestamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
-                .format(Date(now))
+                .format(Date(now)),
+            customSections = customSections
         )
         cachedHomeFeed = now to feed
         return feed

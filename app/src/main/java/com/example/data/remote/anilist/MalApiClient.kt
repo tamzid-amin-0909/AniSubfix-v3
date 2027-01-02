@@ -4,7 +4,10 @@ import com.example.data.model.AnimeDetail
 import com.example.data.model.AnimeItem
 import com.example.data.model.EpisodeItem
 import com.example.data.model.HomeFeedResponse
+import com.example.data.model.HomeSectionBlock
 import com.example.data.model.SortOption
+import com.example.data.remote.MalHomeConfig
+import com.example.data.remote.MalHomeSectionConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -68,11 +71,12 @@ class MalApiClient(
         hideAdult: Boolean = true,
         malAccessToken: String = "",
         forceRefresh: Boolean = false,
+        remoteConfig: MalHomeConfig? = null,
         onPartialUpdate: ((HomeFeedResponse) -> Unit)? = null
     ): HomeFeedResponse? = coroutineScope {
         val now = System.currentTimeMillis()
         val cacheKey = "${hideAdult}_${malAccessToken.isNotBlank()}"
-        if (!forceRefresh) {
+        if (!forceRefresh && remoteConfig == null) {
             homeCache[cacheKey]?.let { (ts, cached) ->
                 if (now - ts < LIST_CACHE_TTL_MS) return@coroutineScope cached
             }
@@ -80,9 +84,78 @@ class MalApiClient(
 
         val includeNsfw = true
         val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date(now))
-
         val (curYear, curSeason) = currentSeasonInfo(now)
         val curSeasonTitle = "${curSeason.replaceFirstChar { it.uppercase(Locale.US) }} $curYear"
+
+        if (remoteConfig != null && remoteConfig.sections.isNotEmpty()) {
+            val sectionJobs = remoteConfig.sections.map { sec ->
+                async {
+                    val res = fetchSectionFromConfig(
+                        section = sec,
+                        curYear = curYear,
+                        curSeason = curSeason,
+                        malAccessToken = malAccessToken,
+                        includeNsfw = includeNsfw
+                    )
+                    sec to res.items
+                }
+            }
+            val pairs = sectionJobs.map { it.await() }
+            val customSections = pairs.mapNotNull { (sec, items) ->
+                if (items.isEmpty()) null
+                else HomeSectionBlock(
+                    id = sec.id,
+                    title = sec.displayName,
+                    items = items,
+                    source = "mal",
+                    seeAllKey = sec.seeAllKey
+                )
+            }
+            if (customSections.isNotEmpty()) {
+                fun byIdOrTitle(vararg keys: String): List<AnimeItem> =
+                    customSections.firstOrNull { block ->
+                        keys.any { k ->
+                            block.id.equals(k, ignoreCase = true) ||
+                                block.title.equals(k, ignoreCase = true)
+                        }
+                    }?.items.orEmpty()
+
+                val tvItems = byIdOrTitle("topTvSeries", "tv", "Top TV Series")
+                val seasonalItems = byIdOrTitle("seasonalAnime", "seasonal", "New Releases")
+                val airingItems = byIdOrTitle("topAiring", "airing", "Top Hits Anime")
+                val favItems = byIdOrTitle("trending", "favorite", "bypopularity", "Most Favorite")
+                val allItems = byIdOrTitle("topAllTime", "all", "Top All-Time")
+                val movieItems = byIdOrTitle("popularMovies", "movie", "Top Movies")
+                val ovaItems = byIdOrTitle("topOva", "ova", "Top OVA")
+                val specialItems = byIdOrTitle("topSpecials", "special", "Top Specials")
+                val suggestionItems = byIdOrTitle("malSuggestions", "suggestions", "Suggested For You")
+                val releaseItems = seasonalItems.ifEmpty { airingItems }.ifEmpty { tvItems }
+                    .ifEmpty { customSections.first().items }
+                val heroItems = releaseItems.ifEmpty { favItems }.ifEmpty { tvItems }.take(6)
+
+                val remoteFeed = HomeFeedResponse(
+                    spotlight = heroItems,
+                    trending = favItems,
+                    latestEpisodes = releaseItems,
+                    topAiring = airingItems,
+                    popularMovies = movieItems,
+                    top100Mal = allItems,
+                    topTvSeries = tvItems,
+                    seasonalAnime = seasonalItems,
+                    seasonalTitle = curSeasonTitle,
+                    topUpcoming = emptyList(),
+                    topOva = ovaItems,
+                    topSpecials = specialItems,
+                    personalizedSuggestions = suggestionItems,
+                    genres = AniListMapper.DEFAULT_ANILIST_GENRES,
+                    serverTimestamp = nowIso,
+                    customSections = customSections
+                )
+                homeCache[cacheKey] = System.currentTimeMillis() to remoteFeed
+                onPartialUpdate?.invoke(remoteFeed)
+                return@coroutineScope remoteFeed
+            }
+        }
 
         // Eager phase: Hero (from New Releases) + Top TV Series + Current Season Releases + Most Favorite + Top Hits Anime
         val tvDeferred = async { fetchRanking("tv", page = 1, limit = 18, includeNsfw = includeNsfw) }
@@ -160,6 +233,34 @@ class MalApiClient(
         homeCache[cacheKey] = System.currentTimeMillis() to finalFeed
         onPartialUpdate?.invoke(finalFeed)
         finalFeed
+    }
+
+    private suspend fun fetchSectionFromConfig(
+        section: MalHomeSectionConfig,
+        curYear: Int,
+        curSeason: String,
+        malAccessToken: String,
+        includeNsfw: Boolean
+    ): MalPagedResult {
+        if (section.requiresAuth && malAccessToken.isBlank()) {
+            return MalPagedResult(emptyList(), 1, false, 0, succeeded = true)
+        }
+        val cleanUrl = section.url.trim()
+            .replace("{year}", curYear.toString())
+            .replace("{season}", curSeason)
+        if (cleanUrl.startsWith(BASE_URL, ignoreCase = true)) {
+            val bearer = if (section.requiresAuth) malAccessToken.trim().removePrefix("Bearer ").trim() else null
+            val root = executeJson(cleanUrl, bearerToken = bearer)
+            if (root != null) {
+                return parseListResponse(root, requestedPage = 1, rankOffset = 0, pageSize = section.limit)
+            }
+        }
+        return when {
+            section.requiresAuth -> fetchPersonalizedSuggestions(malAccessToken, page = 1, limit = section.limit, includeNsfw = includeNsfw)
+            section.isSeasonal -> fetchSeasonal(year = curYear, season = curSeason, page = 1, limit = section.limit, includeNsfw = includeNsfw)
+            section.rankingType.isNotBlank() -> fetchRanking(section.rankingType, page = 1, limit = section.limit, includeNsfw = includeNsfw)
+            else -> MalPagedResult(emptyList(), 1, false, 0, succeeded = false)
+        }
     }
 
     suspend fun fetchRanking(

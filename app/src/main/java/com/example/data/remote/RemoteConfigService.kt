@@ -11,10 +11,27 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 object AniLabLinks {
-    const val WEBSITE_URL = "https://anilab-server.pages.dev/"
+    const val WEBSITE_URL = "https://anilabpro.pages.dev/"
     const val UPDATER_URL = "https://anilab-server.pages.dev/updater.json"
     const val ANNOUNCEMENT_URL = "https://anilab-server.pages.dev/anouncement.json"
+    const val ANILIST_CONFIG_URL = "https://anilab-server.pages.dev/anilist.json"
+    const val MAL_CONFIG_URL = "https://anilab-server.pages.dev/mal.json"
     const val TELEGRAM_URL = "https://t.me/AnilabPro"
+}
+
+enum class HomeMixedOrder(val wireValue: String) {
+    NORMAL("normal"),
+    ANILIST("anilist"),
+    MAL("mal");
+
+    companion object {
+        fun parse(raw: String?): HomeMixedOrder = when (raw?.trim()?.lowercase()) {
+            "anilist", "anilist_first", "anilistfirst" -> ANILIST
+            "mal", "myanimelist", "mal_first", "malfirst" -> MAL
+            "normal", "anilab", "mixed", "interleaved" -> NORMAL
+            else -> NORMAL
+        }
+    }
 }
 
 @JsonClass(generateAdapter = true)
@@ -34,12 +51,26 @@ data class UpdaterConfigResponse(
     val isGifAllow: Boolean? = null,
     @Json(name = "ShowBranding") val showBrandingUpper: Boolean? = null,
     val showBranding: Boolean? = null,
+    val mixedHomeOrder: String? = null,
+    val homeMixedMode: String? = null,
+    val mixedOrder: String? = null,
+    val anilistConfigUrl: String? = null,
+    val malConfigUrl: String? = null,
     val android: UpdaterAndroidConfig? = null
 ) {
     fun hasValidSchema(): Boolean = isTest != null && openForAll != null
 
     /** Defaults strictly to false when missing, null, or false. */
     fun isShowBrandingEnabled(): Boolean = (showBrandingUpper ?: showBranding) == true
+
+    /**
+     * Controls how Mixed Home sections order AniList vs MyAnimeList cards:
+     * "normal" / "anilab" -> interleaved,
+     * "anilist" -> AniList first half, MAL second half,
+     * "mal" -> MAL first half, AniList second half.
+     */
+    fun parsedMixedHomeOrder(): HomeMixedOrder =
+        HomeMixedOrder.parse(mixedHomeOrder ?: homeMixedMode ?: mixedOrder)
 
     fun parsedRemoteMoreLikeThisLayout(): com.example.data.local.RelatedLayoutMode? =
         when (morelikethis?.trim()) {
@@ -197,6 +228,26 @@ class RemoteConfigService(
                 } else {
                     null
                 }
+            }
+        }.getOrNull()
+    }
+
+    suspend fun fetchRawJson(url: String): String? = withContext(Dispatchers.IO) {
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("https://", ignoreCase = true) &&
+            !cleanUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            return@withContext null
+        }
+        runCatching {
+            val request = Request.Builder()
+                .url(cleanUrl)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Accept", "application/json")
+                .build()
+            configClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                response.body?.string()?.takeIf { it.isNotBlank() }
             }
         }.getOrNull()
     }

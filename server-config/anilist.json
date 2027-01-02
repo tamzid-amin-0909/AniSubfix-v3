@@ -1,0 +1,51 @@
+{
+  "query": "query { trending: Page(page: 1, perPage: 20) { media(type: ANIME, sort: [TRENDING_DESC]{adultArg}) { id idMal type title { romaji english native userPreferred } coverImage { large extraLarge color } bannerImage trailer { thumbnail } format season seasonYear episodes duration status averageScore popularity isAdult countryOfOrigin genres studios(isMain: true) { nodes { id name isAnimationStudio } } nextAiringEpisode { episode airingAt timeUntilAiring } startDate { year month day } } } latestSchedules: Page(page: 1, perPage: 36) { airingSchedules(airingAt_greater: {weekAgoSec}, airingAt_lesser: {nowSec}, sort: [TIME_DESC]) { episode airingAt media { id idMal type title { romaji english native userPreferred } coverImage { large extraLarge color } bannerImage trailer { thumbnail } format season seasonYear episodes duration status averageScore popularity isAdult countryOfOrigin genres studios(isMain: true) { nodes { id name isAnimationStudio } } nextAiringEpisode { episode airingAt timeUntilAiring } startDate { year month day } } } } topTvSeries: Page(page: 1, perPage: 20) { media(type: ANIME, format: TV, sort: [SCORE_DESC, POPULARITY_DESC]{adultArg}) { id idMal type title { romaji english native userPreferred } coverImage { large extraLarge color } bannerImage trailer { thumbnail } format season seasonYear episodes duration status averageScore popularity isAdult countryOfOrigin genres studios(isMain: true) { nodes { id name isAnimationStudio } } nextAiringEpisode { episode airingAt timeUntilAiring } startDate { year month day } } } topAiring: Page(page: 1, perPage: 20) { media(type: ANIME, status: RELEASING, sort: [POPULARITY_DESC]{adultArg}) { id idMal type title { romaji english native userPreferred } coverImage { large extraLarge color } bannerImage trailer { thumbnail } format season seasonYear episodes duration status averageScore popularity isAdult countryOfOrigin genres studios(isMain: true) { nodes { id name isAnimationStudio } } nextAiringEpisode { episode airingAt timeUntilAiring } startDate { year month day } } } popularMovies: Page(page: 1, perPage: 20) { media(type: ANIME, format: MOVIE, sort: [POPULARITY_DESC]{adultArg}) { id idMal type title { romaji english native userPreferred } coverImage { large extraLarge color } bannerImage trailer { thumbnail } format season seasonYear episodes duration status averageScore popularity isAdult countryOfOrigin genres studios(isMain: true) { nodes { id name isAnimationStudio } } nextAiringEpisode { episode airingAt timeUntilAiring } startDate { year month day } } } topUpcoming: Page(page: 1, perPage: 18) { media(type: ANIME, status: NOT_YET_RELEASED, sort: [POPULARITY_DESC]{adultArg}) { id idMal type title { romaji english native userPreferred } coverImage { large extraLarge color } bannerImage trailer { thumbnail } format season seasonYear episodes duration status averageScore popularity isAdult countryOfOrigin genres studios(isMain: true) { nodes { id name isAnimationStudio } } nextAiringEpisode { episode airingAt timeUntilAiring } startDate { year month day } } } topOva: Page(page: 1, perPage: 18) { media(type: ANIME, format: OVA, sort: [POPULARITY_DESC]{adultArg}) { id idMal type title { romaji english native userPreferred } coverImage { large extraLarge color } bannerImage trailer { thumbnail } format season seasonYear episodes duration status averageScore popularity isAdult countryOfOrigin genres studios(isMain: true) { nodes { id name isAnimationStudio } } nextAiringEpisode { episode airingAt timeUntilAiring } startDate { year month day } } } topSpecials: Page(page: 1, perPage: 18) { media(type: ANIME, format: SPECIAL, sort: [POPULARITY_DESC]{adultArg}) { id idMal type title { romaji english native userPreferred } coverImage { large extraLarge color } bannerImage trailer { thumbnail } format season seasonYear episodes duration status averageScore popularity isAdult countryOfOrigin genres studios(isMain: true) { nodes { id name isAnimationStudio } } nextAiringEpisode { episode airingAt timeUntilAiring } startDate { year month day } } } topAllTime: Page(page: 1, perPage: 25) { media(type: ANIME, sort: [SCORE_DESC, POPULARITY_DESC]{adultArg}) { id idMal type title { romaji english native userPreferred } coverImage { large extraLarge color } bannerImage trailer { thumbnail } format season seasonYear episodes duration status averageScore popularity isAdult countryOfOrigin genres studios(isMain: true) { nodes { id name isAnimationStudio } } nextAiringEpisode { episode airingAt timeUntilAiring } startDate { year month day } } } GenreCollection }",
+  "sections": [
+    {
+      "field": "topTvSeries",
+      "displayName": "Top TV Series",
+      "seeAllKey": "top_tv"
+    },
+    {
+      "field": "latestSchedules",
+      "displayName": "New Releases",
+      "seeAllKey": "latest",
+      "isLatestSchedule": true
+    },
+    {
+      "field": "trending",
+      "displayName": "Most Favorite",
+      "seeAllKey": "most_favorite"
+    },
+    {
+      "field": "topAiring",
+      "displayName": "Top Hits Anime",
+      "seeAllKey": "top_hits"
+    },
+    {
+      "field": "topAllTime",
+      "displayName": "Top All-Time",
+      "seeAllKey": "top_all_time"
+    },
+    {
+      "field": "topUpcoming",
+      "displayName": "Top Upcoming",
+      "seeAllKey": "top_upcoming"
+    },
+    {
+      "field": "popularMovies",
+      "displayName": "Top Movies",
+      "seeAllKey": "movies"
+    },
+    {
+      "field": "topOva",
+      "displayName": "Top OVA",
+      "seeAllKey": "top_ova"
+    },
+    {
+      "field": "topSpecials",
+      "displayName": "Top Specials",
+      "seeAllKey": "top_specials"
+    }
+  ]
+}

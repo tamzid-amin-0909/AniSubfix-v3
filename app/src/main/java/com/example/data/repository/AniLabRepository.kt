@@ -32,7 +32,10 @@ import com.example.data.model.StreamServer
 import com.example.data.model.SubtitleTrack
 import com.example.data.model.VideoQuality
 import com.example.data.model.WatchlistStatus
+import com.example.data.download.GalleryExportResult
+import com.example.data.download.GalleryVideoExporter
 import com.example.data.download.SubtitleDownloadTarget
+import com.example.data.model.HomeSectionBlock
 import com.example.data.player.StreamPlaylistParser
 import com.example.data.player.SubtitleValidator
 import com.example.data.player.VttSubtitleParser
@@ -41,10 +44,13 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.last
 import com.example.BuildConfig
 import com.example.data.remote.AnnouncementPayload
+import com.example.data.remote.HomeMixedOrder
 import com.example.data.remote.NetworkModule
 import com.example.data.remote.NetworkTimeZoneResolver
 import com.example.data.remote.RemoteConfigService
 import com.example.data.remote.RemoteGateResult
+import com.example.data.remote.RemoteHomeConfigParser
+import com.example.data.remote.RemoteHomeConfigRepository
 import com.example.data.remote.UpdaterConfigResponse
 import com.example.data.remote.anilist.AniListGraphQlClient
 import com.example.data.remote.anilist.AniListMapper
@@ -103,9 +109,12 @@ class AniLabRepository(context: Context) {
     private val api = networkModule.apiService
     private val testApiDataSource = AnifamTestApiDataSource(appContext, networkModule.moshi)
     private val remoteConfigService = RemoteConfigService(networkModule.mediaOkHttpClient, networkModule.moshi)
+    private val remoteHomeConfigRepo = RemoteHomeConfigRepository(remoteConfigService)
     private val dao = AniLabDatabase.getInstance(appContext).aniLabDao()
     private val prefsRepo = UserPreferencesRepository(appContext)
     private val hlsDownloader = HlsEpisodeDownloader(appContext, networkModule.mediaOkHttpClient)
+    private val galleryVideoExporter = GalleryVideoExporter(appContext)
+    private val titleLogoUrlCache = ConcurrentHashMap<String, String>()
 
     private val aniZipClient = AniZipEpisodeClient(networkModule.mediaOkHttpClient)
     private val malApiClient = MalApiClient(networkModule.mediaOkHttpClient)
@@ -212,6 +221,9 @@ class AniLabRepository(context: Context) {
     val isGifAllow: StateFlow<Boolean> = _isGifAllow.asStateFlow()
     private val _showBranding = MutableStateFlow(false)
     val showBranding: StateFlow<Boolean> = _showBranding.asStateFlow()
+    @Volatile private var currentHomeMixedOrder: HomeMixedOrder = HomeMixedOrder.NORMAL
+    @Volatile private var remoteAniListConfigUrl: String? = null
+    @Volatile private var remoteMalConfigUrl: String? = null
 
     val commentsBackendClient = com.example.data.remote.comments.CommentsBackendClient()
 
@@ -265,6 +277,7 @@ class AniLabRepository(context: Context) {
         feed.topOva.forEach(AniListMapper::cacheSummaryIfAbsent)
         feed.topSpecials.forEach(AniListMapper::cacheSummaryIfAbsent)
         feed.personalizedSuggestions.forEach(AniListMapper::cacheSummaryIfAbsent)
+        feed.customSections.forEach { it.items.forEach(AniListMapper::cacheSummaryIfAbsent) }
     }
 
     private fun isSubstantialHomeFeed(feed: HomeFeedResponse?): Boolean {
@@ -274,7 +287,8 @@ class AniLabRepository(context: Context) {
             feed.latestEpisodes.isNotEmpty() ||
             feed.topTvSeries.isNotEmpty() ||
             feed.seasonalAnime.isNotEmpty() ||
-            feed.popularMovies.isNotEmpty()
+            feed.popularMovies.isNotEmpty() ||
+            feed.customSections.any { it.items.isNotEmpty() }
     }
 
     private fun mergePreservingMissingSections(
@@ -296,6 +310,7 @@ class AniLabRepository(context: Context) {
             topOva = fresh.topOva.ifEmpty { previous.topOva },
             topSpecials = fresh.topSpecials.ifEmpty { previous.topSpecials },
             personalizedSuggestions = fresh.personalizedSuggestions.ifEmpty { previous.personalizedSuggestions },
+            customSections = fresh.customSections.ifEmpty { previous.customSections },
             genres = fresh.genres.ifEmpty { previous.genres },
             serverTimestamp = fresh.serverTimestamp.ifBlank { previous.serverTimestamp }
         )
@@ -319,7 +334,9 @@ class AniLabRepository(context: Context) {
             listSignature(old.topUpcoming) != listSignature(fresh.topUpcoming) ||
             listSignature(old.topOva) != listSignature(fresh.topOva) ||
             listSignature(old.topSpecials) != listSignature(fresh.topSpecials) ||
-            listSignature(old.personalizedSuggestions) != listSignature(fresh.personalizedSuggestions)
+            listSignature(old.personalizedSuggestions) != listSignature(fresh.personalizedSuggestions) ||
+            old.customSections.map { it.title to listSignature(it.items) } !=
+            fresh.customSections.map { it.title to listSignature(it.items) }
     }
 
     private suspend fun hydrateMixedSourceSnapshotsFromRoom() {
@@ -736,6 +753,13 @@ class AniLabRepository(context: Context) {
                 }
                 _isGifAllow.value = cfg.isGifAllow ?: true
                 _showBranding.value = cfg.isShowBrandingEnabled()
+                val nextOrder = cfg.parsedMixedHomeOrder()
+                if (currentHomeMixedOrder != nextOrder) {
+                    currentHomeMixedOrder = nextOrder
+                    cachedNormalHomeFeed = null
+                }
+                remoteAniListConfigUrl = cfg.anilistConfigUrl
+                remoteMalConfigUrl = cfg.malConfigUrl
             }
             is RemoteGateResult.Blocked -> {
                 cachedNormalHomeFeed = null
@@ -865,19 +889,33 @@ class AniLabRepository(context: Context) {
             val cachedMixed = existingCachedFeed
                 ?: lastCachedBySource[CatalogSource.MIXED]
                 ?: cachedNormalHomeFeed
+            val order = currentHomeMixedOrder
 
             return kotlinx.coroutines.coroutineScope {
+                val aniCfgDeferred = async {
+                    remoteHomeConfigRepo.fetchAniListConfig(overrideUrl = remoteAniListConfigUrl)
+                }
+                val malCfgDeferred = async {
+                    remoteHomeConfigRepo.fetchMalConfig(overrideUrl = remoteMalConfigUrl)
+                }
+                val aniCfg = aniCfgDeferred.await()
+                val malCfg = malCfgDeferred.await()
+
                 val malDeferred = async {
                     runCatching {
                         malApiClient.fetchHomeFeed(
                             hideAdult = hideAdult,
-                            malAccessToken = malAccessToken
+                            malAccessToken = malAccessToken,
+                            remoteConfig = malCfg
                         )
                     }.getOrNull()?.takeIf(::isSubstantialHomeFeed)
                 }
                 val aniDeferred = async {
                     runCatching {
-                        aniListClient.fetchHomeFeed(hideAdult = hideAdult)
+                        aniListClient.fetchHomeFeed(
+                            hideAdult = hideAdult,
+                            remoteConfig = aniCfg
+                        )
                     }.getOrNull()?.takeIf(::isSubstantialHomeFeed)
                 }
 
@@ -914,12 +952,12 @@ class AniLabRepository(context: Context) {
                 // If both sources are temporarily unavailable, preserve whatever Mixed feed we already have.
                 if (malToMerge == null && aniToMerge == null) {
                     if (cachedMixed != null) return@coroutineScope cachedMixed
-                    return@coroutineScope aniListClient.fetchHomeFeed(hideAdult = hideAdult)
+                    return@coroutineScope aniListClient.fetchHomeFeed(hideAdult = hideAdult, remoteConfig = aniCfg)
                 }
 
                 // If one source has no snapshot at all yet, don't clobber an existing richer Mixed cache.
                 if ((malToMerge == null || aniToMerge == null) && cachedMixed != null) {
-                    val singleFallback = mergeMixedHomeFeeds(malToMerge, aniToMerge)
+                    val singleFallback = mergeMixedHomeFeeds(malToMerge, aniToMerge, order)
                     if (singleFallback == null || cachedMixed.spotlight.size > singleFallback.spotlight.size ||
                         cachedMixed.trending.size > singleFallback.trending.size
                     ) {
@@ -927,20 +965,22 @@ class AniLabRepository(context: Context) {
                     }
                 }
 
-                val merged = mergeMixedHomeFeeds(malToMerge, aniToMerge)
+                val merged = mergeMixedHomeFeeds(malToMerge, aniToMerge, order)
                 if (merged != null && isSubstantialHomeFeed(merged)) {
                     return@coroutineScope merged
                 }
-                cachedMixed ?: latestMal ?: latestAni ?: aniListClient.fetchHomeFeed(hideAdult = hideAdult)
+                cachedMixed ?: latestMal ?: latestAni ?: aniListClient.fetchHomeFeed(hideAdult = hideAdult, remoteConfig = aniCfg)
             }
         }
 
         if (catalogSource == CatalogSource.MAL) {
             val existingMal = existingCachedFeed ?: lastCachedBySource[CatalogSource.MAL]
+            val malCfg = remoteHomeConfigRepo.fetchMalConfig(overrideUrl = remoteMalConfigUrl)
             val malFeed = runCatching {
                 malApiClient.fetchHomeFeed(
                     hideAdult = hideAdult,
-                    malAccessToken = malAccessToken
+                    malAccessToken = malAccessToken,
+                    remoteConfig = malCfg
                 ) { partial ->
                     if (existingMal == null && isLiveNormalMode()) {
                         val filtered = filterHomeFeedImages(partial)
@@ -955,7 +995,8 @@ class AniLabRepository(context: Context) {
             if (existingMal != null) return existingMal
         }
 
-        val baseFeed = aniListClient.fetchHomeFeed(hideAdult = hideAdult)
+        val aniCfg = remoteHomeConfigRepo.fetchAniListConfig(overrideUrl = remoteAniListConfigUrl)
+        val baseFeed = aniListClient.fetchHomeFeed(hideAdult = hideAdult, remoteConfig = aniCfg)
         val cachedTop100 = (existingCachedFeed ?: lastCachedBySource[catalogSource] ?: cachedNormalHomeFeed)?.top100Mal.orEmpty()
         val initialFeed = if (baseFeed.top100Mal.isEmpty() && cachedTop100.isNotEmpty()) {
             baseFeed.copy(top100Mal = cachedTop100)
@@ -1002,30 +1043,89 @@ class AniLabRepository(context: Context) {
             (poster.startsWith("http", ignoreCase = true) || poster.startsWith("/") || poster.startsWith("img_"))
     }
 
-    private fun mergeAnimeLists(first: List<AnimeItem>, second: List<AnimeItem>): List<AnimeItem> {
-        val cleanFirst = first.filter(::hasValidHomeImage)
-        val cleanSecond = second.filter(::hasValidHomeImage)
-        if (cleanFirst.isEmpty()) return cleanSecond
-        if (cleanSecond.isEmpty()) return cleanFirst
-        val out = ArrayList<AnimeItem>(cleanFirst.size + cleanSecond.size)
-        val seenKeys = HashSet<String>(cleanFirst.size + cleanSecond.size)
+    private fun mergeAnimeLists(
+        aniItems: List<AnimeItem>,
+        malItems: List<AnimeItem>,
+        order: HomeMixedOrder = currentHomeMixedOrder
+    ): List<AnimeItem> {
+        val cleanAni = aniItems.filter(::hasValidHomeImage)
+        val cleanMal = malItems.filter(::hasValidHomeImage)
+        if (cleanAni.isEmpty()) return cleanMal
+        if (cleanMal.isEmpty()) return cleanAni
+        val out = ArrayList<AnimeItem>(cleanAni.size + cleanMal.size)
+        val seenKeys = HashSet<String>(cleanAni.size + cleanMal.size)
         fun uniqueKey(item: AnimeItem): String {
             val malId = item.malId
             if (malId != null && malId > 0) return "mal:$malId"
             return "t:${item.title.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")}"
         }
-        val maxLen = maxOf(cleanFirst.size, cleanSecond.size)
-        for (i in 0 until maxLen) {
-            if (i < cleanFirst.size) {
-                val item = cleanFirst[i]
-                if (seenKeys.add(uniqueKey(item))) out.add(item)
+        when (order) {
+            HomeMixedOrder.ANILIST -> {
+                cleanAni.forEach { if (seenKeys.add(uniqueKey(it))) out.add(it) }
+                cleanMal.forEach { if (seenKeys.add(uniqueKey(it))) out.add(it) }
             }
-            if (i < cleanSecond.size) {
-                val item = cleanSecond[i]
-                if (seenKeys.add(uniqueKey(item))) out.add(item)
+            HomeMixedOrder.MAL -> {
+                cleanMal.forEach { if (seenKeys.add(uniqueKey(it))) out.add(it) }
+                cleanAni.forEach { if (seenKeys.add(uniqueKey(it))) out.add(it) }
+            }
+            HomeMixedOrder.NORMAL -> {
+                val maxLen = maxOf(cleanAni.size, cleanMal.size)
+                for (i in 0 until maxLen) {
+                    if (i < cleanAni.size) {
+                        val item = cleanAni[i]
+                        if (seenKeys.add(uniqueKey(item))) out.add(item)
+                    }
+                    if (i < cleanMal.size) {
+                        val item = cleanMal[i]
+                        if (seenKeys.add(uniqueKey(item))) out.add(item)
+                    }
+                }
             }
         }
         return out
+    }
+
+    private fun mergeCustomSections(
+        aniSections: List<HomeSectionBlock>,
+        malSections: List<HomeSectionBlock>,
+        order: HomeMixedOrder
+    ): List<HomeSectionBlock> {
+        if (aniSections.isEmpty() && malSections.isEmpty()) return emptyList()
+        val malByKey = LinkedHashMap<String, HomeSectionBlock>()
+        malSections.forEach { sec ->
+            malByKey[RemoteHomeConfigParser.normalizeSectionMatchKey(sec.title)] = sec
+        }
+        val merged = mutableListOf<HomeSectionBlock>()
+        val consumedMalKeys = HashSet<String>()
+
+        aniSections.forEach { aniSec ->
+            val key = RemoteHomeConfigParser.normalizeSectionMatchKey(aniSec.title)
+            val malMatch = malByKey[key]
+            if (malMatch != null) {
+                consumedMalKeys.add(key)
+                val combined = mergeAnimeLists(aniSec.items, malMatch.items, order)
+                if (combined.isNotEmpty()) {
+                    merged += HomeSectionBlock(
+                        id = "${aniSec.id}_${malMatch.id}",
+                        title = aniSec.title,
+                        items = combined,
+                        source = "mixed",
+                        seeAllKey = aniSec.seeAllKey.ifBlank { malMatch.seeAllKey }
+                    )
+                }
+            } else {
+                val clean = aniSec.items.filter(::hasValidHomeImage)
+                if (clean.isNotEmpty()) merged += aniSec.copy(items = clean)
+            }
+        }
+        malSections.forEach { malSec ->
+            val key = RemoteHomeConfigParser.normalizeSectionMatchKey(malSec.title)
+            if (key !in consumedMalKeys) {
+                val clean = malSec.items.filter(::hasValidHomeImage)
+                if (clean.isNotEmpty()) merged += malSec.copy(items = clean)
+            }
+        }
+        return merged
     }
 
     private fun filterHomeFeedImages(feed: HomeFeedResponse): HomeFeedResponse = feed.copy(
@@ -1040,7 +1140,11 @@ class AniLabRepository(context: Context) {
         topUpcoming = feed.topUpcoming.filter(::hasValidHomeImage),
         topOva = feed.topOva.filter(::hasValidHomeImage),
         topSpecials = feed.topSpecials.filter(::hasValidHomeImage),
-        personalizedSuggestions = feed.personalizedSuggestions.filter(::hasValidHomeImage)
+        personalizedSuggestions = feed.personalizedSuggestions.filter(::hasValidHomeImage),
+        customSections = feed.customSections.mapNotNull { section ->
+            val filtered = section.items.filter(::hasValidHomeImage)
+            if (filtered.isEmpty()) null else section.copy(items = filtered)
+        }
     )
 
     private fun hasRemoteHomeImage(item: AnimeItem): Boolean {
@@ -1050,7 +1154,11 @@ class AniLabRepository(context: Context) {
             poster.startsWith("https://", ignoreCase = true)
     }
 
-    private fun mergeMixedHomeFeeds(mal: HomeFeedResponse?, ani: HomeFeedResponse?): HomeFeedResponse? {
+    private fun mergeMixedHomeFeeds(
+        mal: HomeFeedResponse?,
+        ani: HomeFeedResponse?,
+        order: HomeMixedOrder = currentHomeMixedOrder
+    ): HomeFeedResponse? {
         if (mal == null && ani == null) return null
         if (mal == null) return filterHomeFeedImages(ani!!)
         if (ani == null) return filterHomeFeedImages(mal)
@@ -1066,7 +1174,11 @@ class AniLabRepository(context: Context) {
             topUpcoming = mal.topUpcoming.filter(::hasRemoteHomeImage),
             topOva = mal.topOva.filter(::hasRemoteHomeImage),
             topSpecials = mal.topSpecials.filter(::hasRemoteHomeImage),
-            personalizedSuggestions = mal.personalizedSuggestions.filter(::hasRemoteHomeImage)
+            personalizedSuggestions = mal.personalizedSuggestions.filter(::hasRemoteHomeImage),
+            customSections = mal.customSections.mapNotNull { section ->
+                val filtered = section.items.filter(::hasRemoteHomeImage)
+                if (filtered.isEmpty()) null else section.copy(items = filtered)
+            }
         )
         val cleanAni = ani.copy(
             spotlight = ani.spotlight.filter { hasRemoteHomeImage(it) || it.bannerKey.startsWith("http", ignoreCase = true) },
@@ -1080,23 +1192,28 @@ class AniLabRepository(context: Context) {
             topUpcoming = ani.topUpcoming.filter(::hasRemoteHomeImage),
             topOva = ani.topOva.filter(::hasRemoteHomeImage),
             topSpecials = ani.topSpecials.filter(::hasRemoteHomeImage),
-            personalizedSuggestions = ani.personalizedSuggestions.filter(::hasRemoteHomeImage)
+            personalizedSuggestions = ani.personalizedSuggestions.filter(::hasRemoteHomeImage),
+            customSections = ani.customSections.mapNotNull { section ->
+                val filtered = section.items.filter(::hasRemoteHomeImage)
+                if (filtered.isEmpty()) null else section.copy(items = filtered)
+            }
         )
         val genres = com.example.data.remote.anilist.AniListMapper.dedupeGenres(cleanMal.genres + cleanAni.genres)
         return HomeFeedResponse(
-            spotlight = mergeAnimeLists(cleanAni.spotlight, cleanMal.spotlight).take(12),
-            trending = mergeAnimeLists(cleanAni.trending, cleanMal.trending),
-            latestEpisodes = mergeAnimeLists(cleanAni.latestEpisodes, cleanMal.latestEpisodes),
-            topAiring = mergeAnimeLists(cleanAni.topAiring, cleanMal.topAiring),
-            popularMovies = mergeAnimeLists(cleanMal.popularMovies, cleanAni.popularMovies),
-            top100Mal = mergeAnimeLists(cleanMal.top100Mal, cleanAni.top100Mal),
-            topTvSeries = mergeAnimeLists(cleanAni.topTvSeries, cleanMal.topTvSeries),
-            seasonalAnime = mergeAnimeLists(cleanAni.seasonalAnime, cleanMal.seasonalAnime),
+            spotlight = mergeAnimeLists(cleanAni.spotlight, cleanMal.spotlight, order).take(12),
+            trending = mergeAnimeLists(cleanAni.trending, cleanMal.trending, order),
+            latestEpisodes = mergeAnimeLists(cleanAni.latestEpisodes, cleanMal.latestEpisodes, order),
+            topAiring = mergeAnimeLists(cleanAni.topAiring, cleanMal.topAiring, order),
+            popularMovies = mergeAnimeLists(cleanAni.popularMovies, cleanMal.popularMovies, order),
+            top100Mal = mergeAnimeLists(cleanAni.top100Mal, cleanMal.top100Mal, order),
+            topTvSeries = mergeAnimeLists(cleanAni.topTvSeries, cleanMal.topTvSeries, order),
+            seasonalAnime = mergeAnimeLists(cleanAni.seasonalAnime, cleanMal.seasonalAnime, order),
             seasonalTitle = cleanAni.seasonalTitle.ifBlank { cleanMal.seasonalTitle },
-            topUpcoming = mergeAnimeLists(cleanAni.topUpcoming, cleanMal.topUpcoming),
-            topOva = mergeAnimeLists(cleanMal.topOva, cleanAni.topOva),
-            topSpecials = mergeAnimeLists(cleanMal.topSpecials, cleanAni.topSpecials),
-            personalizedSuggestions = mergeAnimeLists(cleanMal.personalizedSuggestions, cleanAni.personalizedSuggestions),
+            topUpcoming = mergeAnimeLists(cleanAni.topUpcoming, cleanMal.topUpcoming, order),
+            topOva = mergeAnimeLists(cleanAni.topOva, cleanMal.topOva, order),
+            topSpecials = mergeAnimeLists(cleanAni.topSpecials, cleanMal.topSpecials, order),
+            personalizedSuggestions = mergeAnimeLists(cleanAni.personalizedSuggestions, cleanMal.personalizedSuggestions, order),
+            customSections = mergeCustomSections(cleanAni.customSections, cleanMal.customSections, order),
             genres = genres,
             serverTimestamp = cleanAni.serverTimestamp.ifBlank { cleanMal.serverTimestamp }
         )
@@ -2794,6 +2911,38 @@ class AniLabRepository(context: Context) {
                             errorMessage = null
                         )
                     )
+                    val saveToGallery = runCatching {
+                        prefsRepo.preferencesFlow.first().saveToGalleryEnabled
+                    }.getOrDefault(false)
+                    if (saveToGallery) {
+                        val exportedEntity = currentEntity
+                        downloadScope.launch {
+                            val res = galleryVideoExporter.exportEpisodeToGallery(
+                                animeTitle = exportedEntity.animeTitle,
+                                episodeNumber = exportedEntity.episodeNumber,
+                                localMediaPath = artifact.localMediaUri,
+                                localSubtitlePath = artifact.localSubtitleUri
+                            )
+                            when (res) {
+                                is GalleryExportResult.Success -> {
+                                    val extra = buildList {
+                                        if (res.includedIntroBumper) add("with AniLab intro")
+                                        if (res.exportedSubtitleName != null) add("+ .srt")
+                                    }.joinToString(" ")
+                                    emitDownloadToast(
+                                        title = "Saved to Gallery",
+                                        subtitle = "Movies/AniLab/${res.displayName}${if (extra.isNotBlank()) " ($extra)" else ""}"
+                                    )
+                                }
+                                is GalleryExportResult.Skipped -> {
+                                    emitDownloadToast(
+                                        title = "Gallery export skipped",
+                                        subtitle = res.reason
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             } catch (ce: CancellationException) {
                 val latest = dao.getDownloadById(currentEntity.id)
@@ -2820,11 +2969,30 @@ class AniLabRepository(context: Context) {
     }
 
     private suspend fun resolveDownloadSource(entity: DownloadEntity): DownloadEntity {
-        val stream = fetchRemoteEpisodeStream(entity.animeId, entity.episodeNumber)
-        val collectedSubs = ArrayList<SubtitleTrack>(stream.subtitles.size + 8)
+        val wantDub = entity.audioType.equals("Dub", ignoreCase = true) ||
+            entity.audioType.contains("dub", ignoreCase = true) ||
+            entity.audioType.contains("english", ignoreCase = true)
+        val desiredAudioType = if (wantDub) "Dub" else "Sub"
+
+        val sessionKey = "${entity.animeId}:${entity.episodeNumber}"
+        val cachedProbe = downloadProbeSessions[sessionKey]?.takeIf {
+            System.currentTimeMillis() - it.timestampMs < 10 * 60_000L
+        }
+
+        val progressiveUpdates = Channel<EpisodeStreamResponse>(Channel.UNLIMITED)
+        val stream = fetchRemoteEpisodeStream(
+            animeId = entity.animeId,
+            episodeNumber = entity.episodeNumber,
+            onProgressiveUpdate = { partial -> progressiveUpdates.trySend(partial) }
+        )
+        val collectedSubs = ArrayList<SubtitleTrack>(stream.subtitles.size + (cachedProbe?.subtitles?.size ?: 0) + 8)
+        cachedProbe?.subtitles?.let { collectedSubs += it }
         collectedSubs += stream.subtitles
 
-        val directServers = stream.servers.filter { srv ->
+        var allServers = (cachedProbe?.directServers.orEmpty() + cachedProbe?.onDemandServers.orEmpty() + stream.servers)
+            .distinctBy { "${it.id}|${it.audioCode}|${it.url}" }
+
+        fun filterDirect(list: List<StreamServer>): List<StreamServer> = list.filter { srv ->
             srv.url.isNotBlank() &&
                 !srv.kind.equals("iframe", ignoreCase = true) &&
                 !srv.kind.equals("embed", ignoreCase = true) &&
@@ -2832,19 +3000,49 @@ class AniLabRepository(context: Context) {
                 !srv.url.contains("/embed", ignoreCase = true) &&
                 !srv.url.startsWith("file://", ignoreCase = true)
         }
-        val wantDub = entity.audioType.equals("Dub", ignoreCase = true) ||
-            entity.audioType.contains("dub", ignoreCase = true) ||
-            entity.audioType.contains("english", ignoreCase = true)
-        val desiredAudioType = if (wantDub) "Dub" else entity.audioType
+
+        // Wait briefly for progressive Dub / preferred server updates if missing from the initial snapshot
+        val needWaitForTarget = if (wantDub) {
+            filterDirect(allServers).none { it.audioType.equals("Dub", ignoreCase = true) } &&
+                allServers.none { it.kind.equals("ondemand", ignoreCase = true) && it.audioType.equals("Dub", ignoreCase = true) }
+        } else {
+            entity.preferredServerId.isNotBlank() && allServers.none { it.id == entity.preferredServerId }
+        }
+        if (needWaitForTarget && !stream.isResolutionComplete && isLiveNormalMode()) {
+            val deadline = System.currentTimeMillis() + 9_000L
+            try {
+                while (System.currentTimeMillis() < deadline) {
+                    val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(100L)
+                    val snap = withTimeoutOrNull(remaining) { progressiveUpdates.receiveCatching().getOrNull() } ?: break
+                    if (snap.subtitles.isNotEmpty()) collectedSubs += snap.subtitles
+                    allServers = (allServers + snap.servers).distinctBy { "${it.id}|${it.audioCode}|${it.url}" }
+                    val foundPreferred = entity.preferredServerId.isNotBlank() &&
+                        filterDirect(allServers).any {
+                            it.id == entity.preferredServerId && it.audioType.equals(desiredAudioType, ignoreCase = true)
+                        }
+                    val foundDub = wantDub && (
+                        filterDirect(allServers).any { it.audioType.equals("Dub", ignoreCase = true) } ||
+                            allServers.any { it.kind.equals("ondemand", ignoreCase = true) && it.audioType.equals("Dub", ignoreCase = true) }
+                        )
+                    if (foundPreferred || foundDub || snap.isResolutionComplete) break
+                }
+            } finally {
+                progressiveUpdates.close()
+            }
+        } else {
+            progressiveUpdates.close()
+        }
+
+        val directServers = filterDirect(allServers)
         var chosenServer = directServers.firstOrNull {
             it.id == entity.preferredServerId &&
-                (desiredAudioType.isBlank() || it.audioType.equals(desiredAudioType, ignoreCase = true))
+                it.audioType.equals(desiredAudioType, ignoreCase = true)
         }
 
         if (chosenServer == null && entity.preferredServerId.isNotBlank() && isLiveNormalMode()) {
-            val preferredOnDemand = stream.servers.firstOrNull { it.id == entity.preferredServerId }
+            val preferredOnDemand = allServers.firstOrNull { it.id == entity.preferredServerId }
             if (preferredOnDemand != null && preferredOnDemand.kind.equals("ondemand", ignoreCase = true) &&
-                (desiredAudioType.isBlank() || preferredOnDemand.audioType.equals(desiredAudioType, ignoreCase = true))
+                preferredOnDemand.audioType.equals(desiredAudioType, ignoreCase = true)
             ) {
                 val resolved = resolveOnDemandStreamServer(entity.animeId, entity.episodeNumber, preferredOnDemand)
                     .getOrNull()
@@ -2853,12 +3051,12 @@ class AniLabRepository(context: Context) {
                 }
                 chosenServer = resolved?.servers?.firstOrNull { srv ->
                     streamAggregator.isDownloadableDirectServer(srv) &&
-                        (desiredAudioType.isBlank() || srv.audioType.equals(desiredAudioType, ignoreCase = true))
+                        srv.audioType.equals(desiredAudioType, ignoreCase = true)
                 }
             }
         }
 
-        if (chosenServer == null && desiredAudioType.isNotBlank()) {
+        if (chosenServer == null) {
             chosenServer = directServers.firstOrNull { it.audioType.equals(desiredAudioType, ignoreCase = true) }
         }
 
@@ -2868,14 +3066,14 @@ class AniLabRepository(context: Context) {
         }
 
         if (chosenServer == null && isLiveNormalMode()) {
-            val candidates = stream.servers.filter {
+            val candidates = allServers.filter {
                 it.kind.equals("ondemand", ignoreCase = true) &&
-                    (desiredAudioType.isBlank() || it.audioType.equals(desiredAudioType, ignoreCase = true))
+                    it.audioType.equals(desiredAudioType, ignoreCase = true)
             }.let { matched ->
                 if (matched.isNotEmpty() || wantDub) matched
-                else stream.servers.filter { it.kind.equals("ondemand", ignoreCase = true) }
+                else allServers.filter { it.kind.equals("ondemand", ignoreCase = true) }
             }
-            for (lazyCandidate in candidates.take(4)) {
+            for (lazyCandidate in candidates) {
                 val resolved = resolveOnDemandStreamServer(entity.animeId, entity.episodeNumber, lazyCandidate)
                     .getOrNull()
                 if (resolved != null && resolved.subtitles.isNotEmpty()) {
@@ -2888,15 +3086,19 @@ class AniLabRepository(context: Context) {
                 if (chosenServer != null) break
             }
         }
-        // Multi-audio HLS fallback: if Dub was requested, verify the selected/direct HLS server's own manifest actually has an English/Dub track.
+        // Multi-audio HLS fallback: if Dub was requested, verify any direct HLS server's manifest actually has an English/Dub track.
         if (chosenServer == null && wantDub) {
-            val candidateHls = directServers.firstOrNull {
-                it.id == entity.preferredServerId &&
-                    (it.kind.equals("hls", ignoreCase = true) || it.url.contains(".m3u8", ignoreCase = true))
-            } ?: directServers.firstOrNull {
-                it.kind.equals("hls", ignoreCase = true) || it.url.contains(".m3u8", ignoreCase = true)
+            val hlsCandidates = buildList {
+                directServers.firstOrNull {
+                    it.id == entity.preferredServerId &&
+                        (it.kind.equals("hls", ignoreCase = true) || it.url.contains(".m3u8", ignoreCase = true))
+                }?.let(::add)
+                directServers.filter {
+                    (it.kind.equals("hls", ignoreCase = true) || it.url.contains(".m3u8", ignoreCase = true)) &&
+                        it.id != entity.preferredServerId
+                }.forEach(::add)
             }
-            if (candidateHls != null) {
+            for (candidateHls in hlsCandidates) {
                 val manifest = StreamPlaylistParser.fetchAndParseHlsMaster(
                     client = networkModule.mediaOkHttpClient,
                     masterUrl = candidateHls.url,
@@ -2906,13 +3108,13 @@ class AniLabRepository(context: Context) {
                 )
                 val hasMultiAudioDub = manifest?.audioTracks.orEmpty().any {
                     it.audioType.equals("Dub", ignoreCase = true) ||
-                        it.language.equals("en", ignoreCase = true) ||
-                        it.language.equals("eng", ignoreCase = true) ||
+                        it.language.startsWith("en", ignoreCase = true) ||
                         it.label.contains("english", ignoreCase = true) ||
                         it.label.contains("dub", ignoreCase = true)
                 }
                 if (hasMultiAudioDub) {
                     chosenServer = candidateHls
+                    break
                 }
             }
         }
@@ -2937,7 +3139,8 @@ class AniLabRepository(context: Context) {
                 client = networkModule.mediaOkHttpClient,
                 masterUrl = chosenServer.url,
                 referer = chosenServer.referer,
-                headers = chosenServer.extraHeaders
+                headers = chosenServer.extraHeaders,
+                playlistKey = chosenServer.playlistKey
             )
             master?.subtitleTracks.orEmpty()
                 .filter { it.url.isNotBlank() }
@@ -3346,6 +3549,30 @@ class AniLabRepository(context: Context) {
 
     suspend fun setShowHdBadge(enabled: Boolean) =
         prefsRepo.setShowHdBadge(enabled)
+
+    suspend fun setShowHomeCardTitle(enabled: Boolean) =
+        prefsRepo.setShowHomeCardTitle(enabled)
+
+    suspend fun setSaveToGalleryEnabled(enabled: Boolean) =
+        prefsRepo.setSaveToGalleryEnabled(enabled)
+
+    suspend fun fetchTitleLogoUrl(anime: AnimeItem): String? = withContext(Dispatchers.IO) {
+        val cached = titleLogoUrlCache[anime.id]
+        if (cached != null) return@withContext cached.ifBlank { null }
+
+        val anilistId = anime.id.toIntOrNull()
+            ?: anime.malId?.let { malId ->
+                AniListMapper.peekAniListIdByMalId(malId)?.toIntOrNull()
+            }
+        val logo = if (anilistId != null && anilistId > 0) {
+            runCatching { aniZipClient.fetchMappings(anilistId).logoUrl }.getOrNull()
+                ?.takeIf { it.startsWith("http", ignoreCase = true) }
+        } else {
+            null
+        }
+        titleLogoUrlCache[anime.id] = logo.orEmpty()
+        logo
+    }
 
     suspend fun setCatalogSource(source: CatalogSource) {
         cachedNormalHomeFeed = null

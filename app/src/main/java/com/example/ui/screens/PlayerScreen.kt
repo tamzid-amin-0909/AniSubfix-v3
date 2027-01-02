@@ -110,6 +110,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1696,6 +1697,7 @@ fun PlayerScreen(
                                                 .padding(end = 6.dp)
                                                 .height(30.dp)
                                                 .clip(RoundedCornerShape(8.dp))
+                                                .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.08f)
                                                 .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                                                 .background(Color(0x55121318))
                                                 .clickable { activePanel = PlayerOverlayPanel.QUALITY_SETTINGS }
@@ -1715,6 +1717,7 @@ fun PlayerScreen(
                                             onClick = { activePanel = PlayerOverlayPanel.SPEED },
                                             modifier = Modifier
                                                 .size(38.dp)
+                                                .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                 .testTag("player_speed_button")
                                         ) {
                                             Image(
@@ -1734,6 +1737,7 @@ fun PlayerScreen(
                                         enabled = !state.isUsingEmbedPlayer,
                                         modifier = Modifier
                                             .size(48.dp)
+                                            .tvFocusGlow(shape = CircleShape, focusedScale = 1.12f)
                                             .testTag("player_subtitle_button")
                                     ) {
                                         val subOn = !state.isUsingEmbedPlayer &&
@@ -1755,6 +1759,7 @@ fun PlayerScreen(
                                         },
                                         modifier = Modifier
                                             .size(38.dp)
+                                            .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                             .testTag("player_cast_button")
                                     ) {
                                         Image(
@@ -1770,6 +1775,7 @@ fun PlayerScreen(
                                             onClick = { activePanel = PlayerOverlayPanel.EPISODES },
                                             modifier = Modifier
                                                 .size(38.dp)
+                                                .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                 .testTag("player_episodes_button")
                                         ) {
                                             Image(
@@ -1783,6 +1789,7 @@ fun PlayerScreen(
                                             onClick = { activePanel = PlayerOverlayPanel.QUALITY_SETTINGS },
                                             modifier = Modifier
                                                 .size(38.dp)
+                                                .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                 .testTag("player_quality_button")
                                         ) {
                                             Image(
@@ -1877,6 +1884,7 @@ fun PlayerScreen(
                                                 onClick = viewModel::toggleLock,
                                                 modifier = Modifier
                                                     .size(38.dp)
+                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                     .testTag("player_lock_button")
                                             ) {
                                                 Image(
@@ -1889,6 +1897,7 @@ fun PlayerScreen(
                                                 onClick = { showVolumeSlider = !showVolumeSlider },
                                                 modifier = Modifier
                                                     .size(38.dp)
+                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                     .testTag("player_volume_button")
                                             ) {
                                                 Image(
@@ -1911,6 +1920,7 @@ fun PlayerScreen(
                                                     onClick = { viewModel.seekBy(-10) },
                                                     modifier = Modifier
                                                         .size(38.dp)
+                                                        .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                         .testTag("player_rewind_button")
                                                 ) {
                                                     Image(
@@ -1929,6 +1939,7 @@ fun PlayerScreen(
                                                 enabled = prevEp != null,
                                                 modifier = Modifier
                                                     .size(38.dp)
+                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                     .testTag("player_prev_ep_button")
                                             ) {
                                                 Image(
@@ -1945,6 +1956,7 @@ fun PlayerScreen(
                                                 onClick = viewModel::togglePlayPause,
                                                 modifier = Modifier
                                                     .size(44.dp)
+                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.16f)
                                                     .testTag("player_play_pause_button")
                                             ) {
                                                 Image(
@@ -1966,6 +1978,7 @@ fun PlayerScreen(
                                                 enabled = nextEp != null,
                                                 modifier = Modifier
                                                     .size(38.dp)
+                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                     .testTag("player_next_ep_button")
                                             ) {
                                                 Image(
@@ -1983,6 +1996,7 @@ fun PlayerScreen(
                                                     onClick = { viewModel.seekBy(10) },
                                                     modifier = Modifier
                                                         .size(38.dp)
+                                                        .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                         .testTag("player_forward_button")
                                                 ) {
                                                     Image(
@@ -2008,6 +2022,7 @@ fun PlayerScreen(
                                                 },
                                                 modifier = Modifier
                                                     .size(38.dp)
+                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                     .testTag("player_aspect_ratio_button")
                                             ) {
                                                 Icon(
@@ -2022,6 +2037,7 @@ fun PlayerScreen(
                                                 onClick = viewModel::toggleFullscreen,
                                                 modifier = Modifier
                                                     .size(38.dp)
+                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
                                                     .testTag("player_fullscreen_button")
                                             ) {
                                                 Image(

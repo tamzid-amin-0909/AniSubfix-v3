@@ -20,12 +20,13 @@ data class AniZipMappingsResult(
     val episodes: Map<Int, AniZipEpisodeMeta> = emptyMap(),
     val fanartUrl: String? = null,
     val posterUrl: String? = null,
-    val bannerUrl: String? = null
+    val bannerUrl: String? = null,
+    val logoUrl: String? = null
 )
 
 /**
  * Queries https://api.ani.zip/mappings?anilist_id={id} for episode titles, air dates,
- * MAL ID mapping, and high-res posters/banners/fanart.
+ * MAL ID mapping, clear logo wordmarks, and high-res posters/banners/fanart.
  */
 class AniZipEpisodeClient(
     private val client: OkHttpClient
@@ -65,7 +66,8 @@ class AniZipEpisodeClient(
             parsed.malId != null ||
             !parsed.posterUrl.isNullOrBlank() ||
             !parsed.fanartUrl.isNullOrBlank() ||
-            !parsed.bannerUrl.isNullOrBlank()
+            !parsed.bannerUrl.isNullOrBlank() ||
+            !parsed.logoUrl.isNullOrBlank()
         ) {
             cache[anilistId] = CachedResult(parsed, now)
         }
@@ -79,6 +81,7 @@ class AniZipEpisodeClient(
         var fanart: String? = null
         var poster: String? = null
         var banner: String? = null
+        var logo: String? = null
         root.optJSONArray("images")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val imgObj = arr.optJSONObject(i) ?: continue
@@ -90,6 +93,9 @@ class AniZipEpisodeClient(
                     coverType.equals("Poster", ignoreCase = true) && poster == null -> poster = url
                     coverType.equals("Fanart", ignoreCase = true) && fanart == null -> fanart = url
                     coverType.equals("Banner", ignoreCase = true) && banner == null -> banner = url
+                    (coverType.equals("ClearLogo", ignoreCase = true) ||
+                        coverType.equals("Clearlogo", ignoreCase = true) ||
+                        coverType.equals("Logo", ignoreCase = true)) && logo == null -> logo = url
                 }
             }
         }
@@ -122,7 +128,8 @@ class AniZipEpisodeClient(
             episodes = episodeMap,
             fanartUrl = fanart,
             posterUrl = poster,
-            bannerUrl = banner
+            bannerUrl = banner,
+            logoUrl = logo
         )
     }
 

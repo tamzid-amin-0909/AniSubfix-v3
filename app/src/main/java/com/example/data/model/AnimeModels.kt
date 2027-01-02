@@ -119,6 +119,16 @@ data class AnimeDetail(
 
 @Immutable
 @JsonClass(generateAdapter = true)
+data class HomeSectionBlock(
+    val id: String,
+    val title: String,
+    val items: List<AnimeItem>,
+    val source: String = "",
+    val seeAllKey: String = ""
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
 data class HomeFeedResponse(
     val spotlight: List<AnimeItem>,
     val trending: List<AnimeItem>,
@@ -134,7 +144,8 @@ data class HomeFeedResponse(
     val topUpcoming: List<AnimeItem> = emptyList(),
     val topOva: List<AnimeItem> = emptyList(),
     val topSpecials: List<AnimeItem> = emptyList(),
-    val personalizedSuggestions: List<AnimeItem> = emptyList()
+    val personalizedSuggestions: List<AnimeItem> = emptyList(),
+    val customSections: List<HomeSectionBlock> = emptyList()
 )
 
 @Immutable

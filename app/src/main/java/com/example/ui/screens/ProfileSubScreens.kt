@@ -2101,7 +2101,9 @@ fun PlayerSettingsSubScreen(
     onUsePureBlackBackgroundChange: (Boolean) -> Unit = {},
     onHomeCardScaleChange: (Float) -> Unit = {},
     onShowRatingBadgeChange: (Boolean) -> Unit = {},
-    onShowHdBadgeChange: (Boolean) -> Unit = {}
+    onShowHdBadgeChange: (Boolean) -> Unit = {},
+    onShowHomeCardTitleChange: (Boolean) -> Unit = {},
+    onSaveToGalleryEnabledChange: (Boolean) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -2364,6 +2366,64 @@ fun PlayerSettingsSubScreen(
                                 checkedTrackColor = AniLabRed
                             ),
                             modifier = Modifier.testTag("settings_show_hd_badge_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Show Title in Home Screen",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Display anime title beneath poster cards",
+                                fontSize = 11.sp,
+                                color = Color(0xFF9EA2AE)
+                            )
+                        }
+                        Switch(
+                            checked = prefs.showHomeCardTitle,
+                            onCheckedChange = onShowHomeCardTitleChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = AniLabRed
+                            ),
+                            modifier = Modifier.testTag("settings_show_home_card_title_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Save Downloads to Gallery",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Export finished downloads to Movies/AniLab with intro",
+                                fontSize = 11.sp,
+                                color = Color(0xFF9EA2AE)
+                            )
+                        }
+                        Switch(
+                            checked = prefs.saveToGalleryEnabled,
+                            onCheckedChange = onSaveToGalleryEnabledChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = AniLabRed
+                            ),
+                            modifier = Modifier.testTag("settings_save_to_gallery_switch")
                         )
                     }
                 }
