@@ -773,7 +773,12 @@ class PlayerViewModel(
     private val fromContinue: Boolean = false
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(PlayerUiState(currentEpisodeNumber = initialEpisodeNumber))
+    private val _uiState = MutableStateFlow(
+        PlayerUiState(
+            selectedAudio = repository.defaultAudioForPlatform(),
+            currentEpisodeNumber = initialEpisodeNumber
+        )
+    )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     private var preMuteVolume: Float = 0.85f
@@ -1007,6 +1012,11 @@ class PlayerViewModel(
 
             _uiState.update {
                 it.copy(
+                    selectedAudio = if (existingStream == null && preferredSessionAudio == null && !fromDownloads) {
+                        prefs.defaultAudioType
+                    } else {
+                        it.selectedAudio
+                    },
                     autoPlayNext = prefs.autoPlayNext,
                     skipIntroEnabled = prefs.skipIntroEnabled,
                     selectedQuality = prefs.defaultQuality,

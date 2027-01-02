@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -183,7 +184,12 @@ fun MorphSettingsSubScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("morph_settings_list"),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(
+                start = if (LocalIsTv.current) 18.dp else 12.dp,
+                end = if (LocalIsTv.current) 18.dp else 12.dp,
+                top = 4.dp,
+                bottom = 28.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item(key = "preview") {
@@ -246,6 +252,13 @@ fun MorphSettingsSubScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .tvFocusGlow(
+                                        shape = RoundedCornerShape(100.dp),
+                                        glowColor = AniLabRed,
+                                        focusedScale = 1.08f,
+                                        borderWidth = 2.dp
+                                    )
+                                    .clip(RoundedCornerShape(100.dp))
                                     .clickable(enabled = selectedStyle != MorphStyle.OFF) {
                                         replayToken++
                                     }
@@ -366,10 +379,18 @@ fun MorphSettingsSubScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .minimumInteractiveComponentSize()
+                                .tvFocusGlow(
+                                    shape = RoundedCornerShape(8.dp),
+                                    glowColor = AniLabRed,
+                                    focusedScale = 1.02f,
+                                    borderWidth = 2.dp
+                                )
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     onEdgeGlowEnabledChange(!edgeGlowEnabled)
                                     if (selectedStyle != MorphStyle.OFF) replayToken++
                                 }
+                                .padding(horizontal = 6.dp)
                                 .testTag("morph_edge_glow_row"),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -451,6 +472,12 @@ fun MorphSettingsSubScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .minimumInteractiveComponentSize()
+                                            .tvFocusGlow(
+                                                shape = RoundedCornerShape(8.dp),
+                                                glowColor = AniLabRed,
+                                                focusedScale = 1.04f,
+                                                borderWidth = 2.dp
+                                            )
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(AniLabSurface.copy(alpha = 0.65f))
                                             .border(
@@ -551,6 +578,12 @@ private fun MorphStyleChipCard(
         ),
         modifier = modifier
             .minimumInteractiveComponentSize()
+            .tvFocusGlow(
+                shape = RoundedCornerShape(10.dp),
+                glowColor = AniLabRed,
+                focusedScale = 1.05f,
+                borderWidth = 2.dp
+            )
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag("morph_style_${style.tag}")

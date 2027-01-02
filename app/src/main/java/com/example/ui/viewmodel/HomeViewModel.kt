@@ -71,8 +71,6 @@ class HomeViewModel(
     private val _shuffleSession = MutableStateFlow(ShuffleSessionState())
     val shuffleSession: StateFlow<ShuffleSessionState> = _shuffleSession
 
-    suspend fun fetchTitleLogoUrl(anime: AnimeItem): String? = repository.fetchTitleLogoUrl(anime)
-
     private data class HomeRefreshPrefs(
         val serverMode: ServerMode,
         val useTestApi: Boolean,

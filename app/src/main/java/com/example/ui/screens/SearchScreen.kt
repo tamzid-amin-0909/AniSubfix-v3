@@ -50,6 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
@@ -188,11 +189,13 @@ fun SearchScreen(
 
             Spacer(modifier = Modifier.width(4.dp))
 
+            val searchBoxShape = RoundedCornerShape(16.dp)
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .height(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .tvFocusGlow(shape = searchBoxShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(searchBoxShape)
                     .background(AniLabCard)
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -243,6 +246,8 @@ fun SearchScreen(
                         painter = painterResource(id = R.drawable.ic_clear),
                         contentDescription = "Clear search",
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), glowColor = AniLabRed, focusedScale = 1.1f, borderWidth = 2.dp)
                             .size(22.dp)
                             .clickable {
                                 textFieldValue = TextFieldValue("", TextRange(0))
@@ -263,10 +268,12 @@ fun SearchScreen(
 
             Spacer(modifier = Modifier.width(10.dp))
 
+            val filterBtnShape = RoundedCornerShape(16.dp)
             Box(
                 modifier = Modifier
                     .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .tvFocusGlow(shape = filterBtnShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                    .clip(filterBtnShape)
                     .background(AniLabRedOpacity)
                     .clickable(onClick = onFilterClick)
                     .testTag("search_filter_button"),
@@ -309,12 +316,14 @@ fun SearchScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                val clearChipShape = RoundedCornerShape(8.dp)
                 Text(
                     text = "Clear filters",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = AniLabRed,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .tvFocusGlow(shape = clearChipShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .clip(clearChipShape)
                         .clickable { viewModel.clearFiltersKeepQuery() }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
@@ -343,10 +352,12 @@ fun SearchScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         itemsIndexed(history, key = { index, item -> "${item.query}_$index" }) { _, item ->
+                            val chipShape = RoundedCornerShape(100.dp)
                             Box(
                                 modifier = Modifier
                                     .height(32.dp)
-                                    .clip(RoundedCornerShape(100.dp))
+                                    .tvFocusGlow(shape = chipShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                                    .clip(chipShape)
                                     .background(AniLabChipInactive)
                                     .clickable { viewModel.updateQuery(item.query) }
                                     .padding(horizontal = 14.dp),
@@ -517,10 +528,13 @@ private fun TopSearchRow(
     anime: AnimeItem,
     onClick: () -> Unit
 ) {
+    val rowShape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(112.5.dp)
+            .tvFocusGlow(shape = rowShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+            .clip(rowShape)
             .clickable(onClick = onClick)
             .testTag("top_search_${anime.id}"),
         verticalAlignment = Alignment.CenterVertically

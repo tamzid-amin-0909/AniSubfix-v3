@@ -180,15 +180,17 @@ fun KlipyPoweredByBadge(
     compact: Boolean = false
 ) {
     val uriHandler = LocalUriHandler.current
+    val badgeShape = RoundedCornerShape(100.dp)
     Row(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(100.dp))
+            .tvFocusGlow(shape = badgeShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+            .clip(badgeShape)
             .background(KlipyBadgeBg)
             .border(
                 width = 1.dp,
                 color = KlipyViolet.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(100.dp)
+                shape = badgeShape
             )
             .clickable {
                 runCatching { uriHandler.openUri(KLIPY_ATTRIBUTION_URL) }
@@ -453,13 +455,18 @@ fun AnimeCharactersRow(
                         onSelectCharacter(ch)
                         pendingCharacter = null
                     },
-                    modifier = Modifier.testTag("confirm_character_avatar")
+                    modifier = Modifier
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .testTag("confirm_character_avatar")
                 ) {
                     Text("Use Character", color = AniLabRed, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingCharacter = null }) {
+                TextButton(
+                    onClick = { pendingCharacter = null },
+                    modifier = Modifier.tvFocusGlow(shape = RoundedCornerShape(100.dp), glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                ) {
                     Text("Cancel", color = AniLabTextSecondary)
                 }
             }
@@ -496,16 +503,18 @@ fun CommentModeSwitcher(
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         val liveSelected = selectedMode == CommentTabMode.LIVE
+        val tabPillShape = RoundedCornerShape(8.dp)
         Row(
             modifier = Modifier
                 .weight(1f)
                 .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(8.dp))
+                .tvFocusGlow(shape = tabPillShape, glowColor = AniLabRed, focusedScale = 1.04f, borderWidth = 2.dp)
+                .clip(tabPillShape)
                 .background(if (liveSelected) AniLabRed.copy(alpha = 0.18f) else Color.Transparent)
                 .border(
                     width = if (liveSelected) 1.dp else 0.dp,
                     color = if (liveSelected) AniLabRed.copy(alpha = 0.65f) else Color.Transparent,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = tabPillShape
                 )
                 .clickable { onSelectMode(CommentTabMode.LIVE) }
                 .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -536,12 +545,13 @@ fun CommentModeSwitcher(
             modifier = Modifier
                 .weight(1f)
                 .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(8.dp))
+                .tvFocusGlow(shape = tabPillShape, glowColor = AniLabRed, focusedScale = 1.04f, borderWidth = 2.dp)
+                .clip(tabPillShape)
                 .background(if (animeSelected) Color.White.copy(alpha = 0.12f) else Color.Transparent)
                 .border(
                     width = if (animeSelected) 1.dp else 0.dp,
                     color = if (animeSelected) Color.White.copy(alpha = 0.3f) else Color.Transparent,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = tabPillShape
                 )
                 .clickable { onSelectMode(CommentTabMode.ANIME) }
                 .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -598,6 +608,7 @@ fun CommentModeIconButtons(
             onClick = { onSelectMode(CommentTabMode.LIVE) },
             modifier = Modifier
                 .minimumInteractiveComponentSize()
+                .tvFocusGlow(shape = RoundedCornerShape(10.dp), glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                 .testTag("comment_mode_live")
         ) {
             Box(
@@ -684,6 +695,7 @@ fun CommentModeIconButtons(
             onClick = { onSelectMode(CommentTabMode.ANIME) },
             modifier = Modifier
                 .minimumInteractiveComponentSize()
+                .tvFocusGlow(shape = RoundedCornerShape(10.dp), glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                 .testTag("comment_mode_anime")
         ) {
             Box(
@@ -755,7 +767,7 @@ fun CommentGifPreview(
     val showKlipyWatermark = showBranding && isKlipyHostedUrl(gifUrl)
     Box(
         modifier = modifier
-            .width(108.dp)
+            .width(216.dp)
             .aspectRatio(1.1f)
             .clip(RoundedCornerShape(10.dp))
             .background(AniLabCard)
@@ -819,12 +831,14 @@ fun SharedAnimeMiniCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val miniCardShape = RoundedCornerShape(10.dp)
     Row(
         modifier = modifier
             .fillMaxWidth(0.88f)
-            .clip(RoundedCornerShape(10.dp))
+            .tvFocusGlow(shape = miniCardShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
+            .clip(miniCardShape)
             .background(AniLabCard)
-            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.1f), miniCardShape)
             .clickable(onClick = onClick)
             .padding(6.dp)
             .testTag("shared_anime_card_${card.id}"),
@@ -926,10 +940,12 @@ fun EnhancedCommentComposer(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
+                val cancelShape = RoundedCornerShape(6.dp)
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(6.dp))
+                        .tvFocusGlow(shape = cancelShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .clip(cancelShape)
                         .clickable(onClick = onCancelReply)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                         .testTag("comment_reply_cancel"),
@@ -1018,6 +1034,7 @@ fun EnhancedCommentComposer(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(0.dp)
+                                .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.1f, borderWidth = 2.dp)
                                 .testTag("comment_selected_card_remove")
                         ) {
                             Box(
@@ -1057,6 +1074,7 @@ fun EnhancedCommentComposer(
                             onClick = onClearGif,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
+                                .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.1f, borderWidth = 2.dp)
                                 .testTag("comment_selected_gif_remove")
                         ) {
                             Box(
@@ -1083,11 +1101,13 @@ fun EnhancedCommentComposer(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val composerShape = RoundedCornerShape(12.dp)
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 38.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .tvFocusGlow(shape = composerShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(composerShape)
                     .background(AniLabChipInactive)
                     .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1115,10 +1135,12 @@ fun EnhancedCommentComposer(
                     )
                 }
                 if (isGifAllow) {
+                    val gifBtnShape = RoundedCornerShape(6.dp)
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(6.dp))
+                            .tvFocusGlow(shape = gifBtnShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
+                            .clip(gifBtnShape)
                             .clickable(onClick = onOpenGifPicker)
                             .padding(horizontal = 6.dp, vertical = 4.dp)
                             .testTag("comment_gif_picker_button"),
@@ -1137,6 +1159,7 @@ fun EnhancedCommentComposer(
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
+                    .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                     .size(38.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onSend)
@@ -1237,7 +1260,9 @@ fun LiveChatThreadItem(
             if (rootOwn) {
                 IconButton(
                     onClick = { showDeleteConfirm = true },
-                    modifier = Modifier.testTag("live_msg_delete_${root.id}")
+                    modifier = Modifier
+                        .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
+                        .testTag("live_msg_delete_${root.id}")
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_more_option),
@@ -1283,11 +1308,13 @@ fun LiveChatThreadItem(
         }
 
         Spacer(modifier = Modifier.height(2.dp))
+        val actionShape = RoundedCornerShape(6.dp)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(6.dp))
+                    .tvFocusGlow(shape = actionShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                    .clip(actionShape)
                     .clickable { onToggleLike(root.id) }
                     .padding(horizontal = 3.dp, vertical = 2.dp)
                     .testTag("live_msg_like_${root.id}"),
@@ -1312,7 +1339,8 @@ fun LiveChatThreadItem(
             Row(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(6.dp))
+                    .tvFocusGlow(shape = actionShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                    .clip(actionShape)
                     .clickable {
                         repliesExpanded = true
                         onReply(root)
@@ -1349,7 +1377,8 @@ fun LiveChatThreadItem(
                 modifier = Modifier
                     .padding(start = 26.dp)
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(6.dp))
+                    .tvFocusGlow(shape = actionShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                    .clip(actionShape)
                     .clickable { repliesExpanded = !repliesExpanded }
                     .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("live_view_replies_${root.id}"),
@@ -1461,7 +1490,9 @@ private fun LiveChatReplyInlineRow(
                 if (isOwn) {
                     IconButton(
                         onClick = { showDeleteConfirm = true },
-                        modifier = Modifier.testTag("live_msg_delete_${reply.id}")
+                        modifier = Modifier
+                            .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
+                            .testTag("live_msg_delete_${reply.id}")
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_more_option),
@@ -1502,11 +1533,13 @@ private fun LiveChatReplyInlineRow(
                 )
             }
             Spacer(modifier = Modifier.height(2.dp))
+            val replyActionShape = RoundedCornerShape(6.dp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(6.dp))
+                        .tvFocusGlow(shape = replyActionShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .clip(replyActionShape)
                         .clickable(onClick = onToggleLike)
                         .padding(horizontal = 3.dp, vertical = 2.dp)
                         .testTag("live_msg_like_${reply.id}"),
@@ -1530,7 +1563,8 @@ private fun LiveChatReplyInlineRow(
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(6.dp))
+                        .tvFocusGlow(shape = replyActionShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .clip(replyActionShape)
                         .clickable(onClick = onReply)
                         .padding(horizontal = 3.dp, vertical = 2.dp)
                         .testTag("live_msg_reply_${reply.id}"),
@@ -1661,7 +1695,9 @@ fun AnimeCommentThreadItem(
             if (isOwn) {
                 IconButton(
                     onClick = { showDeleteConfirm = true },
-                    modifier = Modifier.testTag("detail_comment_delete_${comment.id}")
+                    modifier = Modifier
+                        .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
+                        .testTag("detail_comment_delete_${comment.id}")
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_more_option),
@@ -1671,10 +1707,12 @@ fun AnimeCommentThreadItem(
                     )
                 }
             } else {
+                val reportShape = RoundedCornerShape(6.dp)
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(6.dp))
+                        .tvFocusGlow(shape = reportShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .clip(reportShape)
                         .clickable(onClick = onReport)
                         .padding(horizontal = 6.dp, vertical = 3.dp)
                         .testTag("detail_comment_report_${comment.id}"),
@@ -1702,11 +1740,13 @@ fun AnimeCommentThreadItem(
         }
         Spacer(modifier = Modifier.height(2.dp))
 
+        val commentActionShape = RoundedCornerShape(6.dp)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(6.dp))
+                    .tvFocusGlow(shape = commentActionShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                    .clip(commentActionShape)
                     .clickable(onClick = onToggleLike)
                     .padding(horizontal = 3.dp, vertical = 2.dp)
                     .testTag("detail_comment_like_${comment.id}"),
@@ -1731,7 +1771,8 @@ fun AnimeCommentThreadItem(
             Row(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(6.dp))
+                    .tvFocusGlow(shape = commentActionShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                    .clip(commentActionShape)
                     .clickable {
                         repliesExpanded = true
                         onReply(comment.id, comment.author)
@@ -1768,7 +1809,8 @@ fun AnimeCommentThreadItem(
                 modifier = Modifier
                     .padding(start = 26.dp)
                     .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(6.dp))
+                    .tvFocusGlow(shape = commentActionShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                    .clip(commentActionShape)
                     .clickable { repliesExpanded = !repliesExpanded }
                     .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("comment_view_replies_${comment.id}"),
@@ -1873,7 +1915,10 @@ private fun CommentReplyInlineRow(
                     modifier = Modifier.weight(1f)
                 )
                 if (isOwn) {
-                    IconButton(onClick = { showDeleteConfirm = true }) {
+                    IconButton(
+                        onClick = { showDeleteConfirm = true },
+                        modifier = Modifier.tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
+                    ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_more_option),
                             contentDescription = "Delete your reply",
@@ -1906,11 +1951,13 @@ private fun CommentReplyInlineRow(
                 CommentGifPreview(gifUrl = reply.gifUrl)
             }
             Spacer(modifier = Modifier.height(2.dp))
+            val inlineReplyShape = RoundedCornerShape(6.dp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(6.dp))
+                        .tvFocusGlow(shape = inlineReplyShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .clip(inlineReplyShape)
                         .clickable(onClick = onToggleLike)
                         .padding(horizontal = 3.dp, vertical = 2.dp)
                         .testTag("reply_like_${reply.id}"),
@@ -1934,7 +1981,8 @@ private fun CommentReplyInlineRow(
                 Row(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(6.dp))
+                        .tvFocusGlow(shape = inlineReplyShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .clip(inlineReplyShape)
                         .clickable(onClick = onReply)
                         .padding(horizontal = 3.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1995,9 +2043,12 @@ private fun CommentDeleteConfirmDialog(
             )
         }
     ) {
+        val delConfirmShape = RoundedCornerShape(12.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .tvFocusGlow(shape = delConfirmShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                .clip(delConfirmShape)
                 .clickable(onClick = onConfirm)
                 .padding(horizontal = 24.dp, vertical = 20.dp)
                 .testTag("comment_delete_confirm"),
@@ -2065,10 +2116,12 @@ fun SfwGifPickerSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            val gifSearchShape = RoundedCornerShape(12.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .tvFocusGlow(shape = gifSearchShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(gifSearchShape)
                     .background(AniLabCard)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -2113,7 +2166,8 @@ fun SfwGifPickerSheet(
                         onClick = {
                             searchQuery = ""
                             onSearch("")
-                        }
+                        },
+                        modifier = Modifier.tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -2163,11 +2217,13 @@ fun SfwGifPickerSheet(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 350.dp)
                 ) {
                     items(gifs, key = { it.url }) { gif ->
+                        val gifItemShape = RoundedCornerShape(10.dp)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1.1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .tvFocusGlow(shape = gifItemShape, glowColor = AniLabRed, focusedScale = 1.05f, borderWidth = 2.dp)
+                                .clip(gifItemShape)
                                 .background(AniLabCard)
                                 .clickable { onPickGif(gif.url) }
                                 .testTag("gif_item_${gif.url.hashCode()}")
@@ -2202,15 +2258,17 @@ fun CommentCardHeaderChip(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val headerChipShape = RoundedCornerShape(100.dp)
     Row(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(100.dp))
+            .tvFocusGlow(shape = headerChipShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+            .clip(headerChipShape)
             .background(if (enabled) AniLabRed.copy(alpha = 0.16f) else AniLabCard)
             .border(
                 width = 1.dp,
                 color = if (enabled) AniLabRed.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f),
-                shape = RoundedCornerShape(100.dp)
+                shape = headerChipShape
             )
             .clickable(onClick = onToggle)
             .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -2373,15 +2431,17 @@ fun CommentNameRequiredDialog(
                     color = AniLabTextSecondary
                 )
                 Spacer(modifier = Modifier.height(10.dp))
+                val nameBoxShape = RoundedCornerShape(10.dp)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .tvFocusGlow(shape = nameBoxShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                        .clip(nameBoxShape)
                         .background(AniLabCard)
                         .border(
                             width = 1.dp,
                             color = if (liveError != null) AniLabRed else Color.White.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = nameBoxShape
                         )
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
@@ -2446,7 +2506,9 @@ fun CommentNameRequiredDialog(
                         onSave(nameDraft.trim())
                     }
                 },
-                modifier = Modifier.testTag("comment_name_dialog_save")
+                modifier = Modifier
+                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                    .testTag("comment_name_dialog_save")
             ) {
                 Text("Save & Send", color = AniLabRed, fontWeight = FontWeight.Bold)
             }
@@ -2454,7 +2516,9 @@ fun CommentNameRequiredDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("comment_name_dialog_cancel")
+                modifier = Modifier
+                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                    .testTag("comment_name_dialog_cancel")
             ) {
                 Text("Cancel", color = AniLabTextSecondary)
             }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -42,6 +43,8 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,26 +113,32 @@ fun ScheduleScreen(
                     }
                 }
 
+                val isTv = LocalIsTv.current
                 // 50x78dp capsule date strip (-7 days before today .. Today .. +7 days after)
                 LazyRow(
                     state = dateStripState,
-                    contentPadding = PaddingValues(horizontal = 24.dp),
+                    contentPadding = PaddingValues(
+                        horizontal = 24.dp,
+                        vertical = if (isTv) 8.dp else 0.dp
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     itemsIndexed(state.days) { index, day ->
                         val selected = index == state.selectedDayIndex
+                        val pillShape = RoundedCornerShape(100.dp)
                         Column(
                             modifier = Modifier
                                 .width(50.dp)
                                 .height(78.dp)
-                                .clip(RoundedCornerShape(100.dp))
+                                .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.07f, borderWidth = 2.dp)
+                                .clip(pillShape)
                                 .then(
                                     if (selected) {
                                         Modifier.background(AniLabRed)
                                     } else {
                                         Modifier
                                             .background(Color.Transparent)
-                                            .border(1.5.dp, AniLabTextGray, RoundedCornerShape(100.dp))
+                                            .border(1.5.dp, AniLabTextGray, pillShape)
                                     }
                                 )
                                 .clickable { viewModel.selectDay(index) }
@@ -248,19 +257,25 @@ internal fun AniLabReleaseSlotItem(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        val rowShape = RoundedCornerShape(12.dp)
         // 150x112.5dp thumbnail + title + Episode X + red My List pill button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .tvFocusGlow(shape = rowShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                .clip(rowShape)
                 .clickable(onClick = onCardClick)
+                .padding(4.dp)
                 .testTag("schedule_slot_${slot.anime.id}"),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val thumbShape = RoundedCornerShape(12.dp)
             Box(
                 modifier = Modifier
                     .width(150.dp)
                     .height(112.5.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .tvFocusGlow(shape = thumbShape, glowColor = AniLabRed, focusedScale = 1.04f, borderWidth = 2.dp)
+                    .clip(thumbShape)
                     .background(AniLabCard)
                     .clickable(onClick = onCardClick)
                     .testTag("schedule_slot_thumbnail_${slot.anime.id}")
@@ -299,15 +314,17 @@ internal fun AniLabReleaseSlotItem(
                     maxLines = 1
                 )
                 Spacer(modifier = Modifier.height(10.dp))
+                val listBtnShape = RoundedCornerShape(100.dp)
                 if (inWatchlist) {
                     OutlinedButton(
                         onClick = onToggleWatchlist,
-                        shape = RoundedCornerShape(100.dp),
+                        shape = listBtnShape,
                         border = BorderStroke(1.5.dp, AniLabRed),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = AniLabRed),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier
                             .height(32.dp)
+                            .tvFocusGlow(shape = listBtnShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
                             .testTag("schedule_mylist_${slot.anime.id}")
                     ) {
                         Icon(
@@ -330,10 +347,11 @@ internal fun AniLabReleaseSlotItem(
                             containerColor = AniLabRed,
                             contentColor = Color.White
                         ),
-                        shape = RoundedCornerShape(100.dp),
+                        shape = listBtnShape,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         modifier = Modifier
                             .height(32.dp)
+                            .tvFocusGlow(shape = listBtnShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
                             .testTag("schedule_mylist_${slot.anime.id}")
                     ) {
                         Image(

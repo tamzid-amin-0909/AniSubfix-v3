@@ -250,14 +250,6 @@ fun DetailScreen(
             var allowDetailBackdrop by remember(anime.id) {
                 mutableStateOf(clickedCardPoster == null)
             }
-            val showDetailTitleArt = com.example.ui.components.LocalShowDetailTitleArt.current
-            val showEpisodeImages = com.example.ui.components.LocalShowEpisodeImages.current
-            var detailTitleLogoUrl by remember(anime.id) { mutableStateOf<String?>(null) }
-            androidx.compose.runtime.LaunchedEffect(anime.id, anime.malId, showDetailTitleArt) {
-                if (showDetailTitleArt && detailTitleLogoUrl == null) {
-                    detailTitleLogoUrl = viewModel.fetchTitleLogoUrl(anime.id, anime.malId)
-                }
-            }
             androidx.compose.runtime.LaunchedEffect(anime.id) {
                 if (clickedCardPoster != null && !allowDetailBackdrop) {
                     kotlinx.coroutines.delay(2000L)
@@ -461,52 +453,25 @@ fun DetailScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    val activeTvLogo = if (showDetailTitleArt && allowDetailBackdrop) {
-                                        detailTitleLogoUrl?.takeIf { it.isNotBlank() }
-                                    } else {
-                                        null
-                                    }
-                                    androidx.compose.animation.Crossfade(
-                                        targetState = activeTvLogo,
-                                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 1200),
-                                        label = "detail_tv_title_art_fade"
-                                    ) { logoUrl ->
-                                        if (!logoUrl.isNullOrBlank()) {
-                                            coil.compose.AsyncImage(
-                                                model = coil.request.ImageRequest.Builder(context)
-                                                    .data(logoUrl)
-                                                    .allowHardware(false)
-                                                    .crossfade(false)
-                                                    .build(),
-                                                contentDescription = anime.title,
-                                                contentScale = ContentScale.Fit,
-                                                alignment = Alignment.CenterStart,
-                                                modifier = Modifier
-                                                    .width(300.dp)
-                                                    .height(74.dp)
-                                            )
-                                        } else {
-                                            Text(
-                                                text = anime.title,
-                                                style = MaterialTheme.typography.headlineLarge.copy(
-                                                    fontSize = 30.sp,
-                                                    lineHeight = 34.sp,
-                                                    fontWeight = FontWeight.ExtraBold
-                                                ),
-                                                color = Color.White,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = anime.title,
+                                        style = MaterialTheme.typography.headlineLarge.copy(
+                                            fontSize = 30.sp,
+                                            lineHeight = 34.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
                                                 .tvFocusGlow(shape = RoundedCornerShape(6.dp), focusedScale = 1.06f, borderWidth = 1.5.dp)
+                                                .clip(RoundedCornerShape(6.dp))
                                                 .clickable { showRatingSheet = true }
                                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                                 .testTag("detail_rating_trigger"),
@@ -701,44 +666,17 @@ fun DetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val activeMobileLogo = if (showDetailTitleArt && allowDetailBackdrop) {
-                                detailTitleLogoUrl?.takeIf { it.isNotBlank() }
-                            } else {
-                                null
-                            }
-                            androidx.compose.animation.Crossfade(
-                                targetState = activeMobileLogo,
-                                animationSpec = androidx.compose.animation.core.tween(durationMillis = 1200),
-                                modifier = Modifier.weight(1f),
-                                label = "detail_mobile_title_art_fade"
-                            ) { logoUrl ->
-                                if (!logoUrl.isNullOrBlank()) {
-                                    coil.compose.AsyncImage(
-                                        model = coil.request.ImageRequest.Builder(context)
-                                            .data(logoUrl)
-                                            .crossfade(false)
-                                            .build(),
-                                        contentDescription = anime.title,
-                                        contentScale = ContentScale.Fit,
-                                        alignment = Alignment.CenterStart,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(54.dp)
-                                    )
-                                } else {
-                                    Text(
-                                        text = anime.title,
-                                        style = MaterialTheme.typography.headlineSmall.copy(
-                                            fontSize = 24.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = Color.White,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            }
+                            Text(
+                                text = anime.title,
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                             Spacer(modifier = Modifier.width(8.dp))
                             IconButton(
                                 onClick = {
@@ -928,7 +866,11 @@ fun DetailScreen(
                                 ),
                                 color = AniLabRed,
                                 modifier = if (isDownloadStatus && navigateToDownloads != null) {
-                                    Modifier.clickable { navigateToDownloads() }
+                                    Modifier
+                                        .tvFocusGlow(shape = RoundedCornerShape(6.dp), focusedScale = 1.04f, borderWidth = 1.5.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { navigateToDownloads() }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
                                 } else {
                                     Modifier
                                 }
@@ -1114,14 +1056,14 @@ fun DetailScreen(
                                                 )
                                             }
                                         }
-                                        val episodeImageKey = if (showEpisodeImages && episode.thumbnailUrl.isNotBlank()) {
-                                            episode.thumbnailUrl
+                                        val episodeImageKey = if (isTv) {
+                                            anime.posterKey.ifBlank { anime.bannerKey }
                                         } else {
                                             anime.bannerKey.ifBlank { anime.posterKey }
                                         }
                                         AniLabEpisodeCard(
                                             bannerKey = episodeImageKey,
-                                            fallbackPosterKey = anime.posterKey,
+                                            fallbackPosterKey = episodeImageKey,
                                             episode = episode,
                                             isDownloaded = isDownloaded,
                                             onPlay = onPlayEp,
@@ -1726,15 +1668,23 @@ fun CommentRowItem(
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 if (isOwn) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_delete),
-                        contentDescription = "Delete your comment",
+                    Box(
                         modifier = Modifier
-                            .size(16.dp)
+                            .minimumInteractiveComponentSize()
+                            .tvFocusGlow(shape = CircleShape, focusedScale = 1.12f, borderWidth = 1.5.dp)
+                            .clip(CircleShape)
                             .clickable(onClick = onDelete)
+                            .padding(6.dp)
                             .testTag("detail_comment_delete_${comment.id}"),
-                        colorFilter = ColorFilter.tint(AniLabTextSecondary)
-                    )
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_delete),
+                            contentDescription = "Delete your comment",
+                            modifier = Modifier.size(16.dp),
+                            colorFilter = ColorFilter.tint(AniLabTextSecondary)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
@@ -1746,6 +1696,7 @@ fun CommentRowItem(
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier
+                    .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.08f, borderWidth = 1.5.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onToggleLike)
                     .padding(horizontal = 4.dp, vertical = 3.dp)

@@ -141,6 +141,7 @@ fun AniLabScreenHeader(
                 modifier = Modifier
                     .size(44.dp)
                     .minimumInteractiveComponentSize()
+                    .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                     .testTag("header_search_button")
             ) {
                 Image(
@@ -609,9 +610,11 @@ fun FloatingContinueBar(
     onDismissClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val barShape = RoundedCornerShape(8.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .tvFocusGlow(shape = barShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
             .background(AniLabFloatingBar)
             .clickable(onClick = onContinueClick)
             .padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
@@ -664,10 +667,13 @@ fun FloatingContinueBar(
             }
         }
 
+        val dismissShape = RoundedCornerShape(8.dp)
         Box(
             modifier = Modifier
                 .width(64.dp)
                 .height(58.dp)
+                .tvFocusGlow(shape = dismissShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                .clip(dismissShape)
                 .clickable(onClick = onDismissClick)
                 .testTag("floating_continue_close"),
             contentAlignment = Alignment.Center
@@ -938,29 +944,44 @@ fun AniLabSearchSkeleton(
             }
         }
     } else {
-        val spacing = if (safeCols == 2) 12.dp else 10.dp
-        val ratio = if (safeCols == 2) 0.70f else 5f / 7f
+        val isTvGrid = com.example.util.LocalIsTv.current
+        val cols = if (isTvGrid) 6 else safeCols
+        val spacing = if (isTvGrid) 14.dp else if (safeCols == 2) 12.dp else 10.dp
+        val vSpacing = if (isTvGrid) 18.dp else spacing
+        val ratio = if (isTvGrid) 150f / 200f else if (safeCols == 2) 0.70f else 5f / 7f
         Column(
             modifier = modifier
                 .fillMaxSize()
                 .background(AniLabSurface)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = if (isTvGrid) 28.dp else 16.dp, vertical = 14.dp)
                 .testTag("search_skeleton_grid"),
-            verticalArrangement = Arrangement.spacedBy(spacing)
+            verticalArrangement = Arrangement.spacedBy(vSpacing)
         ) {
-            repeat(3) {
+            repeat(if (isTvGrid) 2 else 3) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(spacing)
                 ) {
-                    repeat(safeCols) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .aspectRatio(ratio)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(shimmerBrush)
-                        )
+                    repeat(cols) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(ratio)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(shimmerBrush)
+                            )
+                            if (isTvGrid) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.75f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(shimmerBrush)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1118,9 +1139,6 @@ val LocalHomeCardScale = staticCompositionLocalOf { 1.0f }
 val LocalShowRatingBadge = staticCompositionLocalOf { true }
 val LocalShowHdBadge = staticCompositionLocalOf { true }
 val LocalShowHomeCardTitle = staticCompositionLocalOf { false }
-val LocalShowDetailTitleArt = staticCompositionLocalOf { false }
-val LocalShowSliderTitleArt = staticCompositionLocalOf { true }
-val LocalShowEpisodeImages = staticCompositionLocalOf { false }
 val LocalBottomChromePadding = staticCompositionLocalOf { 0.dp }
 
 @Composable
@@ -1179,12 +1197,15 @@ fun AniLabEmptyState(
         )
         if (actionLabel != null && onAction != null) {
             Spacer(modifier = Modifier.height(22.dp))
+            val btnShape = RoundedCornerShape(100.dp)
             Button(
                 onClick = onAction,
                 colors = ButtonDefaults.buttonColors(containerColor = AniLabRed),
-                shape = RoundedCornerShape(100.dp),
+                shape = btnShape,
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                modifier = Modifier.testTag("empty_action_button")
+                modifier = Modifier
+                    .tvFocusGlow(shape = btnShape, glowColor = AniLabRed, focusedScale = 1.05f, borderWidth = 2.dp)
+                    .testTag("empty_action_button")
             ) {
                 Text(actionLabel, color = Color.White, fontWeight = FontWeight.Bold)
             }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.testTag
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.util.tvFocusGlow
 import com.example.data.model.ServerMode
 import com.example.ui.components.LiquidScreenMorphContainer
 import com.example.ui.components.LocalBottomChromePadding
@@ -158,9 +160,7 @@ fun ProfileScreen(
                 onHomeCardScaleChange = viewModel::setHomeCardScale,
                 onShowRatingBadgeChange = viewModel::setShowRatingBadge,
                 onShowHdBadgeChange = viewModel::setShowHdBadge,
-                onShowHomeCardTitleChange = viewModel::setShowHomeCardTitle,
-                onShowDetailTitleArtChange = viewModel::setShowDetailTitleArt,
-                onShowEpisodeImagesChange = viewModel::setShowEpisodeImages
+                onShowHomeCardTitleChange = viewModel::setShowHomeCardTitle
             )
             return@LiquidScreenMorphContainer
         }
@@ -432,6 +432,12 @@ fun ProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(58.dp)
+                            .tvFocusGlow(
+                                shape = RoundedCornerShape(100.dp),
+                                glowColor = AniLabRed,
+                                focusedScale = 1.03f,
+                                borderWidth = 2.5.dp
+                            )
                             .testTag("profile_continue_button")
                     ) {
                         Text(
@@ -522,8 +528,16 @@ private fun AniLabButtonSettingsRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .tvFocusGlow(
+                shape = RoundedCornerShape(12.dp),
+                glowColor = AniLabRed,
+                focusedScale = 1.02f,
+                borderWidth = 2.5.dp
+            )
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {

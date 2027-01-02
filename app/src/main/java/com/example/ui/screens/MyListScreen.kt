@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -53,11 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,6 +123,7 @@ fun MyListScreen(
         "Downloads (${state.downloads.size})"
     )
 
+    val isTv = LocalIsTv.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -128,15 +135,20 @@ fun MyListScreen(
         )
 
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(
+                horizontal = if (isTv) 24.dp else 16.dp,
+                vertical = if (isTv) 10.dp else 6.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp)
         ) {
             items(tabs.size) { index ->
                 val selected = selectedTab == index
+                val tabShape = RoundedCornerShape(100.dp)
                 Box(
                     modifier = Modifier
                         .height(34.dp)
-                        .clip(RoundedCornerShape(100.dp))
+                        .tvFocusGlow(shape = tabShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .clip(tabShape)
                         .background(if (selected) AniLabRed else AniLabChipInactive)
                         .clickable { selectedTab = index }
                         .padding(horizontal = 14.dp),
@@ -178,16 +190,23 @@ fun MyListScreen(
                     state.downloads.filter { it.downloadState == "COMPLETED" }.sumOf { it.sizeMb }
                 }
                 val downloadsListState = rememberLazyListState()
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
                 LazyColumn(
                     state = downloadsListState,
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
+                        start = if (isTv) 28.dp else 16.dp,
+                        end = if (isTv) 28.dp else 16.dp,
                         top = 16.dp,
                         bottom = 16.dp + bottomChromePadding
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.testTag("downloads_list")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (isTv) Modifier.widthIn(max = 920.dp) else Modifier)
+                        .testTag("downloads_list")
                 ) {
                     item(key = "downloads_summary") {
                         Row(
@@ -237,6 +256,7 @@ fun MyListScreen(
                         )
                     }
                 }
+                }
             }
         } else {
             val activeItems = when (selectedTab) {
@@ -260,15 +280,15 @@ fun MyListScreen(
                 val myListGridState = rememberLazyGridState()
                 LazyVerticalGrid(
                     state = myListGridState,
-                    columns = GridCells.Fixed(3),
+                    columns = if (isTv) GridCells.Adaptive(minSize = 158.dp) else GridCells.Fixed(3),
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
+                        start = if (isTv) 28.dp else 16.dp,
+                        end = if (isTv) 28.dp else 16.dp,
                         top = 14.dp,
                         bottom = 14.dp + bottomChromePadding
                     ),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 12.dp),
                     modifier = Modifier.testTag("mylist_grid")
                 ) {
                     gridItemsIndexed(
@@ -284,7 +304,8 @@ fun MyListScreen(
                             rarityTitle = state.summonRarities[entry.animeId],
                             onClick = openAnime,
                             onPinClick = togglePin,
-                            onOptionClick = openOptions
+                            onOptionClick = openOptions,
+                            isTv = isTv
                         )
                     }
                 }
@@ -326,10 +347,12 @@ fun MyListScreen(
                 // Status switchers
                 WatchlistStatus.entries.forEach { status ->
                     val current = target.status == status.name
+                    val rowShape = RoundedCornerShape(10.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .tvFocusGlow(shape = rowShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                            .clip(rowShape)
                             .clickable {
                                 viewModel.updateStatus(target, status)
                                 actionTarget = null
@@ -350,10 +373,12 @@ fun MyListScreen(
                 }
 
                 // Remove from list
+                val removeShape = RoundedCornerShape(10.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .tvFocusGlow(shape = removeShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                        .clip(removeShape)
                         .clickable {
                             viewModel.removeFromWatchlist(target.animeId)
                             actionTarget = null
@@ -380,13 +405,15 @@ fun MyListScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MyListPosterTile(
     entry: WatchlistEntity,
     rarityTitle: String? = null,
     onClick: () -> Unit,
     onPinClick: () -> Unit,
-    onOptionClick: () -> Unit
+    onOptionClick: () -> Unit,
+    isTv: Boolean = LocalIsTv.current
 ) {
     val rarity = remember(rarityTitle) {
         com.example.ui.components.ShuffleRarity.fromTitle(rarityTitle)
@@ -394,7 +421,8 @@ private fun MyListPosterTile(
     val tileShape = RoundedCornerShape(12.dp)
     val baseModifier = Modifier
         .fillMaxWidth()
-        .aspectRatio(5f / 7f)
+        .aspectRatio(if (isTv) 150f / 200f else 5f / 7f)
+        .tvFocusGlow(shape = tileShape, glowColor = AniLabRed, focusedScale = 1.06f)
         .let { m ->
             if (rarity != null) {
                 m.border(
@@ -406,84 +434,108 @@ private fun MyListPosterTile(
         }
         .clip(tileShape)
         .background(AniLabCard)
-        .clickable(onClick = onClick)
+        .combinedClickable(
+            onClick = onClick,
+            onLongClick = onOptionClick
+        )
         .testTag("watchlist_item_${entry.animeId}")
 
-    Box(modifier = baseModifier) {
-        AsyncPosterImage(
-            posterKeyOrUrl = entry.posterKey,
-            contentDescription = entry.title,
-            modifier = Modifier.fillMaxSize(),
-            targetWidthPx = 225,
-            targetHeightPx = 315,
-            contentScale = ContentScale.Crop
-        )
-
-        // Top-left white ageRating pill
-        if (com.example.ui.components.LocalShowRatingBadge.current && entry.ageRating.isNotBlank()) {
-            com.example.ui.components.PosterRatingBadge(
-                text = entry.ageRating,
-                referenceHorizontalPadding = 7.dp,
-                badgeVerticalPadding = 2.dp,
-                baseFontSizeSp = 10f,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = baseModifier) {
+            AsyncPosterImage(
+                posterKeyOrUrl = entry.posterKey,
+                contentDescription = entry.title,
+                modifier = Modifier.fillMaxSize(),
+                targetWidthPx = 225,
+                targetHeightPx = 315,
+                contentScale = ContentScale.Crop
             )
-        }
 
-        // Bottom rarity badge for anime saved from Shuffle ("My Summons" look)
-        if (rarity != null) {
-            com.example.ui.components.RarityBadgePill(
-                rarity = rarity,
-                compact = true,
+            // Top-left white ageRating pill
+            if (com.example.ui.components.LocalShowRatingBadge.current && entry.ageRating.isNotBlank()) {
+                com.example.ui.components.PosterRatingBadge(
+                    text = entry.ageRating,
+                    referenceHorizontalPadding = 7.dp,
+                    badgeVerticalPadding = 2.dp,
+                    baseFontSizeSp = 10f,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                )
+            }
+
+            // Bottom rarity badge for anime saved from Shuffle ("My Summons" look)
+            if (rarity != null) {
+                com.example.ui.components.RarityBadgePill(
+                    rarity = rarity,
+                    compact = true,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp)
+                )
+            }
+
+            // Top-right Pin indicator & Option button (item_my_list.xml imagePin + imageOption)
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp)
-            )
-        }
-
-        // Top-right Pin indicator & Option button (item_my_list.xml imagePin + imageOption)
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (entry.isPinned) {
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (entry.isPinned) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x99121318))
+                            .focusProperties { canFocus = !isTv }
+                            .clickable(onClick = onPinClick),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_pin),
+                            contentDescription = "Pinned",
+                            modifier = Modifier.size(16.dp),
+                            colorFilter = ColorFilter.tint(AniLabRed)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(2.dp))
+                }
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(30.dp)
+                        .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                         .clip(CircleShape)
                         .background(Color(0x99121318))
-                        .clickable(onClick = onPinClick),
+                        .focusProperties { canFocus = !isTv }
+                        .clickable(onClick = onOptionClick)
+                        .testTag("mylist_option_${entry.animeId}"),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_pin),
-                        contentDescription = "Pinned",
-                        modifier = Modifier.size(16.dp),
-                        colorFilter = ColorFilter.tint(AniLabRed)
+                        painter = painterResource(id = R.drawable.ic_option),
+                        contentDescription = "Options for ${entry.title}",
+                        modifier = Modifier.size(18.dp),
+                        colorFilter = ColorFilter.tint(Color.White)
                     )
                 }
-                Spacer(modifier = Modifier.width(2.dp))
             }
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x99121318))
-                    .clickable(onClick = onOptionClick)
-                    .testTag("mylist_option_${entry.animeId}"),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_option),
-                    contentDescription = "Options for ${entry.title}",
-                    modifier = Modifier.size(18.dp),
-                    colorFilter = ColorFilter.tint(Color.White)
-                )
-            }
+        }
+        if (isTv) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 16.sp
+                ),
+                color = Color.White.copy(alpha = 0.94f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -494,10 +546,12 @@ private fun SheetActionRow(
     label: String,
     onClick: () -> Unit
 ) {
+    val rowShape = RoundedCornerShape(10.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .tvFocusGlow(shape = rowShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+            .clip(rowShape)
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp, horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -542,12 +596,16 @@ private fun DownloadAnimeGroupCard(
             .testTag("download_group_${first.animeId}")
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
+            val headerRowShape = RoundedCornerShape(10.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tvFocusGlow(shape = headerRowShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(headerRowShape)
                     .clickable(onClick = {
                         if (firstPlayable != null) onPlayEpisode(firstPlayable) else onAnimeClick()
-                    }),
+                    })
+                    .padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AsyncPosterImage(
@@ -591,6 +649,7 @@ private fun DownloadAnimeGroupCard(
                         onClick = { onPlayEpisode(firstPlayable) },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                             .testTag("download_group_play_${first.animeId}")
                     ) {
                         Icon(
@@ -615,10 +674,18 @@ private fun DownloadAnimeGroupCard(
                     )
                 }
                 val isCompleted = download.downloadState == "COMPLETED"
+                val epRowShape = RoundedCornerShape(8.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .then(
+                            if (isCompleted) {
+                                Modifier.tvFocusGlow(shape = epRowShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clip(epRowShape)
                         .clickable(enabled = isCompleted) { onPlayEpisode(download) }
                         .padding(vertical = 4.dp, horizontal = 4.dp)
                         .testTag("download_ep_row_${download.id}"),
@@ -718,6 +785,7 @@ private fun DownloadAnimeGroupCard(
                                 onClick = { onPauseEpisode(download) },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                                     .testTag("download_pause_${download.id}")
                             ) {
                                 Icon(
@@ -732,6 +800,7 @@ private fun DownloadAnimeGroupCard(
                                 onClick = { onResumeEpisode(download) },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                                     .testTag("download_resume_${download.id}")
                             ) {
                                 Icon(
@@ -744,6 +813,7 @@ private fun DownloadAnimeGroupCard(
                                 onClick = { onRetryEpisode(download) },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                                     .testTag("download_retry_${download.id}")
                             ) {
                                 Icon(
@@ -758,6 +828,7 @@ private fun DownloadAnimeGroupCard(
                                 onClick = { onRetryEpisode(download) },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                                     .testTag("download_retry_${download.id}")
                             ) {
                                 Icon(
@@ -772,6 +843,7 @@ private fun DownloadAnimeGroupCard(
                                 onClick = { onPlayEpisode(download) },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                                     .testTag("download_play_${download.id}")
                             ) {
                                 Icon(
@@ -787,6 +859,7 @@ private fun DownloadAnimeGroupCard(
                         onClick = { onDeleteEpisode(download) },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                             .testTag("download_delete_${download.id}")
                     ) {
                         Icon(

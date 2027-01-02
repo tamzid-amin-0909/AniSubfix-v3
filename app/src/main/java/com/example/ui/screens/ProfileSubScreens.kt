@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -67,6 +69,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import coil.compose.AsyncImage
 import com.example.data.local.ProfileNameValidator
@@ -79,12 +82,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -322,12 +331,14 @@ fun EditProfileSubScreen(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
+                                .tvFocusGlow(shape = RoundedCornerShape(12.dp), focusedScale = 1.05f, borderWidth = 2.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     selectedAvatarUrl = character.imageUrl
                                     onSelectCharacterAvatar(character)
                                     selectingAvatar = false
                                 }
+                                .padding(4.dp)
                                 .testTag("profile_default_avatar_${character.id}")
                         ) {
                             Box(
@@ -371,6 +382,7 @@ fun EditProfileSubScreen(
                         Box(
                             modifier = Modifier
                                 .aspectRatio(1f)
+                                .tvFocusGlow(shape = CircleShape, focusedScale = 1.06f, borderWidth = 2.5.dp)
                                 .clip(CircleShape)
                                 .then(
                                     if (isSelected) Modifier.border(3.dp, AniLabRed, CircleShape)
@@ -421,6 +433,8 @@ fun EditProfileSubScreen(
             Box(
                 modifier = Modifier
                     .size(140.dp)
+                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.05f, borderWidth = 2.5.dp)
+                    .clip(CircleShape)
                     .clickable { selectingAvatar = true }
                     .testTag("edit_avatar_button")
             ) {
@@ -455,6 +469,7 @@ fun EditProfileSubScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(60.dp)
+                    .tvFocusGlow(shape = RoundedCornerShape(14.dp), focusedScale = 1.01f, borderWidth = 2.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(AniLabCard)
                     .then(
@@ -555,12 +570,14 @@ fun EditProfileSubScreen(
                         fontWeight = FontWeight.SemiBold,
                         color = AniLabTextSecondary
                     )
+                    val isTv = LocalIsTv.current
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AudioType.entries.forEach { audio ->
                             val selected = prefs.defaultAudioType == audio
                             Box(
                                 modifier = Modifier
                                     .height(34.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.06f, borderWidth = 2.dp)
                                     .clip(RoundedCornerShape(100.dp))
                                     .background(if (selected) AniLabRed else AniLabChipInactive)
                                     .clickable { onDefaultAudioChange(audio) }
@@ -571,12 +588,16 @@ fun EditProfileSubScreen(
                             }
                         }
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         items(VideoQuality.entries) { quality ->
                             val selected = prefs.defaultQuality == quality
                             Box(
                                 modifier = Modifier
                                     .height(32.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.06f, borderWidth = 2.dp)
                                     .clip(RoundedCornerShape(100.dp))
                                     .background(if (selected) AniLabRed else AniLabChipInactive)
                                     .clickable { onDefaultQualityChange(quality) }
@@ -588,7 +609,12 @@ fun EditProfileSubScreen(
                         }
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onAutoPlayChange(!prefs.autoPlayNext) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -596,11 +622,17 @@ fun EditProfileSubScreen(
                         Switch(
                             checked = prefs.autoPlayNext,
                             onCheckedChange = onAutoPlayChange,
-                            colors = SwitchDefaults.colors(checkedTrackColor = AniLabRed)
+                            colors = SwitchDefaults.colors(checkedTrackColor = AniLabRed),
+                            modifier = Modifier.focusProperties { canFocus = !isTv }
                         )
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSkipIntroChange(!prefs.skipIntroEnabled) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -608,7 +640,8 @@ fun EditProfileSubScreen(
                         Switch(
                             checked = prefs.skipIntroEnabled,
                             onCheckedChange = onSkipIntroChange,
-                            colors = SwitchDefaults.colors(checkedTrackColor = AniLabRed)
+                            colors = SwitchDefaults.colors(checkedTrackColor = AniLabRed),
+                            modifier = Modifier.focusProperties { canFocus = !isTv }
                         )
                     }
                 }
@@ -635,6 +668,7 @@ fun EditProfileSubScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 20.dp)
                 .height(58.dp)
+                .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.02f, borderWidth = 2.5.dp)
                 .testTag("edit_profile_update_button")
         ) {
             Text("Update", fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -728,6 +762,7 @@ fun SecuritySubScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp, vertical = 20.dp)
                     .height(58.dp)
+                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.02f, borderWidth = 2.5.dp)
             ) {
                 Text("Update", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
@@ -735,6 +770,7 @@ fun SecuritySubScreen(
         return
     }
 
+    val isTv = LocalIsTv.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -764,7 +800,12 @@ fun SecuritySubScreen(
             )
             Spacer(modifier = Modifier.height(18.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvFocusGlow(shape = RoundedCornerShape(12.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onRememberMeChange(!rememberMe) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -776,7 +817,8 @@ fun SecuritySubScreen(
                 Switch(
                     checked = rememberMe,
                     onCheckedChange = onRememberMeChange,
-                    colors = SwitchDefaults.colors(checkedTrackColor = AniLabRed)
+                    colors = SwitchDefaults.colors(checkedTrackColor = AniLabRed),
+                    modifier = Modifier.focusProperties { canFocus = !isTv }
                 )
             }
 
@@ -791,6 +833,7 @@ fun SecuritySubScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(58.dp)
+                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.02f, borderWidth = 2.5.dp)
                     .testTag("change_password_button")
             ) {
                 Text("Change password", fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -820,6 +863,7 @@ fun SecuritySubScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("clear_watch_history_button")
                 ) {
                     Text("Clear Watch History", fontSize = 12.sp, color = AniLabRed, fontWeight = FontWeight.Bold)
@@ -834,6 +878,7 @@ fun SecuritySubScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("clear_search_history_button")
                 ) {
                     Text("Clear Search", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
@@ -929,6 +974,7 @@ fun HelpCenterSubScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.02f, borderWidth = 2.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_notification),
@@ -952,11 +998,14 @@ fun HelpCenterSubScreen(
             }
 
             item(key = "reduce_animations") {
+                val isTv = LocalIsTv.current
                 Surface(
                     color = AniLabCard,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tvFocusGlow(shape = RoundedCornerShape(16.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
                         .clickable { onReduceAnimationsChange(!prefs.reduceAnimations) }
                 ) {
@@ -993,7 +1042,9 @@ fun HelpCenterSubScreen(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = AniLabRed
                             ),
-                            modifier = Modifier.testTag("player_settings_reduce_animations_switch")
+                            modifier = Modifier
+                                .focusProperties { canFocus = !isTv }
+                                .testTag("player_settings_reduce_animations_switch")
                         )
                     }
                 }
@@ -1033,13 +1084,15 @@ fun HelpCenterSubScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                                .horizontalScroll(rememberScrollState())
+                                .padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             PerformancePreset.entries.forEach { preset ->
                                 Box(
                                     modifier = Modifier
                                         .height(36.dp)
+                                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.05f, borderWidth = 2.dp)
                                         .clip(RoundedCornerShape(100.dp))
                                         .background(AniLabChipInactive)
                                         .border(1.dp, AniLabRed.copy(alpha = 0.45f), RoundedCornerShape(100.dp))
@@ -1164,10 +1217,14 @@ fun HelpCenterSubScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        val isTv = LocalIsTv.current
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onLoggingEnabledChange(!prefs.loggingEnabled) },
+                                .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onLoggingEnabledChange(!prefs.loggingEnabled) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1197,7 +1254,9 @@ fun HelpCenterSubScreen(
                                     checkedThumbColor = Color.White,
                                     checkedTrackColor = AniLabRed
                                 ),
-                                modifier = Modifier.testTag("player_settings_logging_switch")
+                                modifier = Modifier
+                                    .focusProperties { canFocus = !isTv }
+                                    .testTag("player_settings_logging_switch")
                             )
                         }
 
@@ -1226,6 +1285,7 @@ fun HelpCenterSubScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                                     .testTag("player_settings_view_logs_button")
                             ) {
                                 Text("View Logs", fontSize = 12.sp, color = AniLabRed, fontWeight = FontWeight.Bold)
@@ -1237,6 +1297,7 @@ fun HelpCenterSubScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                                     .testTag("help_center_subtitle_log_button")
                             ) {
                                 Text("Subtitle Log", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
@@ -1258,6 +1319,7 @@ fun HelpCenterSubScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                                     .testTag("player_settings_share_logs_button")
                             ) {
                                 Text("Share Logs", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
@@ -1331,6 +1393,7 @@ fun HelpCenterSubScreen(
                                 modifier = Modifier
                                     .weight(1.25f)
                                     .height(40.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                                     .testTag("help_center_view_crash_log_button")
                             ) {
                                 Text("View Crash", fontSize = 12.sp, color = AniLabRed, fontWeight = FontWeight.Bold)
@@ -1352,6 +1415,7 @@ fun HelpCenterSubScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(40.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                                     .testTag("help_center_share_crash_log_button")
                             ) {
                                 Text("Share", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
@@ -1366,6 +1430,7 @@ fun HelpCenterSubScreen(
                                 modifier = Modifier
                                     .weight(0.9f)
                                     .height(40.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                                     .testTag("help_center_clear_crash_log_button")
                             ) {
                                 Text("Clear", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
@@ -1399,6 +1464,8 @@ private fun HelpCenterActionCard(
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusGlow(shape = RoundedCornerShape(16.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -1542,6 +1609,7 @@ fun AuthSubScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(58.dp)
+                .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.02f, borderWidth = 2.5.dp)
                 .testTag("auth_submit_button")
         ) {
             Text(
@@ -1577,6 +1645,7 @@ fun AuthSubScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(58.dp)
+                .tvFocusGlow(shape = RoundedCornerShape(16.dp), focusedScale = 1.02f, borderWidth = 2.5.dp)
                 .testTag("auth_google_button")
         ) {
             Image(
@@ -1600,10 +1669,14 @@ fun AuthSubScreen(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = AniLabRed,
-                modifier = Modifier.clickable {
-                    errorText = null
-                    isRegisterMode = !isRegisterMode
-                }
+                modifier = Modifier
+                    .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.06f, borderWidth = 2.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        errorText = null
+                        isRegisterMode = !isRegisterMode
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             )
         }
         Spacer(modifier = Modifier.height(28.dp))
@@ -1677,6 +1750,7 @@ fun LogOutBottomSheet(
                     modifier = Modifier
                         .weight(1f)
                         .height(58.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.5.dp)
                         .testTag("logout_cancel_button")
                 ) {
                     Text("Cancel", fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -1691,6 +1765,7 @@ fun LogOutBottomSheet(
                     modifier = Modifier
                         .weight(1f)
                         .height(58.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.5.dp)
                         .testTag("logout_confirm_button")
                 ) {
                     Text("Yes, Logout", fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -1713,6 +1788,7 @@ private fun AniLabInputField(
         modifier = Modifier
             .fillMaxWidth()
             .height(60.dp)
+            .tvFocusGlow(shape = RoundedCornerShape(14.dp), focusedScale = 1.01f, borderWidth = 2.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(AniLabCard)
             .padding(horizontal = 20.dp),
@@ -1736,7 +1812,12 @@ private fun AniLabInputField(
             )
         }
         if (isPassword) {
-            IconButton(onClick = { hidden = !hidden }, modifier = Modifier.size(32.dp)) {
+            IconButton(
+                onClick = { hidden = !hidden },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.08f, borderWidth = 2.dp)
+            ) {
                 Icon(
                     imageVector = if (hidden) AniLabIcons.VisibilityOff else AniLabIcons.Visibility,
                     contentDescription = if (hidden) "Show password" else "Hide password",
@@ -1890,12 +1971,15 @@ fun SubtitleSettingsSubScreen(
                 }
             )
 
+            val isTv = LocalIsTv.current
             Surface(
                 color = AniLabCard,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp, vertical = 10.dp)
+                    .tvFocusGlow(shape = RoundedCornerShape(16.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
                     .clickable { onOnlyEnglishAndJapaneseSubsChange(!prefs.onlyEnglishAndJapaneseSubs) }
             ) {
@@ -1932,7 +2016,9 @@ fun SubtitleSettingsSubScreen(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = AniLabRed
                         ),
-                        modifier = Modifier.testTag("subtitle_settings_only_en_ja_switch")
+                        modifier = Modifier
+                            .focusProperties { canFocus = !isTv }
+                            .testTag("subtitle_settings_only_en_ja_switch")
                     )
                 }
             }
@@ -1959,6 +2045,7 @@ fun SubtitleSettingsSubScreen(
                 .fillMaxWidth()
                 .padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 10.dp)
                 .height(50.dp)
+                .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.02f, borderWidth = 2.5.dp)
                 .testTag("subtitle_settings_save_button")
         ) {
             Text("Save", fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -1977,7 +2064,7 @@ private fun SubtitleSliderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 20.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = 24.dp, end = 20.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -1995,7 +2082,7 @@ private fun SubtitleSliderRow(
             onValueChange = onValueChange,
             modifier = Modifier
                 .weight(1f)
-                .height(34.dp)
+                .height(if (LocalIsTv.current) 38.dp else 34.dp)
                 .testTag("subtitle_slider_${label.lowercase()}")
         )
     }
@@ -2013,8 +2100,15 @@ internal fun AniLabSubtitleSlider(
     onValueChangeFinished: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isTv = LocalIsTv.current
     val span = (range.endInclusive - range.start).coerceAtLeast(0.001f)
     val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
+    val latestValue by rememberUpdatedState(value)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val stepAmount = remember(span, steps) {
+        if (steps > 0) span / (steps + 1).toFloat() else (span / 20f).coerceAtLeast(0.01f)
+    }
 
     fun dispatchPosition(x: Float, totalWidth: Float) {
         val rawFraction = (x / totalWidth.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -2029,6 +2123,34 @@ internal fun AniLabSubtitleSlider(
 
     Box(
         modifier = modifier
+            .tvFocusGlow(
+                shape = RoundedCornerShape(100.dp),
+                glowColor = AniLabRed,
+                focusedScale = 1.03f,
+                borderWidth = 2.dp
+            )
+            .onPreviewKeyEvent { ev ->
+                if (isTv && ev.type == KeyEventType.KeyDown) {
+                    when (ev.key) {
+                        Key.DirectionLeft -> {
+                            val next = (latestValue - stepAmount).coerceIn(range.start, range.endInclusive)
+                            latestOnValueChange(next)
+                            latestOnFinished()
+                            true
+                        }
+                        Key.DirectionRight -> {
+                            val next = (latestValue + stepAmount).coerceIn(range.start, range.endInclusive)
+                            latestOnValueChange(next)
+                            latestOnFinished()
+                            true
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            }
+            .focusable(enabled = isTv)
             .pointerInput(range, steps) {
                 detectTapGestures { offset ->
                     dispatchPosition(offset.x, size.width.toFloat())
@@ -2043,7 +2165,8 @@ internal fun AniLabSubtitleSlider(
                     change.consume()
                     dispatchPosition(change.position.x, size.width.toFloat())
                 }
-            },
+            }
+            .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -2108,9 +2231,7 @@ fun PlayerSettingsSubScreen(
     onHomeCardScaleChange: (Float) -> Unit = {},
     onShowRatingBadgeChange: (Boolean) -> Unit = {},
     onShowHdBadgeChange: (Boolean) -> Unit = {},
-    onShowHomeCardTitleChange: (Boolean) -> Unit = {},
-    onShowDetailTitleArtChange: (Boolean) -> Unit = {},
-    onShowEpisodeImagesChange: (Boolean) -> Unit = {}
+    onShowHomeCardTitleChange: (Boolean) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -2142,11 +2263,12 @@ fun PlayerSettingsSubScreen(
             backTestTag = "player_settings_back"
         )
 
+        val isTv = LocalIsTv.current
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+                .padding(horizontal = 24.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Surface(
@@ -2154,8 +2276,9 @@ fun PlayerSettingsSubScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
+                    .tvFocusGlow(shape = RoundedCornerShape(16.dp), focusedScale = 1.02f, borderWidth = 2.dp)
                     .clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
                     .clickable(onClick = onOpenMorphSettings)
                     .testTag("player_settings_morph_effects_row")
             ) {
@@ -2227,6 +2350,7 @@ fun PlayerSettingsSubScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(44.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.04f, borderWidth = 2.dp)
                                     .clip(RoundedCornerShape(100.dp))
                                     .background(if (selected) AniLabRed else AniLabChipInactive)
                                     .clickable { onCatalogSourceChange(source) }
@@ -2280,6 +2404,7 @@ fun PlayerSettingsSubScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.04f, borderWidth = 2.dp)
                                     .clip(RoundedCornerShape(100.dp))
                                     .background(if (selected) AniLabRed else AniLabChipInactive)
                                     .clickable { onUsePureBlackBackgroundChange(isPureBlack) }
@@ -2327,13 +2452,18 @@ fun PlayerSettingsSubScreen(
                             onValueChange = { onHomeCardScaleChange(it) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(32.dp)
+                                .height(if (isTv) 38.dp else 32.dp)
                                 .testTag("settings_home_card_scale_slider")
                         )
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onShowRatingBadgeChange(!prefs.showRatingBadge) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2350,12 +2480,19 @@ fun PlayerSettingsSubScreen(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = AniLabRed
                             ),
-                            modifier = Modifier.testTag("settings_show_rating_badge_switch")
+                            modifier = Modifier
+                                .focusProperties { canFocus = !isTv }
+                                .testTag("settings_show_rating_badge_switch")
                         )
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onShowHdBadgeChange(!prefs.showHdBadge) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2372,12 +2509,19 @@ fun PlayerSettingsSubScreen(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = AniLabRed
                             ),
-                            modifier = Modifier.testTag("settings_show_hd_badge_switch")
+                            modifier = Modifier
+                                .focusProperties { canFocus = !isTv }
+                                .testTag("settings_show_hd_badge_switch")
                         )
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onShowHomeCardTitleChange(!prefs.showHomeCardTitle) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2401,72 +2545,21 @@ fun PlayerSettingsSubScreen(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = AniLabRed
                             ),
-                            modifier = Modifier.testTag("settings_show_home_card_title_switch")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "Title Art Logo",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "Show anime logo art in Details when available",
-                                fontSize = 11.sp,
-                                color = Color(0xFF9EA2AE)
-                            )
-                        }
-                        Switch(
-                            checked = prefs.showDetailTitleArt,
-                            onCheckedChange = onShowDetailTitleArtChange,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = AniLabRed
-                            ),
-                            modifier = Modifier.testTag("settings_show_detail_title_art_switch")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "Episode Images",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "Show episode thumbnails (falls back to poster)",
-                                fontSize = 11.sp,
-                                color = Color(0xFF9EA2AE)
-                            )
-                        }
-                        Switch(
-                            checked = prefs.showEpisodeImages,
-                            onCheckedChange = onShowEpisodeImagesChange,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = AniLabRed
-                            ),
-                            modifier = Modifier.testTag("settings_show_episode_images_switch")
+                            modifier = Modifier
+                                .focusProperties { canFocus = !isTv }
+                                .testTag("settings_show_home_card_title_switch")
                         )
                     }
                 }
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvFocusGlow(shape = RoundedCornerShape(12.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onSkipIntroChange(!prefs.skipIntroEnabled) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2483,7 +2576,9 @@ fun PlayerSettingsSubScreen(
                         checkedThumbColor = Color.White,
                         checkedTrackColor = AniLabRed
                     ),
-                    modifier = Modifier.testTag("player_settings_skip_switch")
+                    modifier = Modifier
+                        .focusProperties { canFocus = !isTv }
+                        .testTag("player_settings_skip_switch")
                 )
             }
 
@@ -2501,7 +2596,12 @@ fun PlayerSettingsSubScreen(
                 ) {
                     // Custom Skip Intro toggle + presets
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onCustomSkipIntroChange(!prefs.customSkipIntroEnabled, null) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2529,7 +2629,9 @@ fun PlayerSettingsSubScreen(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = AniLabRed
                             ),
-                            modifier = Modifier.testTag("player_settings_custom_intro_switch")
+                            modifier = Modifier
+                                .focusProperties { canFocus = !isTv }
+                                .testTag("player_settings_custom_intro_switch")
                         )
                     }
 
@@ -2558,7 +2660,12 @@ fun PlayerSettingsSubScreen(
 
                     // Custom Skip Outro toggle + presets
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onCustomSkipOutroChange(!prefs.customSkipOutroEnabled, null) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2586,7 +2693,9 @@ fun PlayerSettingsSubScreen(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = AniLabRed
                             ),
-                            modifier = Modifier.testTag("player_settings_custom_outro_switch")
+                            modifier = Modifier
+                                .focusProperties { canFocus = !isTv }
+                                .testTag("player_settings_custom_outro_switch")
                         )
                     }
 
@@ -2615,7 +2724,12 @@ fun PlayerSettingsSubScreen(
 
                     // Override server skip timestamps toggle
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOverrideServerSkipChange(!prefs.overrideServerSkip) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2644,14 +2758,21 @@ fun PlayerSettingsSubScreen(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = AniLabRed
                             ),
-                            modifier = Modifier.testTag("player_settings_override_skip_switch")
+                            modifier = Modifier
+                                .focusProperties { canFocus = !isTv }
+                                .testTag("player_settings_override_skip_switch")
                         )
                     }
                 }
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvFocusGlow(shape = RoundedCornerShape(12.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onAutoPlayChange(!prefs.autoPlayNext) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2667,7 +2788,8 @@ fun PlayerSettingsSubScreen(
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
                         checkedTrackColor = AniLabRed
-                    )
+                    ),
+                    modifier = Modifier.focusProperties { canFocus = !isTv }
                 )
             }
 
@@ -2683,6 +2805,7 @@ fun PlayerSettingsSubScreen(
                     Box(
                         modifier = Modifier
                             .height(38.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.06f, borderWidth = 2.dp)
                             .clip(RoundedCornerShape(100.dp))
                             .background(if (selected) AniLabRed else AniLabChipInactive)
                             .clickable { onDefaultAudioChange(audio) }
@@ -2710,12 +2833,16 @@ fun PlayerSettingsSubScreen(
             var customDubText by remember(prefs.preferredDubLanguage) {
                 mutableStateOf(if (!isPresetDub) prefs.preferredDubLanguage else "")
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                contentPadding = PaddingValues(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items(dubLanguages) { lang ->
                     val selected = !showCustomDubInput && prefs.preferredDubLanguage.equals(lang, ignoreCase = true)
                     Box(
                         modifier = Modifier
                             .height(36.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.06f, borderWidth = 2.dp)
                             .clip(RoundedCornerShape(100.dp))
                             .background(if (selected) AniLabRed else AniLabChipInactive)
                             .clickable {
@@ -2734,6 +2861,7 @@ fun PlayerSettingsSubScreen(
                     Box(
                         modifier = Modifier
                             .height(36.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.06f, borderWidth = 2.dp)
                             .clip(RoundedCornerShape(100.dp))
                             .background(if (customSelected) AniLabRed else AniLabChipInactive)
                             .clickable { showCustomDubInput = true }
@@ -2755,6 +2883,7 @@ fun PlayerSettingsSubScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(40.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(AniLabCard)
                             .border(1.dp, AniLabBorder, RoundedCornerShape(10.dp))
@@ -2792,6 +2921,7 @@ fun PlayerSettingsSubScreen(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         modifier = Modifier
                             .height(40.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.05f, borderWidth = 2.dp)
                             .testTag("settings_dub_lang_custom_apply")
                     ) {
                         Text("Set", fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -2811,6 +2941,7 @@ fun PlayerSettingsSubScreen(
                     Box(
                         modifier = Modifier
                             .height(38.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.05f, borderWidth = 2.dp)
                             .clip(RoundedCornerShape(100.dp))
                             .background(if (selected) AniLabRed else AniLabChipInactive)
                             .clickable { onRelatedLayoutModeChange(layoutMode) }
@@ -2829,12 +2960,16 @@ fun PlayerSettingsSubScreen(
                 fontWeight = FontWeight.Bold,
                 color = AniLabTextSecondary
             )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                contentPadding = PaddingValues(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items(VideoQuality.entries) { quality ->
                     val selected = prefs.defaultQuality == quality
                     Box(
                         modifier = Modifier
                             .height(36.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.06f, borderWidth = 2.dp)
                             .clip(RoundedCornerShape(100.dp))
                             .background(if (selected) AniLabRed else AniLabChipInactive)
                             .clickable { onDefaultQualityChange(quality) }
@@ -2851,6 +2986,8 @@ fun PlayerSettingsSubScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tvFocusGlow(shape = RoundedCornerShape(16.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
                     .clickable { onSearchThreeColumnGridChange(!prefs.searchThreeColumnGrid) }
             ) {
@@ -2887,7 +3024,9 @@ fun PlayerSettingsSubScreen(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = AniLabRed
                         ),
-                        modifier = Modifier.testTag("player_settings_search_three_grid_switch")
+                        modifier = Modifier
+                            .focusProperties { canFocus = !isTv }
+                            .testTag("player_settings_search_three_grid_switch")
                     )
                 }
             }
@@ -2897,6 +3036,8 @@ fun PlayerSettingsSubScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tvFocusGlow(shape = RoundedCornerShape(16.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
                     .clickable { onOnlyEnglishAndJapaneseSubsChange(!prefs.onlyEnglishAndJapaneseSubs) }
             ) {
@@ -2933,7 +3074,9 @@ fun PlayerSettingsSubScreen(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = AniLabRed
                         ),
-                        modifier = Modifier.testTag("player_settings_only_en_ja_subs_switch")
+                        modifier = Modifier
+                            .focusProperties { canFocus = !isTv }
+                            .testTag("player_settings_only_en_ja_subs_switch")
                     )
                 }
             }
@@ -2943,6 +3086,8 @@ fun PlayerSettingsSubScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tvFocusGlow(shape = RoundedCornerShape(16.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .border(1.dp, AniLabBorder, RoundedCornerShape(16.dp))
                     .clickable {
                         onShowOnlyReadyOrEmbedServersChange(!prefs.showOnlyReadyOrEmbedServers)
@@ -2981,7 +3126,9 @@ fun PlayerSettingsSubScreen(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = AniLabRed
                         ),
-                        modifier = Modifier.testTag("player_settings_only_ready_or_embed_switch")
+                        modifier = Modifier
+                            .focusProperties { canFocus = !isTv }
+                            .testTag("player_settings_only_ready_or_embed_switch")
                     )
                 }
             }
@@ -3010,7 +3157,8 @@ private fun <T> TuningChoiceRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             options.forEach { option ->
@@ -3018,6 +3166,7 @@ private fun <T> TuningChoiceRow(
                 Box(
                     modifier = Modifier
                         .height(34.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.05f, borderWidth = 2.dp)
                         .clip(RoundedCornerShape(100.dp))
                         .background(if (isSelected) AniLabRed else AniLabChipInactive)
                         .clickable { onSelect(option) }
@@ -3045,10 +3194,14 @@ private fun TuningSwitchRow(
     testTag: String,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val isTv = LocalIsTv.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
+            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -3073,7 +3226,9 @@ private fun TuningSwitchRow(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = AniLabRed
             ),
-            modifier = Modifier.testTag(testTag)
+            modifier = Modifier
+                .focusProperties { canFocus = !isTv }
+                .testTag(testTag)
         )
     }
 }
@@ -3147,6 +3302,7 @@ fun DiagnosticLogViewerDialog(
                             fontWeight = FontWeight.Bold,
                             color = AniLabRed,
                             modifier = Modifier
+                                .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.06f, borderWidth = 2.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { refreshNonce++ }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -3157,6 +3313,7 @@ fun DiagnosticLogViewerDialog(
                             fontWeight = FontWeight.Bold,
                             color = AniLabTextSecondary,
                             modifier = Modifier
+                                .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.06f, borderWidth = 2.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(onClick = onDismiss)
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -3220,7 +3377,8 @@ fun DiagnosticLogViewerDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     files.forEach { fileName ->
@@ -3229,6 +3387,7 @@ fun DiagnosticLogViewerDialog(
                         Box(
                             modifier = Modifier
                                 .height(34.dp)
+                                .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.05f, borderWidth = 2.dp)
                                 .clip(RoundedCornerShape(100.dp))
                                 .background(if (active) AniLabRed else AniLabChipInactive)
                                 .clickable { selectedFile = fileName }
@@ -3294,6 +3453,7 @@ fun DiagnosticLogViewerDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                     ) {
                         Text("Clear All", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
@@ -3318,6 +3478,7 @@ fun DiagnosticLogViewerDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                     ) {
                         Text("Share All", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
@@ -3392,6 +3553,7 @@ fun CrashDetectedDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                             .testTag("crash_dialog_dismiss_button")
                     ) {
                         Text("Dismiss", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
@@ -3403,6 +3565,7 @@ fun CrashDetectedDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                             .testTag("crash_dialog_share_button")
                     ) {
                         Text("Share", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
@@ -3414,6 +3577,7 @@ fun CrashDetectedDialog(
                         modifier = Modifier
                             .weight(1.1f)
                             .height(42.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                             .testTag("crash_dialog_view_button")
                     ) {
                         Text("Full Log", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -3437,12 +3601,16 @@ private fun CustomSkipDurationPicker(
     tagPrefix: String
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(
+            contentPadding = PaddingValues(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             items(presets) { sec ->
                 val isSelected = !showCustomInput && selectedSeconds == sec
                 Box(
                     modifier = Modifier
                         .height(32.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.06f, borderWidth = 2.dp)
                         .clip(RoundedCornerShape(100.dp))
                         .background(if (isSelected) AniLabRed else AniLabChipInactive)
                         .clickable { onSelectPreset(sec) }
@@ -3463,6 +3631,7 @@ private fun CustomSkipDurationPicker(
                 Box(
                     modifier = Modifier
                         .height(32.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.06f, borderWidth = 2.dp)
                         .clip(RoundedCornerShape(100.dp))
                         .background(if (isCustomActive) AniLabRed else AniLabChipInactive)
                         .clickable(onClick = onSelectCustom)
@@ -3490,6 +3659,7 @@ private fun CustomSkipDurationPicker(
                     modifier = Modifier
                         .weight(1f)
                         .height(40.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(AniLabSurface)
                         .border(1.dp, AniLabBorder, RoundedCornerShape(10.dp))
@@ -3521,6 +3691,7 @@ private fun CustomSkipDurationPicker(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                     modifier = Modifier
                         .height(40.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.05f, borderWidth = 2.dp)
                         .testTag("${tagPrefix}_apply")
                 ) {
                     Text("Set", fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -3597,12 +3768,14 @@ fun MalSyncSubScreen(
             backTestTag = "mal_sync_back"
         )
 
+        val isTv = LocalIsTv.current
         // bg_tab_indicator Import / Export tabs
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 8.dp)
-                .height(38.dp)
+                .height(38.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             listOf("Import", "Export").forEachIndexed { idx, label ->
                 val selected = selectedTab == idx
@@ -3610,6 +3783,8 @@ fun MalSyncSubScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(38.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.03f, borderWidth = 2.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { selectedTab = idx },
                     contentAlignment = Alignment.Center
                 ) {
@@ -3647,6 +3822,7 @@ fun MalSyncSubScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(38.dp)
+                                .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.04f, borderWidth = 2.dp)
                                 .clip(RoundedCornerShape(100.dp))
                                 .background(if (active) AniLabRed else AniLabChipInactive)
                                 .border(
@@ -3711,6 +3887,8 @@ fun MalSyncSubScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = AniLabRed,
                                 modifier = Modifier
+                                    .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.06f, borderWidth = 2.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         onDisconnectAniList?.invoke()
                                         importStatus = "Disconnected AniList account."
@@ -3742,8 +3920,10 @@ fun MalSyncSubScreen(
                         fontWeight = FontWeight.Bold,
                         color = if (prefs.malAccessToken.isNotBlank()) AniLabRed else Color.White,
                         modifier = Modifier
+                            .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.03f, borderWidth = 2.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable { showMalTokenInput = !showMalTokenInput }
-                            .padding(vertical = 6.dp)
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
                             .testTag("mal_token_toggle")
                     )
                     if (showMalTokenInput) {
@@ -3772,6 +3952,7 @@ fun MalSyncSubScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.03f, borderWidth = 2.dp)
                                     .testTag("mal_token_save_button")
                             ) {
                                 Text("Save MAL Token", fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -3784,7 +3965,9 @@ fun MalSyncSubScreen(
                                         importStatus = "Cleared MAL OAuth token."
                                     },
                                     shape = RoundedCornerShape(100.dp),
-                                    modifier = Modifier.height(42.dp)
+                                    modifier = Modifier
+                                        .height(42.dp)
+                                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.04f, borderWidth = 2.dp)
                                 ) {
                                     Text("Clear", fontSize = 13.sp, color = Color.White)
                                 }
@@ -3805,6 +3988,8 @@ fun MalSyncSubScreen(
                             fontWeight = FontWeight.Bold,
                             color = AniLabRed,
                             modifier = Modifier
+                                .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.05f, borderWidth = 2.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     val user = usernameInput.trim()
                                     if (user.isEmpty()) {
@@ -3820,7 +4005,7 @@ fun MalSyncSubScreen(
                                         }
                                     }
                                 }
-                                .padding(vertical = 6.dp)
+                                .padding(horizontal = 6.dp, vertical = 6.dp)
                         )
                         Text(
                             text = "•",
@@ -3834,8 +4019,10 @@ fun MalSyncSubScreen(
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             modifier = Modifier
+                                .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.05f, borderWidth = 2.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { showTokenInput = !showTokenInput }
-                                .padding(vertical = 6.dp)
+                                .padding(horizontal = 6.dp, vertical = 6.dp)
                         )
                     }
                     if (showTokenInput) {
@@ -3864,7 +4051,10 @@ fun MalSyncSubScreen(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = AniLabCard, contentColor = Color.White),
                             shape = RoundedCornerShape(100.dp),
-                            modifier = Modifier.fillMaxWidth().height(44.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.02f, borderWidth = 2.dp)
                         ) {
                             Text("Verify & Connect Token", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
@@ -3885,12 +4075,18 @@ fun MalSyncSubScreen(
                 Spacer(modifier = Modifier.height(16.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable { eraseExisting = !eraseExisting }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.02f, borderWidth = 2.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { eraseExisting = !eraseExisting }
+                        .padding(end = 8.dp)
                 ) {
                     Checkbox(
                         checked = eraseExisting,
                         onCheckedChange = { eraseExisting = it },
-                        colors = CheckboxDefaults.colors(checkedColor = AniLabRed)
+                        colors = CheckboxDefaults.colors(checkedColor = AniLabRed),
+                        modifier = Modifier.focusProperties { canFocus = !isTv }
                     )
                     Text(
                         text = "Erase existing list?",
@@ -3958,6 +4154,7 @@ fun MalSyncSubScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(58.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.02f, borderWidth = 2.5.dp)
                         .testTag("mal_sync_import_button")
                 ) {
                     Text(
@@ -3996,12 +4193,17 @@ fun MalSyncSubScreen(
                     listOf("TEXT", "XML", "JSON").forEach { fmt ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { exportFormat = fmt }
+                            modifier = Modifier
+                                .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.05f, borderWidth = 2.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { exportFormat = fmt }
+                                .padding(end = 10.dp)
                         ) {
                             RadioButton(
                                 selected = exportFormat == fmt,
                                 onClick = { exportFormat = fmt },
-                                colors = RadioButtonDefaults.colors(selectedColor = AniLabRed)
+                                colors = RadioButtonDefaults.colors(selectedColor = AniLabRed),
+                                modifier = Modifier.focusProperties { canFocus = !isTv }
                             )
                             Text(fmt, fontSize = 14.sp, color = Color.White)
                         }
@@ -4027,6 +4229,8 @@ fun MalSyncSubScreen(
                             fontWeight = FontWeight.Bold,
                             color = AniLabRed,
                             modifier = Modifier
+                                .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.06f, borderWidth = 2.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                         type = "text/plain"
@@ -4089,6 +4293,7 @@ fun MalSyncSubScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(58.dp)
+                        .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.02f, borderWidth = 2.5.dp)
                 ) {
                     Text(
                         text = if (isExporting) "Generating..." else "Export",
@@ -4107,6 +4312,7 @@ fun GenresSubScreen(
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val isTv = LocalIsTv.current
     var searchQuery by remember { mutableStateOf("") }
     val allGenres = remember {
         com.example.data.remote.anilist.AniListMapper.dedupeGenres(
@@ -4154,7 +4360,9 @@ fun GenresSubScreen(
         ) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier.testTag("genres_settings_back")
+                modifier = Modifier
+                    .focusProperties { canFocus = !isTv }
+                    .testTag("genres_settings_back")
             ) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_back),
@@ -4178,7 +4386,8 @@ fun GenresSubScreen(
             border = BorderStroke(1.dp, AniLabBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .padding(horizontal = if (isTv) 28.dp else 16.dp, vertical = 6.dp)
+                .tvFocusGlow(shape = RoundedCornerShape(12.dp), focusedScale = 1.01f, borderWidth = 2.dp)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -4213,45 +4422,96 @@ fun GenresSubScreen(
             }
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(filteredGenres) { genre ->
-                val slug = genre.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
-                Surface(
-                    color = AniLabDialog,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(0.5.dp, AniLabBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onGenreClick(genre) }
-                        .testTag("settings_genre_$slug")
-                ) {
-                    Row(
+        if (isTv) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 190.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                gridItems(filteredGenres) { genre ->
+                    val slug = genre.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                    Surface(
+                        color = AniLabDialog,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.5.dp, AniLabBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .tvFocusGlow(shape = RoundedCornerShape(12.dp), focusedScale = 1.04f, borderWidth = 2.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onGenreClick(genre) }
+                            .testTag("settings_genre_$slug")
                     ) {
-                        Text(
-                            text = genre,
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 15.sp
-                            ),
-                            color = Color.White
-                        )
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_arrow_right),
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            colorFilter = ColorFilter.tint(AniLabTextMuted)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = genre,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_arrow_right),
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                colorFilter = ColorFilter.tint(AniLabTextMuted)
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(filteredGenres) { genre ->
+                    val slug = genre.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                    Surface(
+                        color = AniLabDialog,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(0.5.dp, AniLabBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onGenreClick(genre) }
+                            .testTag("settings_genre_$slug")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = genre,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 15.sp
+                                ),
+                                color = Color.White
+                            )
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_arrow_right),
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                colorFilter = ColorFilter.tint(AniLabTextMuted)
+                            )
+                        }
                     }
                 }
             }

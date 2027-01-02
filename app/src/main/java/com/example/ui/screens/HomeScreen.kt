@@ -360,7 +360,6 @@ fun HomeScreen(
                                         serverMode = current.serverMode,
                                         isHeroVisibleProvider = { isHeroVisible },
                                         isParentScrollingProvider = { homeListState.isScrollInProgress },
-                                        onFetchLogoUrl = viewModel::fetchTitleLogoUrl,
                                         onPlayClick = { anime ->
                                             HomeTvFocusMemory.lastFocusedKey = "hero_play"
                                             onHeroPlayClick(anime)

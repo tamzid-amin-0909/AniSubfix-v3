@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -40,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -127,6 +129,7 @@ fun NotificationsScreen(
                     modifier = Modifier
                         .size(44.dp)
                         .minimumInteractiveComponentSize()
+                        .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_option_notification),
@@ -141,6 +144,7 @@ fun NotificationsScreen(
                 ) {
                     DropdownMenuItem(
                         text = { Text("Refresh notifications", color = Color.White) },
+                        modifier = Modifier.tvFocusGlow(shape = RoundedCornerShape(8.dp), glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp),
                         onClick = {
                             menuExpanded = false
                             viewModel.loadNotifications()
@@ -180,10 +184,13 @@ fun NotificationsScreen(
                         contentType = { _, _ -> "notification_row" }
                     ) { _, item ->
                         val openAnime = remember(item.animeId, onAnimeClick) { { onAnimeClick(item.animeId) } }
+                        val rowShape = RoundedCornerShape(12.dp)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(112.dp)
+                                .tvFocusGlow(shape = rowShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                                .clip(rowShape)
                                 .clickable(onClick = openAnime),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

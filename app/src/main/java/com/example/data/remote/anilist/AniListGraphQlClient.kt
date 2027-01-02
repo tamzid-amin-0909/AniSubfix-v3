@@ -1105,7 +1105,12 @@ class AniListGraphQlClient(
                 val nextReleasedAt = epMeta?.airDate?.takeIf { it.isNotBlank() && ep.releasedAt.isBlank() } ?: ep.releasedAt
                 val nextFiller = ep.isFiller || (ep.number in fillers)
                 if (nextTitle != ep.title || nextDur != ep.durationSeconds || nextReleasedAt != ep.releasedAt || nextFiller != ep.isFiller) {
-                    ep.copy(title = nextTitle, durationSeconds = nextDur, releasedAt = nextReleasedAt, isFiller = nextFiller)
+                    ep.copy(
+                        title = nextTitle,
+                        durationSeconds = nextDur,
+                        releasedAt = nextReleasedAt,
+                        isFiller = nextFiller
+                    )
                 } else ep
             }
         }

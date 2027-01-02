@@ -79,6 +79,8 @@ import com.example.ui.theme.AniLabDialog
 import com.example.ui.theme.AniLabRed
 import com.example.ui.theme.AniLabTextMuted
 import com.example.ui.theme.AniLabTextSecondary
+import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.material3.minimumInteractiveComponentSize
 
 private fun subtitleOptionUniqueKey(opt: DetectedSubtitleOption, index: Int): String {
@@ -338,9 +340,12 @@ fun DownloadEpisodesBottomSheet(
                 Row(modifier = Modifier.fillMaxWidth()) {
                     listOf(AudioType.SUB, AudioType.DUB).forEach { tab ->
                         val active = selectedTab == tab
+                        val tabShape = RoundedCornerShape(10.dp)
                         Column(
                             modifier = Modifier
                                 .weight(1f)
+                                .tvFocusGlow(shape = tabShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
+                                .clip(tabShape)
                                 .clickable {
                                     if (selectedTab != tab) {
                                         selectedTab = tab
@@ -407,11 +412,13 @@ fun DownloadEpisodesBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val searchEpShape = RoundedCornerShape(100.dp)
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
-                        .clip(RoundedCornerShape(100.dp))
+                        .tvFocusGlow(shape = searchEpShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
+                        .clip(searchEpShape)
                         .background(AniLabCard)
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -455,10 +462,12 @@ fun DownloadEpisodesBottomSheet(
                 }
 
                 Box {
+                    val qualityShape = RoundedCornerShape(12.dp)
                     Row(
                         modifier = Modifier
                             .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .tvFocusGlow(shape = qualityShape, glowColor = AniLabRed, focusedScale = 1.05f, borderWidth = 2.dp)
+                            .clip(qualityShape)
                             .background(AniLabCard)
                             .clickable { qualityMenuOpen = true }
                             .padding(horizontal = 14.dp),
@@ -515,12 +524,14 @@ fun DownloadEpisodesBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val s1Selected = activeServerSlot == 1
+                val serverChipShape = RoundedCornerShape(100.dp)
                 Box(modifier = Modifier.weight(1f)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(40.dp)
-                            .clip(RoundedCornerShape(100.dp))
+                            .tvFocusGlow(shape = serverChipShape, glowColor = AniLabRed, focusedScale = 1.04f, borderWidth = 2.dp)
+                            .clip(serverChipShape)
                             .background(if (s1Selected) AniLabRed else AniLabChipInactive)
                             .clickable(enabled = serversForTab.isNotEmpty()) {
                                 if (!s1Selected && slot1Default != null) {
@@ -552,6 +563,7 @@ fun DownloadEpisodesBottomSheet(
                                 tint = if (s1Selected) Color.White else AniLabTextSecondary,
                                 modifier = Modifier
                                     .size(18.dp)
+                                    .tvFocusGlow(shape = CircleShape, glowColor = Color.White, focusedScale = 1.15f, borderWidth = 1.5.dp)
                                     .clickable { slot1MenuOpen = true }
                             )
                         }
@@ -611,7 +623,8 @@ fun DownloadEpisodesBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(40.dp)
-                            .clip(RoundedCornerShape(100.dp))
+                            .tvFocusGlow(shape = serverChipShape, glowColor = AniLabRed, focusedScale = 1.04f, borderWidth = 2.dp)
+                            .clip(serverChipShape)
                             .background(if (s2Selected) AniLabRed else AniLabChipInactive)
                             .clickable(enabled = serversForTab.isNotEmpty()) {
                                 if (!s2Selected && slot2Default != null) {
@@ -643,6 +656,7 @@ fun DownloadEpisodesBottomSheet(
                                 tint = if (s2Selected) Color.White else AniLabTextSecondary,
                                 modifier = Modifier
                                     .size(18.dp)
+                                    .tvFocusGlow(shape = CircleShape, glowColor = Color.White, focusedScale = 1.15f, borderWidth = 1.5.dp)
                                     .clickable { slot2MenuOpen = true }
                             )
                         }
@@ -765,10 +779,12 @@ fun DownloadEpisodesBottomSheet(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    val retryChipShape = RoundedCornerShape(100.dp)
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(100.dp))
+                            .tvFocusGlow(shape = retryChipShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                            .clip(retryChipShape)
                             .background(AniLabRed)
                             .clickable {
                                 selectedServerId = ""
@@ -853,10 +869,12 @@ fun DownloadEpisodesBottomSheet(
                             } else {
                                 !userSelectedOffSub && key in selectedSubtitleIds
                             }
+                            val subChipShape = RoundedCornerShape(100.dp)
                             Row(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(100.dp))
+                                    .tvFocusGlow(shape = subChipShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                                    .clip(subChipShape)
                                     .background(if (active) AniLabRed else AniLabChipInactive)
                                     .clickable {
                                         if (isOffItem) {
@@ -950,10 +968,12 @@ fun DownloadEpisodesBottomSheet(
                             itemsIndexed(audioOptions, key = { idx, opt -> "dl_aud_${audioOptionUniqueKey(opt, idx)}" }) { idx, opt ->
                                 val key = audioOptionUniqueKey(opt, idx)
                                 val active = key == selectedAudioKey
+                                val audioChipShape = RoundedCornerShape(100.dp)
                                 Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(100.dp))
+                                        .tvFocusGlow(shape = audioChipShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                                        .clip(audioChipShape)
                                         .background(if (active) AniLabRed else AniLabChipInactive)
                                         .clickable {
                                             selectedAudioKey = key
@@ -997,23 +1017,31 @@ fun DownloadEpisodesBottomSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            val isTv = LocalIsTv.current
             // 150x113dp selectable episode cards (item_select_episode.xml)
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 4.dp),
+                contentPadding = PaddingValues(vertical = if (isTv) 8.dp else 4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 itemsIndexed(filtered, key = { index, ep -> "dl_ep_${ep.number}_$index" }) { _, ep ->
                     val isSelected = ep.number in selectedNumbers
                     val alreadyDownloaded = ep.number in downloadedNumbers
+                    val cardShape = RoundedCornerShape(12.dp)
+                    val epThumbUrl = if (isTv) {
+                        anime.posterKey.ifBlank { anime.bannerKey }
+                    } else {
+                        anime.bannerKey.ifBlank { anime.posterKey }
+                    }
                     Box(
                         modifier = Modifier
                             .width(150.dp)
                             .height(113.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .tvFocusGlow(shape = cardShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                            .clip(cardShape)
                             .background(AniLabCard)
                             .then(
-                                if (isSelected) Modifier.border(2.dp, AniLabRed, RoundedCornerShape(12.dp))
+                                if (isSelected) Modifier.border(2.dp, AniLabRed, cardShape)
                                 else Modifier
                             )
                             .clickable {
@@ -1023,7 +1051,8 @@ fun DownloadEpisodesBottomSheet(
                             .testTag("download_select_ep_${ep.number}")
                     ) {
                         AsyncPosterImage(
-                            posterKeyOrUrl = anime.bannerKey,
+                            posterKeyOrUrl = epThumbUrl,
+                            fallbackKeyOrUrl = anime.posterKey.takeIf { it.isNotBlank() && it != epThumbUrl },
                             contentDescription = "Episode ${ep.number}",
                             targetWidthPx = 360,
                             targetHeightPx = 270,
@@ -1084,6 +1113,7 @@ fun DownloadEpisodesBottomSheet(
             HorizontalDivider(color = AniLabButtonGray, thickness = 1.dp)
             Spacer(modifier = Modifier.height(16.dp))
 
+            val pillBtnShape = RoundedCornerShape(100.dp)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1091,10 +1121,11 @@ fun DownloadEpisodesBottomSheet(
                 Button(
                     onClick = onDismiss,
                     colors = ButtonDefaults.buttonColors(containerColor = AniLabButtonGray, contentColor = Color.White),
-                    shape = RoundedCornerShape(100.dp),
+                    shape = pillBtnShape,
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
+                        .tvFocusGlow(shape = pillBtnShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                 ) {
                     Text("Cancel", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
@@ -1152,10 +1183,11 @@ fun DownloadEpisodesBottomSheet(
                     },
                     enabled = selectedNumbers.isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(containerColor = AniLabRed, contentColor = Color.White),
-                    shape = RoundedCornerShape(100.dp),
+                    shape = pillBtnShape,
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
+                        .tvFocusGlow(shape = pillBtnShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("download_confirm_button")
                 ) {
                     Text("Download", fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -1300,7 +1332,9 @@ fun RatingBottomSheet(
                 (1..5).forEach { star ->
                     IconButton(
                         onClick = { userStars = star },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier
+                            .size(44.dp)
+                            .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.1f, borderWidth = 2.dp)
                     ) {
                         Icon(
                             imageVector = if (star <= userStars) Icons.Rounded.Star else AniLabIcons.StarBorder,
@@ -1313,6 +1347,7 @@ fun RatingBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(18.dp))
+            val rateBtnShape = RoundedCornerShape(100.dp)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1320,10 +1355,11 @@ fun RatingBottomSheet(
                 Button(
                     onClick = onDismiss,
                     colors = ButtonDefaults.buttonColors(containerColor = AniLabButtonGray, contentColor = Color.White),
-                    shape = RoundedCornerShape(100.dp),
+                    shape = rateBtnShape,
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
+                        .tvFocusGlow(shape = rateBtnShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                 ) {
                     Text("Cancel", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
@@ -1333,10 +1369,11 @@ fun RatingBottomSheet(
                         onDismiss()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AniLabRed, contentColor = Color.White),
-                    shape = RoundedCornerShape(100.dp),
+                    shape = rateBtnShape,
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
+                        .tvFocusGlow(shape = rateBtnShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("rating_submit_button")
                 ) {
                     Text("Submit", fontSize = 15.sp, fontWeight = FontWeight.Bold)

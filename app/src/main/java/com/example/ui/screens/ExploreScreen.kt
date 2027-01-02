@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.testTag
 import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -181,6 +183,7 @@ fun ExploreScreen(
                     modifier = Modifier
                         .size(44.dp)
                         .minimumInteractiveComponentSize()
+                        .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                         .testTag("category_detail_search")
                 ) {
                     Image(
@@ -234,10 +237,12 @@ fun ExploreScreen(
                     }
                 }
                 Spacer(modifier = Modifier.width(10.dp))
+                val filterBtnShape = RoundedCornerShape(14.dp)
                 Box(
                     modifier = Modifier
                         .size(50.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .tvFocusGlow(shape = filterBtnShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .clip(filterBtnShape)
                         .background(AniLabRedOpacity)
                         .clickable(onClick = onFilterClick)
                         .testTag("open_filter_sheet_button"),
@@ -358,14 +363,17 @@ fun ExploreScreen(
                                     .padding(vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
+                                val loadMoreShape = RoundedCornerShape(100.dp)
                                 Button(
                                     onClick = viewModel::loadMore,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = AniLabChipInactive,
                                         contentColor = Color.White
                                     ),
-                                    shape = RoundedCornerShape(100.dp),
-                                    modifier = Modifier.testTag("explore_load_more_button")
+                                    shape = loadMoreShape,
+                                    modifier = Modifier
+                                        .tvFocusGlow(shape = loadMoreShape, glowColor = AniLabRed, focusedScale = 1.05f, borderWidth = 2.dp)
+                                        .testTag("explore_load_more_button")
                                 ) {
                                     Text("Load more", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -531,16 +539,18 @@ fun FilterScreen(
                 .padding(horizontal = 24.dp, vertical = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            val pillShape = RoundedCornerShape(100.dp)
             Button(
                 onClick = viewModel::clearFilters,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = AniLabButtonGray,
                     contentColor = Color.White
                 ),
-                shape = RoundedCornerShape(100.dp),
+                shape = pillShape,
                 modifier = Modifier
                     .weight(1f)
                     .height(54.dp)
+                    .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                     .testTag("filter_reset_button")
             ) {
                 Text(
@@ -555,10 +565,11 @@ fun FilterScreen(
                     containerColor = AniLabRed,
                     contentColor = Color.White
                 ),
-                shape = RoundedCornerShape(100.dp),
+                shape = pillShape,
                 modifier = Modifier
                     .weight(1f)
                     .height(54.dp)
+                    .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                     .testTag("filter_apply_button")
             ) {
                 Text(
@@ -594,10 +605,12 @@ private fun FilterChipSection(
         ) {
             options.forEach { option ->
                 val isSelected = option == selected
+                val chipShape = RoundedCornerShape(100.dp)
                 Box(
                     modifier = Modifier
                         .height(36.dp)
-                        .clip(RoundedCornerShape(100.dp))
+                        .tvFocusGlow(shape = chipShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                        .clip(chipShape)
                         .background(if (isSelected) AniLabRed else AniLabChipInactive)
                         .clickable { onSelect(option) }
                         .padding(horizontal = 18.dp)

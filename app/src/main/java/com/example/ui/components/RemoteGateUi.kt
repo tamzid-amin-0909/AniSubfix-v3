@@ -77,6 +77,8 @@ import com.example.ui.theme.AniLabRedOpacity
 import com.example.ui.theme.AniLabSurface
 import com.example.ui.theme.AniLabTextPrimary
 import com.example.ui.theme.AniLabTextSecondary
+import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 
 fun openExternalUrl(context: Context, url: String) {
     val target = url.trim().ifBlank { AniLabLinks.WEBSITE_URL }
@@ -141,12 +143,14 @@ fun AnilabCouldntLoadScreen(
                 .alpha(0.18f)
         )
 
+        val isTv = LocalIsTv.current
         Surface(
             color = AniLabDialog,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .then(if (isTv) Modifier.widthIn(max = 520.dp) else Modifier)
         ) {
             Column(
                 modifier = Modifier
@@ -195,16 +199,18 @@ fun AnilabCouldntLoadScreen(
 
                 Spacer(modifier = Modifier.height(28.dp))
 
+                val pillShape = RoundedCornerShape(100.dp)
                 Button(
                     onClick = onRetry,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AniLabButtonGray,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(100.dp),
+                    shape = pillShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
+                        .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("retry_button")
                 ) {
                     Text(
@@ -222,10 +228,11 @@ fun AnilabCouldntLoadScreen(
                         containerColor = AniLabButtonGray,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(100.dp),
+                    shape = pillShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
+                        .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("error_telegram_button")
                 ) {
                     Image(
@@ -246,7 +253,7 @@ fun AnilabCouldntLoadScreen(
                     Spacer(modifier = Modifier.height(14.dp))
                     OutlinedButton(
                         onClick = downloadsHandler,
-                        shape = RoundedCornerShape(100.dp),
+                        shape = pillShape,
                         border = BorderStroke(1.2.dp, AniLabBorder),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = AniLabCard.copy(alpha = 0.7f),
@@ -255,6 +262,7 @@ fun AnilabCouldntLoadScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
+                            .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                             .testTag("error_go_to_downloads_button")
                     ) {
                         Icon(
@@ -277,11 +285,12 @@ fun AnilabCouldntLoadScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = onResetServerMode,
-                        shape = RoundedCornerShape(100.dp),
+                        shape = pillShape,
                         border = BorderStroke(1.dp, AniLabBorder),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(46.dp)
+                            .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                             .testTag("reset_server_button")
                     ) {
                         Text("Restore Normal Server", color = AniLabTextSecondary, fontSize = 14.sp)
@@ -414,16 +423,18 @@ fun AnilabUpdatePrompt(
 
                 Spacer(modifier = Modifier.height(22.dp))
 
+                val pillShape = RoundedCornerShape(100.dp)
                 Button(
                     onClick = { openExternalUrl(context, gate.downloadUrl) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AniLabRed,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(100.dp),
+                    shape = pillShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
+                        .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("update_now_button")
                 ) {
                     Text(
@@ -441,10 +452,11 @@ fun AnilabUpdatePrompt(
                         containerColor = AniLabButtonGray,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(100.dp),
+                    shape = pillShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
+                        .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("update_telegram_button")
                 ) {
                     Image(
@@ -465,7 +477,7 @@ fun AnilabUpdatePrompt(
 
                 OutlinedButton(
                     onClick = onGoToDownloads,
-                    shape = RoundedCornerShape(100.dp),
+                    shape = pillShape,
                     border = BorderStroke(1.2.dp, AniLabBorder),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = AniLabCard.copy(alpha = 0.7f),
@@ -474,6 +486,7 @@ fun AnilabUpdatePrompt(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
+                        .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("update_go_to_downloads_button")
                 ) {
                     Icon(
@@ -499,7 +512,8 @@ fun AnilabUpdatePrompt(
                         fontWeight = FontWeight.Bold,
                         color = AniLabTextSecondary,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(100.dp))
+                            .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                            .clip(pillShape)
                             .clickable(onClick = onDismissOptional)
                             .padding(horizontal = 24.dp, vertical = 8.dp)
                             .testTag("update_later_button")
@@ -573,6 +587,7 @@ fun AnilabAnnouncementDialog(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .size(34.dp)
+                                .tvFocusGlow(shape = CircleShape, glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.dp)
                                 .testTag("announcement_close_button")
                         ) {
                             Image(
@@ -631,6 +646,7 @@ fun AnilabAnnouncementDialog(
                         resolvedButtons.forEachIndexed { idx, btn ->
                             val label = btn.text?.ifBlank { null } ?: "Got it"
                             val isPrimary = btn.style.equals("primary", ignoreCase = true)
+                            val btnShape = RoundedCornerShape(100.dp)
                             Button(
                                 onClick = {
                                     if (btn.action.equals("link", ignoreCase = true)) {
@@ -644,11 +660,12 @@ fun AnilabAnnouncementDialog(
                                     containerColor = if (isPrimary) AniLabRed else AniLabButtonGray,
                                     contentColor = Color.White
                                 ),
-                                shape = RoundedCornerShape(100.dp),
+                                shape = btnShape,
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(50.dp)
+                                    .tvFocusGlow(shape = btnShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                                     .testTag("announcement_button_$idx")
                             ) {
                                 Text(

@@ -202,7 +202,7 @@ class DetailViewModel(
             watchlistEntry = null,
             watchProgress = null,
             downloadedEpisodeNumbers = emptySet(),
-            selectedAudio = AudioType.SUB,
+            selectedAudio = repository.defaultAudioForPlatform(),
             defaultQuality = VideoQuality.AUTO,
             serverMode = ServerMode.NORMAL,
             isEpisodesLoading = false,
@@ -222,7 +222,7 @@ class DetailViewModel(
             watchlistEntry = null,
             watchProgress = null,
             downloadedEpisodeNumbers = emptySet(),
-            selectedAudio = AudioType.SUB,
+            selectedAudio = repository.defaultAudioForPlatform(),
             defaultQuality = VideoQuality.AUTO,
             serverMode = ServerMode.NORMAL,
             isEpisodesLoading = true,
@@ -1181,9 +1181,6 @@ class DetailViewModel(
             )
         }
     }
-
-    suspend fun fetchTitleLogoUrl(animeId: String, malId: Int? = null): String? =
-        repository.fetchTitleLogoUrlById(animeId = animeId, malId = malId)
 
     fun restoreNormalServerAndReload() {
         viewModelScope.launch {

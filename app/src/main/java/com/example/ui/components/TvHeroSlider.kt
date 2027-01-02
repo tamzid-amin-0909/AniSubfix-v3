@@ -51,7 +51,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,16 +68,12 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.CachePolicy
-import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
 import com.example.R
@@ -111,7 +106,6 @@ fun TvHeroSlider(
     serverMode: ServerMode,
     isHeroVisibleProvider: () -> Boolean,
     isParentScrollingProvider: () -> Boolean,
-    onFetchLogoUrl: suspend (AnimeItem) -> String?,
     onPlayClick: (AnimeItem) -> Unit,
     onToggleWatchlist: (AnimeItem, Boolean) -> Unit,
     onBannerClick: (AnimeItem) -> Unit,
@@ -123,31 +117,14 @@ fun TvHeroSlider(
     onHeroActionFocused: (() -> Unit)? = null
 ) {
     val reduceAnimations = LocalReduceAnimations.current
-    val showSliderTitleArt = LocalShowSliderTitleArt.current
     val heroAutoSlideEnabled = AniLabPerfConfig.heroAutoSlideEnabled
     val pagerState = rememberPagerState(pageCount = { items.size })
-    val logoUrls = remember { mutableStateMapOf<String, String>() }
-    val logoLoadSuccess = remember { mutableStateMapOf<String, String>() }
 
     val currentPage by remember { derivedStateOf { pagerState.currentPage.coerceIn(0, items.lastIndex) } }
     val currentAnime = items[currentPage]
     val inWatchlist = currentAnime.id in watchlistIds
     val themeColor = remember(currentAnime.id, currentAnime.accentColor) {
         parseThemeAccentColor(currentAnime.accentColor)
-    }
-
-    // Lazily fetch transparent wordmark logo URLs (AniZip ClearLogo/Logo) for active + adjacent slides
-    LaunchedEffect(currentPage, items, showSliderTitleArt) {
-        if (!showSliderTitleArt) return@LaunchedEffect
-        val indices = listOf(currentPage, (currentPage + 1) % items.size).distinct()
-        indices.forEach { idx ->
-            val anime = items.getOrNull(idx) ?: return@forEach
-            val existing = logoUrls[anime.id]
-            if (existing == null) {
-                val resolved = runCatching { onFetchLogoUrl(anime) }.getOrNull().orEmpty()
-                logoUrls[anime.id] = resolved
-            }
-        }
     }
 
     LaunchedEffect(items.size, reduceAnimations, heroAutoSlideEnabled) {
@@ -306,54 +283,19 @@ fun TvHeroSlider(
                     },
                     label = "tv_hero_details"
                 ) { anime ->
-                    val logoUrl = if (showSliderTitleArt) logoUrls[anime.id].orEmpty() else ""
-                    val logoLoaded = logoUrl.isNotBlank() && logoLoadSuccess[anime.id] == logoUrl
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 56.dp, max = 96.dp)
-                                .widthIn(max = 460.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (!logoLoaded) {
-                                Text(
-                                    text = anime.title,
-                                    style = MaterialTheme.typography.headlineLarge.copy(
-                                        fontSize = 36.sp,
-                                        lineHeight = 40.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (showSliderTitleArt && logoUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(LocalContext.current)
-                                        .data(logoUrl)
-                                        .allowHardware(false)
-                                        .crossfade(false)
-                                        .memoryCachePolicy(CachePolicy.ENABLED)
-                                        .diskCachePolicy(CachePolicy.ENABLED)
-                                        .build(),
-                                    contentDescription = anime.title,
-                                    contentScale = ContentScale.Fit,
-                                    alignment = Alignment.CenterStart,
-                                    onSuccess = {
-                                        logoLoadSuccess[anime.id] = logoUrl
-                                    },
-                                    onError = {
-                                        if (logoLoadSuccess[anime.id] == logoUrl) {
-                                            logoLoadSuccess.remove(anime.id)
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .height(92.dp)
-                                        .widthIn(max = 420.dp)
-                                )
-                            }
-                        }
+                        Text(
+                            text = anime.title,
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontSize = 36.sp,
+                                lineHeight = 40.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 520.dp)
+                        )
 
                         // Metadata pills row
                         Row(

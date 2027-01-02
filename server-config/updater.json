@@ -5,9 +5,6 @@
   "morelikethis": "1",
   "isGifAllow": true,
   "ShowBranding": false,
-  "showSliderTitleArt": true,
-  "showDetailTitleArt": true,
-  "showEpisodeImages": true,
   "mixedHomeOrder": "normal",
   "anilistConfigUrl": "https://anilab-server.pages.dev/anilist.json",
   "malConfigUrl": "https://anilab-server.pages.dev/mal.json",
@@ -18,8 +15,8 @@
     "releaseNotes": [
       "Remote home sections via anilist.json and mal.json with matching displayName merge",
       "Mixed mode ordering flag (normal/anilab, anilist, mal)",
-      "Compact Home layout with Show Title toggle and slow Details title glow fade",
-      "Android TV hero slider with transparent title logos and D-pad/hover focus glow"
+      "Compact Home layout with Show Title toggle",
+      "Android TV hero slider and D-pad/hover focus glow across navigation and controls"
     ]
   }
 }

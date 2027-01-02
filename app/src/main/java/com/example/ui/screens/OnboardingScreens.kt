@@ -42,7 +42,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -62,7 +64,9 @@ import com.example.ui.theme.AniLabButtonGray
 import com.example.ui.theme.AniLabCard
 import com.example.ui.theme.AniLabRed
 import com.example.ui.theme.AniLabSurface
+import com.example.util.LocalIsTv
 import com.example.util.NetworkUtils
+import com.example.util.tvFocusGlow
 import kotlinx.coroutines.delay
 
 private val WelcomeScrimBrush = Brush.verticalGradient(
@@ -258,16 +262,18 @@ fun WelcomeScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val pillShape = RoundedCornerShape(100.dp)
                 Button(
                     onClick = onSignInClick,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AniLabButtonGray,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(100.dp),
+                    shape = pillShape,
                     modifier = Modifier
                         .weight(1f)
                         .height(58.dp)
+                        .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("welcome_sign_in_button")
                 ) {
                     Text(
@@ -288,10 +294,11 @@ fun WelcomeScreen(
                         containerColor = AniLabRed,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(100.dp),
+                    shape = pillShape,
                     modifier = Modifier
                         .weight(1f)
                         .height(58.dp)
+                        .tvFocusGlow(shape = pillShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("welcome_watch_now_button")
                 ) {
                     Text(
@@ -304,9 +311,10 @@ fun WelcomeScreen(
 
             if (!isOnline && onGoToDownloads != null) {
                 Spacer(modifier = Modifier.height(12.dp))
+                val dlBtnShape = RoundedCornerShape(100.dp)
                 OutlinedButton(
                     onClick = onGoToDownloads,
-                    shape = RoundedCornerShape(100.dp),
+                    shape = dlBtnShape,
                     border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.35f)),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = Color(0x55181A20),
@@ -315,6 +323,7 @@ fun WelcomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
+                        .tvFocusGlow(shape = dlBtnShape, glowColor = AniLabRed, focusedScale = 1.03f, borderWidth = 2.dp)
                         .testTag("welcome_go_to_downloads_button")
                 ) {
                     Text(
@@ -362,12 +371,14 @@ fun LoginLandingScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
+            val isTv = LocalIsTv.current
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(top = 8.dp)
                     .size(44.dp)
+                    .focusProperties { canFocus = !isTv }
                     .testTag("login_back_button")
             ) {
                 Image(
@@ -400,9 +411,10 @@ fun LoginLandingScreen(
         Spacer(modifier = Modifier.weight(1f, fill = true))
         Spacer(modifier = Modifier.height(36.dp))
 
+        val googleShape = RoundedCornerShape(16.dp)
         OutlinedButton(
             onClick = { onSignedIn("Demo", "demo@anilab.app") },
-            shape = RoundedCornerShape(16.dp),
+            shape = googleShape,
             border = BorderStroke(1.dp, AniLabButtonGray),
             colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = AniLabCard,
@@ -411,6 +423,7 @@ fun LoginLandingScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(58.dp)
+                .tvFocusGlow(shape = googleShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
                 .testTag("login_google_button")
         ) {
             Image(
@@ -444,16 +457,18 @@ fun LoginLandingScreen(
 
         Spacer(modifier = Modifier.height(36.dp))
 
+        val passBtnShape = RoundedCornerShape(100.dp)
         Button(
             onClick = { subMode = "email" },
             colors = ButtonDefaults.buttonColors(
                 containerColor = AniLabRed,
                 contentColor = Color.White
             ),
-            shape = RoundedCornerShape(100.dp),
+            shape = passBtnShape,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(58.dp)
+                .tvFocusGlow(shape = passBtnShape, glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
                 .testTag("login_password_button")
         ) {
             Text(
@@ -475,13 +490,17 @@ fun LoginLandingScreen(
                 color = Color.White
             )
             Spacer(modifier = Modifier.width(8.dp))
+            val signUpShape = RoundedCornerShape(8.dp)
             Text(
                 text = "Sign up",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = AniLabRed,
                 modifier = Modifier
+                    .tvFocusGlow(shape = signUpShape, glowColor = AniLabRed, focusedScale = 1.06f, borderWidth = 2.dp)
+                    .clip(signUpShape)
                     .clickable { subMode = "register" }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
                     .testTag("login_sign_up_link")
             )
         }

@@ -153,6 +153,7 @@ import com.example.util.AniLabPerfConfig
 import com.example.util.BindFrameMetricsLogger
 import com.example.util.DiagnosticScreen
 import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -266,7 +267,6 @@ fun AniLabApp(
 
     val remoteGate by repository.remoteGateState.collectAsStateWithLifecycle()
     val showKlipyBranding by repository.showBranding.collectAsStateWithLifecycle()
-    val showSliderTitleArt by repository.showSliderTitleArt.collectAsStateWithLifecycle()
     var pendingPostSplashHomeSkeleton by remember { mutableStateOf(false) }
     var dismissedOptionalUpdate by remember { mutableStateOf(false) }
     var viewingDownloadsDuringGate by remember { mutableStateOf(false) }
@@ -409,9 +409,6 @@ fun AniLabApp(
             LocalShowRatingBadge provides prefs.showRatingBadge,
             LocalShowHdBadge provides prefs.showHdBadge,
             com.example.ui.components.LocalShowHomeCardTitle provides prefs.showHomeCardTitle,
-            com.example.ui.components.LocalShowDetailTitleArt provides prefs.showDetailTitleArt,
-            com.example.ui.components.LocalShowSliderTitleArt provides showSliderTitleArt,
-            com.example.ui.components.LocalShowEpisodeImages provides prefs.showEpisodeImages,
             LocalShowKlipyBranding provides showKlipyBranding,
             LocalBottomChromePadding provides compactBottomChromePadding
         ) {
@@ -500,7 +497,14 @@ fun AniLabApp(
                                             unselectedIconColor = AniLabTextMuted,
                                             unselectedTextColor = AniLabTextMuted
                                         ),
-                                        modifier = Modifier.testTag(tab.testTag)
+                                        modifier = Modifier
+                                            .tvFocusGlow(
+                                                shape = RoundedCornerShape(14.dp),
+                                                glowColor = AniLabRed,
+                                                focusedScale = 1.06f,
+                                                borderWidth = 2.dp
+                                            )
+                                            .testTag(tab.testTag)
                                     )
                                 }
                             }
@@ -1252,6 +1256,7 @@ internal fun DownloadToastBanner(
         shadowElevation = 8.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusGlow(shape = RoundedCornerShape(14.dp), glowColor = AniLabRed, focusedScale = 1.02f, borderWidth = 2.dp)
             .testTag("download_started_toast")
     ) {
         Row(
