@@ -484,7 +484,8 @@ object AniListMapper {
                     title = epTitle,
                     durationSeconds = durSec,
                     isFiller = num in fillerEpisodes,
-                    releasedAt = zipMeta?.airDate.orEmpty()
+                    releasedAt = zipMeta?.airDate.orEmpty(),
+                    thumbnailUrl = zipMeta?.imageUrl.orEmpty()
                 )
             }
         } else {

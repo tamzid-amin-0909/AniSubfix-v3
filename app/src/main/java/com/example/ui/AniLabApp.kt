@@ -266,6 +266,7 @@ fun AniLabApp(
 
     val remoteGate by repository.remoteGateState.collectAsStateWithLifecycle()
     val showKlipyBranding by repository.showBranding.collectAsStateWithLifecycle()
+    val showSliderTitleArt by repository.showSliderTitleArt.collectAsStateWithLifecycle()
     var pendingPostSplashHomeSkeleton by remember { mutableStateOf(false) }
     var dismissedOptionalUpdate by remember { mutableStateOf(false) }
     var viewingDownloadsDuringGate by remember { mutableStateOf(false) }
@@ -408,6 +409,9 @@ fun AniLabApp(
             LocalShowRatingBadge provides prefs.showRatingBadge,
             LocalShowHdBadge provides prefs.showHdBadge,
             com.example.ui.components.LocalShowHomeCardTitle provides prefs.showHomeCardTitle,
+            com.example.ui.components.LocalShowDetailTitleArt provides prefs.showDetailTitleArt,
+            com.example.ui.components.LocalShowSliderTitleArt provides showSliderTitleArt,
+            com.example.ui.components.LocalShowEpisodeImages provides prefs.showEpisodeImages,
             LocalShowKlipyBranding provides showKlipyBranding,
             LocalBottomChromePadding provides compactBottomChromePadding
         ) {

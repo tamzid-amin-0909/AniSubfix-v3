@@ -250,6 +250,14 @@ fun DetailScreen(
             var allowDetailBackdrop by remember(anime.id) {
                 mutableStateOf(clickedCardPoster == null)
             }
+            val showDetailTitleArt = com.example.ui.components.LocalShowDetailTitleArt.current
+            val showEpisodeImages = com.example.ui.components.LocalShowEpisodeImages.current
+            var detailTitleLogoUrl by remember(anime.id) { mutableStateOf<String?>(null) }
+            androidx.compose.runtime.LaunchedEffect(anime.id, anime.malId, showDetailTitleArt) {
+                if (showDetailTitleArt && detailTitleLogoUrl == null) {
+                    detailTitleLogoUrl = viewModel.fetchTitleLogoUrl(anime.id, anime.malId)
+                }
+            }
             androidx.compose.runtime.LaunchedEffect(anime.id) {
                 if (clickedCardPoster != null && !allowDetailBackdrop) {
                     kotlinx.coroutines.delay(2000L)
@@ -453,17 +461,44 @@ fun DetailScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        text = anime.title,
-                                        style = MaterialTheme.typography.headlineLarge.copy(
-                                            fontSize = 30.sp,
-                                            lineHeight = 34.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        ),
-                                        color = Color.White,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    val activeTvLogo = if (showDetailTitleArt && allowDetailBackdrop) {
+                                        detailTitleLogoUrl?.takeIf { it.isNotBlank() }
+                                    } else {
+                                        null
+                                    }
+                                    androidx.compose.animation.Crossfade(
+                                        targetState = activeTvLogo,
+                                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 1200),
+                                        label = "detail_tv_title_art_fade"
+                                    ) { logoUrl ->
+                                        if (!logoUrl.isNullOrBlank()) {
+                                            coil.compose.AsyncImage(
+                                                model = coil.request.ImageRequest.Builder(context)
+                                                    .data(logoUrl)
+                                                    .allowHardware(false)
+                                                    .crossfade(false)
+                                                    .build(),
+                                                contentDescription = anime.title,
+                                                contentScale = ContentScale.Fit,
+                                                alignment = Alignment.CenterStart,
+                                                modifier = Modifier
+                                                    .width(300.dp)
+                                                    .height(74.dp)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = anime.title,
+                                                style = MaterialTheme.typography.headlineLarge.copy(
+                                                    fontSize = 30.sp,
+                                                    lineHeight = 34.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                ),
+                                                color = Color.White,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -666,17 +701,44 @@ fun DetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = anime.title,
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontSize = 24.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = Color.White,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            val activeMobileLogo = if (showDetailTitleArt && allowDetailBackdrop) {
+                                detailTitleLogoUrl?.takeIf { it.isNotBlank() }
+                            } else {
+                                null
+                            }
+                            androidx.compose.animation.Crossfade(
+                                targetState = activeMobileLogo,
+                                animationSpec = androidx.compose.animation.core.tween(durationMillis = 1200),
+                                modifier = Modifier.weight(1f),
+                                label = "detail_mobile_title_art_fade"
+                            ) { logoUrl ->
+                                if (!logoUrl.isNullOrBlank()) {
+                                    coil.compose.AsyncImage(
+                                        model = coil.request.ImageRequest.Builder(context)
+                                            .data(logoUrl)
+                                            .crossfade(false)
+                                            .build(),
+                                        contentDescription = anime.title,
+                                        contentScale = ContentScale.Fit,
+                                        alignment = Alignment.CenterStart,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(54.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = anime.title,
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontSize = 24.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
                             Spacer(modifier = Modifier.width(8.dp))
                             IconButton(
                                 onClick = {
@@ -1052,8 +1114,13 @@ fun DetailScreen(
                                                 )
                                             }
                                         }
+                                        val episodeImageKey = if (showEpisodeImages && episode.thumbnailUrl.isNotBlank()) {
+                                            episode.thumbnailUrl
+                                        } else {
+                                            anime.bannerKey.ifBlank { anime.posterKey }
+                                        }
                                         AniLabEpisodeCard(
-                                            bannerKey = anime.bannerKey,
+                                            bannerKey = episodeImageKey,
                                             fallbackPosterKey = anime.posterKey,
                                             episode = episode,
                                             isDownloaded = isDownloaded,

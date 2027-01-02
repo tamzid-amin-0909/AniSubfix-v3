@@ -11,7 +11,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +57,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -98,6 +103,7 @@ private val TvImageCardShape = RoundedCornerShape(18.dp)
  *
  * Rendered ONLY when LocalIsTv.current == true so mobile UI stays 100% untouched.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvHeroSlider(
     items: List<AnimeItem>,
@@ -112,9 +118,12 @@ fun TvHeroSlider(
     onLogoClick: () -> Unit,
     onSearchClick: () -> Unit,
     onNotificationsClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playButtonFocusRequester: FocusRequester? = null,
+    onHeroActionFocused: (() -> Unit)? = null
 ) {
     val reduceAnimations = LocalReduceAnimations.current
+    val showSliderTitleArt = LocalShowSliderTitleArt.current
     val heroAutoSlideEnabled = AniLabPerfConfig.heroAutoSlideEnabled
     val pagerState = rememberPagerState(pageCount = { items.size })
     val logoUrls = remember { mutableStateMapOf<String, String>() }
@@ -128,11 +137,13 @@ fun TvHeroSlider(
     }
 
     // Lazily fetch transparent wordmark logo URLs (AniZip ClearLogo/Logo) for active + adjacent slides
-    LaunchedEffect(currentPage, items) {
+    LaunchedEffect(currentPage, items, showSliderTitleArt) {
+        if (!showSliderTitleArt) return@LaunchedEffect
         val indices = listOf(currentPage, (currentPage + 1) % items.size).distinct()
         indices.forEach { idx ->
             val anime = items.getOrNull(idx) ?: return@forEach
-            if (anime.id !in logoUrls) {
+            val existing = logoUrls[anime.id]
+            if (existing == null) {
                 val resolved = runCatching { onFetchLogoUrl(anime) }.getOrNull().orEmpty()
                 logoUrls[anime.id] = resolved
             }
@@ -271,7 +282,10 @@ fun TvHeroSlider(
                     targetHeightPx = 600,
                     modifier = Modifier
                         .fillMaxSize()
-                        .clickable { onBannerClick(anime) },
+                        .combinedClickable(
+                            onClick = { onBannerClick(anime) },
+                            onLongClick = { onToggleWatchlist(anime, anime.id in watchlistIds) }
+                        ),
                     contentScale = ContentScale.Crop,
                     scale = Scale.FILL,
                     precision = Precision.INEXACT
@@ -292,7 +306,7 @@ fun TvHeroSlider(
                     },
                     label = "tv_hero_details"
                 ) { anime ->
-                    val logoUrl = logoUrls[anime.id].orEmpty()
+                    val logoUrl = if (showSliderTitleArt) logoUrls[anime.id].orEmpty() else ""
                     val logoLoaded = logoUrl.isNotBlank() && logoLoadSuccess[anime.id] == logoUrl
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Box(
@@ -314,11 +328,12 @@ fun TvHeroSlider(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (logoUrl.isNotBlank()) {
+                            if (showSliderTitleArt && logoUrl.isNotBlank()) {
                                 AsyncImage(
                                     model = ImageRequest.Builder(LocalContext.current)
                                         .data(logoUrl)
-                                        .crossfade(true)
+                                        .allowHardware(false)
+                                        .crossfade(false)
                                         .memoryCachePolicy(CachePolicy.ENABLED)
                                         .diskCachePolicy(CachePolicy.ENABLED)
                                         .build(),
@@ -418,6 +433,13 @@ fun TvHeroSlider(
                         shape = TvPillShape,
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
                         modifier = Modifier
+                            .then(
+                                if (playButtonFocusRequester != null) {
+                                    Modifier.focusRequester(playButtonFocusRequester)
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .tvFocusGlow(shape = TvPillShape, glowColor = Color.White, focusedScale = 1.07f)
                             .testTag("tv_hero_play_button")
                     ) {
@@ -477,6 +499,7 @@ fun TvHeroSlider(
                         ),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                         modifier = Modifier
+                            .focusProperties { right = FocusRequester.Cancel }
                             .tvFocusGlow(shape = TvPillShape, glowColor = themeColor, focusedScale = 1.07f)
                             .testTag("tv_hero_details_button")
                     ) {

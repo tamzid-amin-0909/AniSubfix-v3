@@ -11,7 +11,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -41,11 +44,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -399,6 +405,7 @@ fun PosterQualityBadge(
  * Exact AniLab Continue Watching home card matching res/layout/item_continue_watch_home.xml:
  * 150x200dp vertical poster, top-right info icon, top-left close icon, "Ep X" label + thin red progress bar.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ContinueWatchingCard(
     progress: WatchProgressEntity,
@@ -426,6 +433,7 @@ fun ContinueWatchingCard(
     val cardScale = LocalHomeCardScale.current
     val cwWidth = if (isTv) (240f * cardScale.coerceIn(0.85f, 1.25f)).dp else (150f * cardScale).dp
     val cwHeight = if (isTv) (142f * cardScale.coerceIn(0.85f, 1.25f)).dp else (200f * cardScale).dp
+    var showTvMenu by remember(progress.animeId) { mutableStateOf(false) }
     Box(
         modifier = modifier
             .width(cwWidth)
@@ -443,7 +451,16 @@ fun ContinueWatchingCard(
                 }
             )
             .background(AniLabCard)
-            .clickable(onClick = onResumeClick)
+            .then(
+                if (isTv) {
+                    Modifier.combinedClickable(
+                        onClick = onResumeClick,
+                        onLongClick = { showTvMenu = true }
+                    )
+                } else {
+                    Modifier.clickable(onClick = onResumeClick)
+                }
+            )
             .testTag("continue_card_${progress.animeId}")
     ) {
         val safeContinuePoster = remember(progress.animeId, progress.posterKey) {
@@ -537,6 +554,48 @@ fun ContinueWatchingCard(
                 )
             }
         }
+    }
+    if (isTv && showTvMenu) {
+        AlertDialog(
+            onDismissRequest = { showTvMenu = false },
+            containerColor = Color(0xFF1A1C24),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFD0D4DE),
+            title = {
+                Text(
+                    text = progress.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text("Episode ${progress.episodeNumber} — choose an action.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showTvMenu = false
+                        onDetailClick()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AniLabRed, contentColor = Color.White),
+                    modifier = Modifier.tvFocusGlow(shape = RoundedCornerShape(100.dp), glowColor = Color.White, focusedScale = 1.06f)
+                ) {
+                    Text("Go to Info", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showTvMenu = false
+                        onRemove()
+                    },
+                    modifier = Modifier.tvFocusGlow(shape = RoundedCornerShape(100.dp), glowColor = AniLabRed, focusedScale = 1.06f)
+                ) {
+                    Text("Remove", color = AniLabRed, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 }
 
@@ -1059,6 +1118,9 @@ val LocalHomeCardScale = staticCompositionLocalOf { 1.0f }
 val LocalShowRatingBadge = staticCompositionLocalOf { true }
 val LocalShowHdBadge = staticCompositionLocalOf { true }
 val LocalShowHomeCardTitle = staticCompositionLocalOf { false }
+val LocalShowDetailTitleArt = staticCompositionLocalOf { false }
+val LocalShowSliderTitleArt = staticCompositionLocalOf { true }
+val LocalShowEpisodeImages = staticCompositionLocalOf { false }
 val LocalBottomChromePadding = staticCompositionLocalOf { 0.dp }
 
 @Composable

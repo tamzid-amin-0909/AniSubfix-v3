@@ -1444,14 +1444,14 @@ fun PlayerScreen(
                         val stageRatio = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else (16f / 9f)
                         val frameModifier: Modifier = when (state.aspectMode) {
                             VideoAspectMode.RATIO_16_9 -> if (stageRatio > (16f / 9f)) {
-                                Modifier.align(Alignment.Center).fillMaxHeight().aspectRatio(16f / 9f)
+                                Modifier.align(Alignment.Center).fillMaxHeight().aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
                             } else {
-                                Modifier.align(Alignment.Center).fillMaxWidth().aspectRatio(16f / 9f)
+                                Modifier.align(Alignment.Center).fillMaxWidth().aspectRatio(16f / 9f, matchHeightConstraintsFirst = false)
                             }
                             VideoAspectMode.RATIO_4_3 -> if (stageRatio > (4f / 3f)) {
-                                Modifier.align(Alignment.Center).fillMaxHeight().aspectRatio(4f / 3f)
+                                Modifier.align(Alignment.Center).fillMaxHeight().aspectRatio(4f / 3f, matchHeightConstraintsFirst = true)
                             } else {
-                                Modifier.align(Alignment.Center).fillMaxWidth().aspectRatio(4f / 3f)
+                                Modifier.align(Alignment.Center).fillMaxWidth().aspectRatio(4f / 3f, matchHeightConstraintsFirst = false)
                             }
                             else -> Modifier.fillMaxSize()
                         }
@@ -1462,6 +1462,12 @@ fun PlayerScreen(
                             VideoAspectMode.RATIO_4_3 -> ContentScale.FillBounds
                             VideoAspectMode.CENTER -> ContentScale.None
                             VideoAspectMode.BEST_FIT -> ContentScale.Crop
+                        }
+                        LaunchedEffect(exoPlayer, state.aspectMode) {
+                            exoPlayer.videoScalingMode = when (state.aspectMode) {
+                                VideoAspectMode.BEST_FIT -> androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+                                else -> androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                            }
                         }
 
                         if (state.isUsingEmbedPlayer && state.selectedServer != null) {
@@ -1752,6 +1758,7 @@ fun PlayerScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(Color.Transparent)
+                                    .focusProperties { canFocus = !isTv || activePanel == PlayerOverlayPanel.NONE }
                                     .then(if (state.isFullscreen) Modifier else Modifier.statusBarsPadding())
                             ) {
                                 // Top bar: Portrait (Back + EpTitle + Sub + Cast) | Fullscreen (+ Server pill + Speed + Episodes + Settings)
@@ -1999,14 +2006,54 @@ fun PlayerScreen(
 
                                 // Optional Volume Slider
                                 if (showVolumeSlider) {
+                                    val volumeFocusRequester = remember { FocusRequester() }
+                                    LaunchedEffect(isTv, showVolumeSlider) {
+                                        if (isTv && showVolumeSlider) {
+                                            delay(80L)
+                                            runCatching { volumeFocusRequester.requestFocus() }
+                                        }
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .align(Alignment.CenterStart)
                                             .padding(start = 18.dp)
-                                            .width(170.dp)
+                                            .width(if (isTv) 196.dp else 170.dp)
+                                            .tvFocusGlow(shape = RoundedCornerShape(100.dp), glowColor = Color.White, focusedScale = 1.04f, borderWidth = 2.dp)
                                             .clip(RoundedCornerShape(100.dp))
                                             .background(Color(0xCC1F222A))
-                                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                                            .then(
+                                                if (isTv) {
+                                                    Modifier
+                                                        .focusRequester(volumeFocusRequester)
+                                                        .focusable()
+                                                        .onPreviewKeyEvent { event ->
+                                                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                                            when (event.key) {
+                                                                Key.DirectionLeft -> {
+                                                                    applyUserVolume(((if (state.isMuted) 0f else state.volume) - 0.1f).coerceIn(0f, 1f))
+                                                                    true
+                                                                }
+                                                                Key.DirectionRight -> {
+                                                                    applyUserVolume(((if (state.isMuted) 0f else state.volume) + 0.1f).coerceIn(0f, 1f))
+                                                                    true
+                                                                }
+                                                                Key.DirectionUp,
+                                                                Key.DirectionDown,
+                                                                Key.Back,
+                                                                Key.Escape,
+                                                                Key.DirectionCenter,
+                                                                Key.Enter -> {
+                                                                    showVolumeSlider = false
+                                                                    true
+                                                                }
+                                                                else -> false
+                                                            }
+                                                        }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Image(
@@ -2027,7 +2074,9 @@ fun PlayerScreen(
                                                 activeTrackColor = AniLabRed,
                                                 inactiveTrackColor = Color(0xFF3C3F4A)
                                             ),
-                                            modifier = Modifier.height(24.dp)
+                                            modifier = Modifier
+                                                .height(24.dp)
+                                                .focusProperties { canFocus = !isTv }
                                         )
                                     }
                                 }
@@ -2052,6 +2101,7 @@ fun PlayerScreen(
                                             outroEndSeconds = outroRange?.last,
                                             onSkipIntro = viewModel::skipIntro,
                                             onSkipOutro = viewModel::skipOutro,
+                                            allowAutoFocus = isTv && activePanel == PlayerOverlayPanel.NONE && !showVolumeSlider,
                                             modifier = Modifier
                                                 .align(Alignment.End)
                                                 .padding(end = 2.dp, bottom = 10.dp)
@@ -3187,8 +3237,10 @@ private fun PlayerSkipButton(
     outroEndSeconds: Int?,
     onSkipIntro: () -> Unit,
     onSkipOutro: () -> Unit,
+    allowAutoFocus: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val isTv = LocalIsTv.current
     val positionSeconds by positionFlow.collectAsStateWithLifecycle()
     val safeDuration = durationSeconds.coerceAtLeast(1)
 
@@ -3212,8 +3264,16 @@ private fun PlayerSkipButton(
     }
 
     val isOutro = !isIntro && safeOutroRange != null && positionSeconds in safeOutroRange
+    val skipFocusRequester = remember { FocusRequester() }
+    val showSkip = isIntro || isOutro
+    LaunchedEffect(showSkip, isIntro, allowAutoFocus) {
+        if (showSkip && allowAutoFocus && isTv) {
+            delay(80L)
+            runCatching { skipFocusRequester.requestFocus() }
+        }
+    }
 
-    if (isIntro || isOutro) {
+    if (showSkip) {
         Button(
             onClick = { if (isIntro) onSkipIntro() else onSkipOutro() },
             colors = ButtonDefaults.buttonColors(
@@ -3223,7 +3283,9 @@ private fun PlayerSkipButton(
             shape = RoundedCornerShape(6.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
             modifier = modifier
-                .height(34.dp)
+                .height(if (isTv) 38.dp else 34.dp)
+                .then(if (isTv) Modifier.focusRequester(skipFocusRequester) else Modifier)
+                .tvFocusGlow(shape = RoundedCornerShape(6.dp), glowColor = AniLabRed, focusedScale = 1.08f, borderWidth = 2.5.dp)
                 .testTag(if (isIntro) "player_skip_intro_button" else "player_skip_outro_button")
         ) {
             Text(
@@ -3295,8 +3357,8 @@ private fun PlayerSeekBarSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isTv) 34.dp else 26.dp)
-                .tvFocusGlow(shape = RoundedCornerShape(10.dp), glowColor = AniLabRed, focusedScale = 1.01f, borderWidth = 2.dp)
+                .height(if (isTv) 36.dp else 26.dp)
+                .tvFocusGlow(shape = RoundedCornerShape(10.dp), glowColor = AniLabRed, focusedScale = 1.015f, borderWidth = 2.5.dp)
                 .onFocusChanged { isSeekFocused = it.isFocused || it.hasFocus }
                 .then(
                     if (isTv) {

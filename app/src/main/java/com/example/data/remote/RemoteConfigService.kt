@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 object AniLabLinks {
     const val WEBSITE_URL = "https://anilabpro.pages.dev/"
     const val UPDATER_URL = "https://anilab-server.pages.dev/updater.json"
+    const val MOBILE_UPDATER_URL = "https://anilab-server.pages.dev/updater-mobile.json"
     const val ANNOUNCEMENT_URL = "https://anilab-server.pages.dev/anouncement.json"
     const val ANILIST_CONFIG_URL = "https://anilab-server.pages.dev/anilist.json"
     const val MAL_CONFIG_URL = "https://anilab-server.pages.dev/mal.json"
@@ -51,6 +52,10 @@ data class UpdaterConfigResponse(
     val isGifAllow: Boolean? = null,
     @Json(name = "ShowBranding") val showBrandingUpper: Boolean? = null,
     val showBranding: Boolean? = null,
+    val showSliderTitleArt: Boolean? = null,
+    val showDetailTitleArt: Boolean? = null,
+    val showTitleArt: Boolean? = null,
+    val showEpisodeImages: Boolean? = null,
     val mixedHomeOrder: String? = null,
     val homeMixedMode: String? = null,
     val mixedOrder: String? = null,
@@ -62,6 +67,18 @@ data class UpdaterConfigResponse(
 
     /** Defaults strictly to false when missing, null, or false. */
     fun isShowBrandingEnabled(): Boolean = (showBrandingUpper ?: showBranding) == true
+
+    /** Controls TV hero slider art logo vs original text title. */
+    fun resolvedSliderTitleArt(defaultValue: Boolean): Boolean =
+        showSliderTitleArt ?: showTitleArt ?: defaultValue
+
+    /** Controls Details panel title art logo default when user has not explicitly toggled it. */
+    fun resolvedDetailTitleArt(defaultValue: Boolean): Boolean =
+        showDetailTitleArt ?: showTitleArt ?: defaultValue
+
+    /** Controls AniZip episode thumbnails default when user has not explicitly toggled it. */
+    fun resolvedEpisodeImages(defaultValue: Boolean): Boolean =
+        showEpisodeImages ?: defaultValue
 
     /**
      * Controls how Mixed Home sections order AniList vs MyAnimeList cards:
@@ -161,51 +178,69 @@ class RemoteConfigService(
             .build()
     }
 
-    suspend fun fetchUpdaterGate(installedVersion: String): RemoteGateResult = withContext(Dispatchers.IO) {
-        val result = runCatching {
-            val request = Request.Builder()
-                .url(AniLabLinks.UPDATER_URL)
-                .cacheControl(CacheControl.FORCE_NETWORK)
-                .header("Accept", "application/json")
-                .build()
-            configClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@runCatching RemoteGateResult.Blocked("Server returned HTTP ${response.code}")
-                }
-                val rawJson = response.body?.string().orEmpty()
-                if (rawJson.isBlank()) {
-                    return@runCatching RemoteGateResult.Blocked("Empty updater response")
-                }
-                val parsed = moshi.adapter(UpdaterConfigResponse::class.java).fromJson(rawJson)
-                if (parsed == null || !parsed.hasValidSchema()) {
-                    return@runCatching RemoteGateResult.Blocked("Invalid updater configuration")
-                }
-                if (parsed.openForAll != true) {
-                    return@runCatching RemoteGateResult.Blocked("Service temporarily unavailable")
-                }
+    suspend fun fetchUpdaterGate(
+        installedVersion: String,
+        isTv: Boolean = false
+    ): RemoteGateResult = withContext(Dispatchers.IO) {
+        val candidateUrls = if (isTv) {
+            listOf(AniLabLinks.UPDATER_URL)
+        } else {
+            listOf(AniLabLinks.MOBILE_UPDATER_URL, AniLabLinks.UPDATER_URL)
+        }
+        var lastError = "Unable to reach server"
+        for (url in candidateUrls) {
+            val result = runCatching {
+                val request = Request.Builder()
+                    .url(url)
+                    .cacheControl(CacheControl.FORCE_NETWORK)
+                    .header("Accept", "application/json")
+                    .build()
+                configClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        if (url == AniLabLinks.MOBILE_UPDATER_URL && response.code == 404) {
+                            return@use null
+                        }
+                        return@runCatching RemoteGateResult.Blocked("Server returned HTTP ${response.code}")
+                    }
+                    val rawJson = response.body?.string().orEmpty()
+                    if (rawJson.isBlank()) {
+                        if (url == AniLabLinks.MOBILE_UPDATER_URL) return@use null
+                        return@runCatching RemoteGateResult.Blocked("Empty updater response")
+                    }
+                    val parsed = moshi.adapter(UpdaterConfigResponse::class.java).fromJson(rawJson)
+                    if (parsed == null || !parsed.hasValidSchema()) {
+                        if (url == AniLabLinks.MOBILE_UPDATER_URL) return@use null
+                        return@runCatching RemoteGateResult.Blocked("Invalid updater configuration")
+                    }
+                    if (parsed.openForAll != true) {
+                        return@runCatching RemoteGateResult.Blocked("Service temporarily unavailable")
+                    }
 
-                val androidCfg = parsed.android
-                val latestVer = androidCfg?.latestVersion?.trim().orEmpty()
-                val updateAvailable = VersionComparator.isNewerVersion(latestVer, installedVersion)
-                val forceUpdate = updateAvailable && (androidCfg?.forceUpdate == true)
-                val downloadUrl = androidCfg?.downloadUrl?.trim()?.ifBlank { AniLabLinks.WEBSITE_URL }
-                    ?: AniLabLinks.WEBSITE_URL
-                val notes = androidCfg?.releaseNotes.orEmpty().filter { it.isNotBlank() }
+                    val androidCfg = parsed.android
+                    val latestVer = androidCfg?.latestVersion?.trim().orEmpty()
+                    val updateAvailable = VersionComparator.isNewerVersion(latestVer, installedVersion)
+                    val forceUpdate = updateAvailable && (androidCfg?.forceUpdate == true)
+                    val downloadUrl = androidCfg?.downloadUrl?.trim()?.ifBlank { AniLabLinks.WEBSITE_URL }
+                        ?: AniLabLinks.WEBSITE_URL
+                    val notes = androidCfg?.releaseNotes.orEmpty().filter { it.isNotBlank() }
 
-                RemoteGateResult.Allowed(
-                    config = parsed,
-                    updateAvailable = updateAvailable,
-                    forceUpdate = forceUpdate,
-                    latestVersion = latestVer,
-                    downloadUrl = downloadUrl,
-                    releaseNotes = notes
-                )
+                    RemoteGateResult.Allowed(
+                        config = parsed,
+                        updateAvailable = updateAvailable,
+                        forceUpdate = forceUpdate,
+                        latestVersion = latestVer,
+                        downloadUrl = downloadUrl,
+                        releaseNotes = notes
+                    )
+                }
             }
+            val gate = result.getOrElse { err ->
+                lastError = err.message ?: lastError
+                null
+            }
+            if (gate != null) return@withContext gate
         }
-
-        result.getOrElse { err ->
-            RemoteGateResult.Blocked(err.message ?: "Unable to reach server")
-        }
+        RemoteGateResult.Blocked(lastError)
     }
 
     suspend fun fetchActiveAnnouncement(): AnnouncementPayload? = withContext(Dispatchers.IO) {

@@ -119,20 +119,15 @@ fun Modifier.tvFocusGlow(
             if (alpha > 0.01f) {
                 val outline = shape.createOutline(size, layoutDirection, this)
                 val baseStrokePx = borderWidth.toPx()
-                // Subtle luminous fill wash so focused item pops immediately
-                drawOutline(
-                    outline = outline,
-                    color = glowColor.copy(alpha = 0.09f * alpha)
-                )
                 // Soft layered outer glow halo (works reliably on all Android API levels / TV GPUs)
                 drawOutline(
                     outline = outline,
-                    color = glowColor.copy(alpha = 0.20f * alpha),
+                    color = glowColor.copy(alpha = 0.22f * alpha),
                     style = Stroke(width = baseStrokePx + 10.dp.toPx())
                 )
                 drawOutline(
                     outline = outline,
-                    color = glowColor.copy(alpha = 0.40f * alpha),
+                    color = glowColor.copy(alpha = 0.44f * alpha),
                     style = Stroke(width = baseStrokePx + 5.dp.toPx())
                 )
                 // Crisp vivid main glowing border
@@ -141,11 +136,11 @@ fun Modifier.tvFocusGlow(
                     color = glowColor.copy(alpha = alpha),
                     style = Stroke(width = baseStrokePx)
                 )
-                // Bright high-contrast inner white hairline so even AniLabRed buttons glow crisply
+                // Bright high-contrast inner white line so focus is unmistakable everywhere
                 drawOutline(
                     outline = outline,
-                    color = Color.White.copy(alpha = 0.90f * alpha),
-                    style = Stroke(width = 1.25.dp.toPx())
+                    color = Color.White.copy(alpha = 0.94f * alpha),
+                    style = Stroke(width = 1.4.dp.toPx())
                 )
             }
         }

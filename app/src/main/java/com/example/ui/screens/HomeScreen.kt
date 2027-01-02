@@ -53,6 +53,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -170,6 +174,10 @@ fun HomeScreen(
     val ovaRowState = rememberLazyListState()
     val specialsRowState = rememberLazyListState()
     val suggestionsRowState = rememberLazyListState()
+    val isTvHome = LocalIsTv.current
+    val tvHeroPlayFocusRequester = remember { FocusRequester() }
+    val restoreFocusRequester = remember { FocusRequester() }
+    var restoredInitialTvFocus by remember { mutableStateOf(false) }
 
     val onHeroPlayClick = remember(onWatchClick) { { anime: AnimeItem -> onWatchClick(anime.id, 1) } }
     val onHeroBannerClick = remember(onDirectAnimeClick) { { anime: AnimeItem -> onDirectAnimeClick(anime.id) } }
@@ -318,6 +326,21 @@ fun HomeScreen(
                     screenTag = "HOME_MOVIES_ROW",
                     screenFile = DiagnosticScreen.HOME.fileName
                 )
+                LaunchedEffect(isTvHome, feed.spotlight.isNotEmpty(), showPostSplashSkeleton) {
+                    if (!isTvHome || showPostSplashSkeleton || restoredInitialTvFocus) return@LaunchedEffect
+                    restoredInitialTvFocus = true
+                    kotlinx.coroutines.delay(140L)
+                    val savedKey = HomeTvFocusMemory.lastFocusedKey
+                    if (savedKey != null && savedKey != "hero_play") {
+                        runCatching { restoreFocusRequester.requestFocus() }.onFailure {
+                            if (feed.spotlight.isNotEmpty()) {
+                                runCatching { tvHeroPlayFocusRequester.requestFocus() }
+                            }
+                        }
+                    } else if (feed.spotlight.isNotEmpty()) {
+                        runCatching { tvHeroPlayFocusRequester.requestFocus() }
+                    }
+                }
                 Box(modifier = modifier.fillMaxSize()) {
                     VerticalPriorityHorizontalScroll {
                         LazyColumn(
@@ -338,12 +361,19 @@ fun HomeScreen(
                                         isHeroVisibleProvider = { isHeroVisible },
                                         isParentScrollingProvider = { homeListState.isScrollInProgress },
                                         onFetchLogoUrl = viewModel::fetchTitleLogoUrl,
-                                        onPlayClick = onHeroPlayClick,
+                                        onPlayClick = { anime ->
+                                            HomeTvFocusMemory.lastFocusedKey = "hero_play"
+                                            onHeroPlayClick(anime)
+                                        },
                                         onToggleWatchlist = viewModel::toggleWatchlist,
-                                        onBannerClick = onHeroBannerClick,
+                                        onBannerClick = { anime ->
+                                            HomeTvFocusMemory.lastFocusedKey = "hero_play"
+                                            onHeroBannerClick(anime)
+                                        },
                                         onLogoClick = onLogoClick,
                                         onSearchClick = onSearchClick,
-                                        onNotificationsClick = onNotificationsClick
+                                        onNotificationsClick = onNotificationsClick,
+                                        playButtonFocusRequester = tvHeroPlayFocusRequester
                                     )
                                 } else {
                                     HomeHeroSlider(
@@ -382,12 +412,20 @@ fun HomeScreen(
                                             items = current.continueWatching,
                                             key = { index, progress -> "${progress.animeId}_$index" },
                                             contentType = { _, _ -> "continue_card" }
-                                        ) { _, progress ->
-                                            val onResume = remember(onWatchClick, progress.animeId, progress.episodeNumber) {
-                                                { onWatchClick(progress.animeId, progress.episodeNumber) }
+                                        ) { cwIndex, progress ->
+                                            val focusKey = "cw_${progress.animeId}"
+                                            val isLastCw = cwIndex == current.continueWatching.lastIndex
+                                            val onResume = remember(onWatchClick, progress.animeId, progress.episodeNumber, focusKey) {
+                                                {
+                                                    HomeTvFocusMemory.lastFocusedKey = focusKey
+                                                    onWatchClick(progress.animeId, progress.episodeNumber)
+                                                }
                                             }
-                                            val onDetail = remember(onDirectAnimeClick, progress.animeId) {
-                                                { onDirectAnimeClick(progress.animeId) }
+                                            val onDetail = remember(onDirectAnimeClick, progress.animeId, focusKey) {
+                                                {
+                                                    HomeTvFocusMemory.lastFocusedKey = focusKey
+                                                    onDirectAnimeClick(progress.animeId)
+                                                }
                                             }
                                             val onRemove = remember(viewModel, progress.animeId) {
                                                 { viewModel.removeContinueWatching(progress.animeId) }
@@ -396,7 +434,22 @@ fun HomeScreen(
                                                 progress = progress,
                                                 onResumeClick = onResume,
                                                 onDetailClick = onDetail,
-                                                onRemove = onRemove
+                                                onRemove = onRemove,
+                                                modifier = Modifier
+                                                    .then(
+                                                        if (isTvRow && HomeTvFocusMemory.lastFocusedKey == focusKey) {
+                                                            Modifier.focusRequester(restoreFocusRequester)
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                                    .then(
+                                                        if (isTvRow && isLastCw) {
+                                                            Modifier.focusProperties { right = FocusRequester.Cancel }
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
                                             )
                                         }
                                     }
@@ -409,18 +462,34 @@ fun HomeScreen(
                                 items = feed.customSections,
                                 key = { index, sec -> "custom_${sec.id}_$index" },
                                 contentType = { _, _ -> "poster_row" }
-                            ) { _, sec ->
+                            ) { secIdx, sec ->
                                 val rowState = rememberLazyListState()
                                 val seeAllKey = sec.seeAllKey.ifBlank { "top_tv" }
                                 HomePosterSection(
                                     title = sec.title,
                                     items = sec.items,
                                     listState = rowState,
+                                    sectionKey = "custom_${sec.id}",
+                                    isBottomRow = secIdx == feed.customSections.lastIndex,
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = { onSeeAllClick(sec.title, seeAllKey) },
                                     onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         } else {
+                        val bottomSectionKey = when {
+                            feed.personalizedSuggestions.isNotEmpty() -> "mal_suggestions"
+                            feed.topSpecials.isNotEmpty() -> "top_specials"
+                            feed.topOva.isNotEmpty() -> "top_ova"
+                            feed.popularMovies.isNotEmpty() -> "top_movies"
+                            feed.topUpcoming.isNotEmpty() -> "top_upcoming"
+                            feed.top100Mal.isNotEmpty() -> "top_all_time"
+                            feed.seasonalAnime.isNotEmpty() -> "seasonal_current"
+                            feed.topTvSeries.isNotEmpty() && feed.topAiring.isNotEmpty() -> "top_hits"
+                            feed.trending.isNotEmpty() -> "most_favorite"
+                            feed.latestEpisodes.isNotEmpty() -> "latest_episodes"
+                            else -> "top_tv"
+                        }
                         val topTvItems = feed.topTvSeries.ifEmpty { feed.topAiring }
                         if (topTvItems.isNotEmpty()) {
                             item(key = "top_tv", contentType = "poster_row") {
@@ -428,6 +497,9 @@ fun HomeScreen(
                                     title = "Top TV Series",
                                     items = topTvItems,
                                     listState = topTvRowState,
+                                    sectionKey = "top_tv",
+                                    isBottomRow = bottomSectionKey == "top_tv",
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = onSeeAllTopTv,
                                     onAnimeClick = onDirectAnimeClick
                                 )
@@ -440,6 +512,9 @@ fun HomeScreen(
                                     title = "New Releases",
                                     items = feed.latestEpisodes,
                                     listState = latestRowState,
+                                    sectionKey = "latest_episodes",
+                                    isBottomRow = bottomSectionKey == "latest_episodes",
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = onSeeAllLatest,
                                     onAnimeClick = onDirectAnimeClick
                                 )
@@ -452,18 +527,23 @@ fun HomeScreen(
                                     title = "Most Favorite",
                                     items = feed.trending,
                                     listState = trendingRowState,
+                                    sectionKey = "most_favorite",
+                                    isBottomRow = bottomSectionKey == "most_favorite",
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = onSeeAllTrending,
                                     onAnimeClick = onDirectAnimeClick
                                 )
                             }
                         }
-
                         if (feed.topTvSeries.isNotEmpty() && feed.topAiring.isNotEmpty()) {
                             item(key = "top_hits", contentType = "poster_row") {
                                 HomePosterSection(
                                     title = "Top Hits Anime",
                                     items = feed.topAiring,
                                     listState = topHitsRowState,
+                                    sectionKey = "top_hits",
+                                    isBottomRow = bottomSectionKey == "top_hits",
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = onSeeAllTopHits,
                                     onAnimeClick = onDirectAnimeClick
                                 )
@@ -477,6 +557,9 @@ fun HomeScreen(
                                     title = seasonTitle,
                                     items = feed.seasonalAnime,
                                     listState = seasonalRowState,
+                                    sectionKey = "seasonal_current",
+                                    isBottomRow = bottomSectionKey == "seasonal_current",
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = { onSeeAllSeasonal(seasonTitle) },
                                     onAnimeClick = onDirectAnimeClick
                                 )
@@ -489,6 +572,9 @@ fun HomeScreen(
                                     title = "Top All-Time",
                                     items = feed.top100Mal,
                                     listState = topAllTimeRowState,
+                                    sectionKey = "top_all_time",
+                                    isBottomRow = bottomSectionKey == "top_all_time",
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = onSeeAllTopAllTime,
                                     onAnimeClick = onDirectAnimeClick
                                 )
@@ -501,6 +587,9 @@ fun HomeScreen(
                                     title = "Top Upcoming",
                                     items = feed.topUpcoming,
                                     listState = upcomingRowState,
+                                    sectionKey = "top_upcoming",
+                                    isBottomRow = bottomSectionKey == "top_upcoming",
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = onSeeAllUpcoming,
                                     onAnimeClick = onDirectAnimeClick
                                 )
@@ -513,6 +602,9 @@ fun HomeScreen(
                                     title = "Top Movies",
                                     items = feed.popularMovies,
                                     listState = moviesRowState,
+                                    sectionKey = "top_movies",
+                                    isBottomRow = bottomSectionKey == "top_movies",
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = onSeeAllMovies,
                                     onAnimeClick = onDirectAnimeClick
                                 )
@@ -525,6 +617,9 @@ fun HomeScreen(
                                     title = "Top OVA",
                                     items = feed.topOva,
                                     listState = ovaRowState,
+                                    sectionKey = "top_ova",
+                                    isBottomRow = bottomSectionKey == "top_ova",
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = onSeeAllOva,
                                     onAnimeClick = onDirectAnimeClick
                                 )
@@ -537,6 +632,9 @@ fun HomeScreen(
                                     title = "Top Specials",
                                     items = feed.topSpecials,
                                     listState = specialsRowState,
+                                    sectionKey = "top_specials",
+                                    isBottomRow = bottomSectionKey == "top_specials",
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = onSeeAllSpecials,
                                     onAnimeClick = onDirectAnimeClick
                                 )
@@ -549,6 +647,9 @@ fun HomeScreen(
                                     title = "Suggested For You",
                                     items = feed.personalizedSuggestions,
                                     listState = suggestionsRowState,
+                                    sectionKey = "mal_suggestions",
+                                    isBottomRow = true,
+                                    restoreFocusRequester = restoreFocusRequester,
                                     onSeeAllClick = onSeeAllSuggestions,
                                     onAnimeClick = onDirectAnimeClick
                                 )
@@ -701,13 +802,20 @@ fun HomeScreen(
     }
 }
 
+private object HomeTvFocusMemory {
+    var lastFocusedKey: String? = null
+}
+
 @Composable
 private fun HomePosterSection(
     title: String,
     items: List<AnimeItem>,
     listState: LazyListState,
     onSeeAllClick: () -> Unit,
-    onAnimeClick: (String) -> Unit
+    onAnimeClick: (String) -> Unit,
+    sectionKey: String = title,
+    isBottomRow: Boolean = false,
+    restoreFocusRequester: FocusRequester? = null
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Spacer(modifier = Modifier.height(22.dp))
@@ -720,7 +828,10 @@ private fun HomePosterSection(
         HorizontalPosterRow(
             items = items,
             listState = listState,
-            onAnimeClick = onAnimeClick
+            onAnimeClick = onAnimeClick,
+            sectionKey = sectionKey,
+            isBottomRow = isBottomRow,
+            restoreFocusRequester = restoreFocusRequester
         )
     }
 }
@@ -1121,7 +1232,10 @@ private fun buildHomeShufflePool(feed: com.example.data.model.HomeFeedResponse):
 private fun HorizontalPosterRow(
     items: List<AnimeItem>,
     listState: LazyListState,
-    onAnimeClick: (String) -> Unit
+    onAnimeClick: (String) -> Unit,
+    sectionKey: String = "row",
+    isBottomRow: Boolean = false,
+    restoreFocusRequester: FocusRequester? = null
 ) {
     val isTv = LocalIsTv.current
     val cardScale = LocalHomeCardScale.current
@@ -1138,13 +1252,47 @@ private fun HorizontalPosterRow(
             items = items,
             key = { index, anime -> "${anime.id}_$index" },
             contentType = { _, _ -> "poster_card" }
-        ) { _, anime ->
-            val onCardClick = remember(onAnimeClick, anime.id) { { onAnimeClick(anime.id) } }
+        ) { index, anime ->
+            val focusKey = "${sectionKey}_${anime.id}"
+            val isLast = index == items.lastIndex
+            val onCardClick = remember(onAnimeClick, anime.id, focusKey) {
+                {
+                    if (isTv) HomeTvFocusMemory.lastFocusedKey = focusKey
+                    onAnimeClick(anime.id)
+                }
+            }
             Column(modifier = cardWidthModifier) {
                 AnimePosterCard(
                     anime = anime,
                     onClick = onCardClick,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isTv && restoreFocusRequester != null && HomeTvFocusMemory.lastFocusedKey == focusKey) {
+                                Modifier.focusRequester(restoreFocusRequester)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .then(
+                            if (isTv && (isLast || isBottomRow)) {
+                                Modifier.focusProperties {
+                                    if (isLast) right = FocusRequester.Cancel
+                                    if (isBottomRow) down = FocusRequester.Cancel
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .then(
+                            if (isTv) {
+                                Modifier.onFocusChanged {
+                                    if (it.isFocused) HomeTvFocusMemory.lastFocusedKey = focusKey
+                                }
+                            } else {
+                                Modifier
+                            }
+                        ),
                     aspectRatio = 150f / 200f,
                     scaleBadgesWithCard = true
                 )

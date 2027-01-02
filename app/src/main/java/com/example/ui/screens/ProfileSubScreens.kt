@@ -2108,7 +2108,9 @@ fun PlayerSettingsSubScreen(
     onHomeCardScaleChange: (Float) -> Unit = {},
     onShowRatingBadgeChange: (Boolean) -> Unit = {},
     onShowHdBadgeChange: (Boolean) -> Unit = {},
-    onShowHomeCardTitleChange: (Boolean) -> Unit = {}
+    onShowHomeCardTitleChange: (Boolean) -> Unit = {},
+    onShowDetailTitleArtChange: (Boolean) -> Unit = {},
+    onShowEpisodeImagesChange: (Boolean) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -2400,6 +2402,64 @@ fun PlayerSettingsSubScreen(
                                 checkedTrackColor = AniLabRed
                             ),
                             modifier = Modifier.testTag("settings_show_home_card_title_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Title Art Logo",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Show anime logo art in Details when available",
+                                fontSize = 11.sp,
+                                color = Color(0xFF9EA2AE)
+                            )
+                        }
+                        Switch(
+                            checked = prefs.showDetailTitleArt,
+                            onCheckedChange = onShowDetailTitleArtChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = AniLabRed
+                            ),
+                            modifier = Modifier.testTag("settings_show_detail_title_art_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Episode Images",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Show episode thumbnails (falls back to poster)",
+                                fontSize = 11.sp,
+                                color = Color(0xFF9EA2AE)
+                            )
+                        }
+                        Switch(
+                            checked = prefs.showEpisodeImages,
+                            onCheckedChange = onShowEpisodeImagesChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = AniLabRed
+                            ),
+                            modifier = Modifier.testTag("settings_show_episode_images_switch")
                         )
                     }
                 }

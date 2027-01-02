@@ -48,12 +48,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import com.example.util.LocalIsTv
 import com.example.util.tvFocusGlow
 import kotlinx.coroutines.delay
@@ -164,6 +170,13 @@ fun PlayerQualityDrawer(
                 .align(Alignment.CenterEnd)
                 .width(276.dp)
                 .fillMaxHeight()
+                .focusGroup()
+                .onPreviewKeyEvent { ev ->
+                    if (isTv && ev.type == KeyEventType.KeyDown && (ev.key == Key.Back || ev.key == Key.Escape)) {
+                        onDismiss()
+                        true
+                    } else false
+                }
                 .background(AniLabCard)
                 .clickable(enabled = false) {}
                 .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -422,6 +435,13 @@ fun PlayerSubtitleDrawer(
                 .align(Alignment.CenterEnd)
                 .width(292.dp)
                 .fillMaxHeight()
+                .focusGroup()
+                .onPreviewKeyEvent { ev ->
+                    if (isTv && ev.type == KeyEventType.KeyDown && (ev.key == Key.Back || ev.key == Key.Escape)) {
+                        onDismiss()
+                        true
+                    } else false
+                }
                 .background(AniLabCard)
                 .clickable(enabled = false) {}
                 .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -654,6 +674,13 @@ fun PlayerSpeedDrawer(
                 .align(Alignment.CenterEnd)
                 .width(236.dp)
                 .fillMaxHeight()
+                .focusGroup()
+                .onPreviewKeyEvent { ev ->
+                    if (isTv && ev.type == KeyEventType.KeyDown && (ev.key == Key.Back || ev.key == Key.Escape)) {
+                        onDismiss()
+                        true
+                    } else false
+                }
                 .background(AniLabCard)
                 .clickable(enabled = false) {}
                 .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -853,6 +880,13 @@ fun PlayerEpisodesDrawer(
                 .align(Alignment.CenterEnd)
                 .width(340.dp)
                 .fillMaxHeight()
+                .focusGroup()
+                .onPreviewKeyEvent { ev ->
+                    if (isTv && ev.type == KeyEventType.KeyDown && (ev.key == Key.Back || ev.key == Key.Escape)) {
+                        onDismiss()
+                        true
+                    } else false
+                }
                 .background(AniLabCard)
                 .clickable(enabled = false) {}
                 .padding(16.dp)
@@ -870,8 +904,9 @@ fun PlayerEpisodesDrawer(
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(2),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = if (isTv) PaddingValues(horizontal = 6.dp, vertical = 8.dp) else PaddingValues(0.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 10.dp)
             ) {
                 gridItemsIndexed(
                     items = episodeList,
@@ -885,7 +920,12 @@ fun PlayerEpisodesDrawer(
                         modifier = Modifier
                             .height(if (isTv) 110.dp else 98.dp)
                             .then(if (selected && isTv) Modifier.focusRequester(currentEpFocusRequester) else Modifier)
-                            .tvFocusGlow(shape = DrawerEpCardShape10, focusedScale = 1.05f)
+                            .tvFocusGlow(
+                                shape = DrawerEpCardShape10,
+                                glowColor = AniLabRed,
+                                focusedScale = 1.07f,
+                                borderWidth = 3.5.dp
+                            )
                             .clip(DrawerEpCardShape10)
                             .background(if (isFiller && !selected) AniLabFiller else AniLabChipInactive)
                             .then(

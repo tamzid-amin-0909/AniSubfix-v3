@@ -1182,6 +1182,9 @@ class DetailViewModel(
         }
     }
 
+    suspend fun fetchTitleLogoUrl(animeId: String, malId: Int? = null): String? =
+        repository.fetchTitleLogoUrlById(animeId = animeId, malId = malId)
+
     fun restoreNormalServerAndReload() {
         viewModelScope.launch {
             repository.setServerMode(ServerMode.NORMAL)

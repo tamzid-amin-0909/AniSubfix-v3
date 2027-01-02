@@ -250,6 +250,14 @@ class ProfileViewModel(
         viewModelScope.launch { repository.setShowHomeCardTitle(enabled) }
     }
 
+    fun setShowDetailTitleArt(enabled: Boolean) {
+        viewModelScope.launch { repository.setShowDetailTitleArt(enabled) }
+    }
+
+    fun setShowEpisodeImages(enabled: Boolean) {
+        viewModelScope.launch { repository.setShowEpisodeImages(enabled) }
+    }
+
     fun setMalAccessToken(token: String) {
         viewModelScope.launch { repository.setMalAccessToken(token) }
     }

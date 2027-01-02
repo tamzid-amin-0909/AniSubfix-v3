@@ -48,7 +48,8 @@ data class EpisodeItem(
     val title: String,
     val durationSeconds: Int,
     val isFiller: Boolean,
-    val releasedAt: String
+    val releasedAt: String,
+    val thumbnailUrl: String = ""
 )
 
 @Immutable

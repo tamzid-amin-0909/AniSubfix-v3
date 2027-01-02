@@ -218,6 +218,8 @@ class AniLabRepository(context: Context) {
     val isGifAllow: StateFlow<Boolean> = _isGifAllow.asStateFlow()
     private val _showBranding = MutableStateFlow(false)
     val showBranding: StateFlow<Boolean> = _showBranding.asStateFlow()
+    private val _showSliderTitleArt = MutableStateFlow(com.example.util.TvUtils.isAndroidTv(appContext))
+    val showSliderTitleArt: StateFlow<Boolean> = _showSliderTitleArt.asStateFlow()
     @Volatile private var currentHomeMixedOrder: HomeMixedOrder = HomeMixedOrder.NORMAL
     @Volatile private var remoteAniListConfigUrl: String? = null
     @Volatile private var remoteMalConfigUrl: String? = null
@@ -730,7 +732,8 @@ class AniLabRepository(context: Context) {
                 )
             }
         }
-        val result = remoteConfigService.fetchUpdaterGate(BuildConfig.VERSION_NAME)
+        val isTvDevice = com.example.util.TvUtils.isAndroidTv(appContext)
+        val result = remoteConfigService.fetchUpdaterGate(BuildConfig.VERSION_NAME, isTv = isTvDevice)
         when (result) {
             is RemoteGateResult.Allowed -> {
                 val cfg = result.config
@@ -750,6 +753,15 @@ class AniLabRepository(context: Context) {
                 }
                 _isGifAllow.value = cfg.isGifAllow ?: true
                 _showBranding.value = cfg.isShowBrandingEnabled()
+                _showSliderTitleArt.value = cfg.resolvedSliderTitleArt(defaultValue = isTvDevice)
+                runCatching {
+                    prefsRepo.applyRemoteTitleArtIfNotUserSet(
+                        cfg.resolvedDetailTitleArt(defaultValue = isTvDevice)
+                    )
+                    prefsRepo.applyRemoteEpisodeImagesIfNotUserSet(
+                        cfg.resolvedEpisodeImages(defaultValue = isTvDevice)
+                    )
+                }
                 val nextOrder = cfg.parsedMixedHomeOrder()
                 if (currentHomeMixedOrder != nextOrder) {
                     currentHomeMixedOrder = nextOrder
@@ -3524,23 +3536,50 @@ class AniLabRepository(context: Context) {
     suspend fun setShowHomeCardTitle(enabled: Boolean) =
         prefsRepo.setShowHomeCardTitle(enabled)
 
-    suspend fun fetchTitleLogoUrl(anime: AnimeItem): String? = withContext(Dispatchers.IO) {
-        val cached = titleLogoUrlCache[anime.id]
+    suspend fun setShowDetailTitleArt(enabled: Boolean) =
+        prefsRepo.setShowDetailTitleArt(enabled)
+
+    suspend fun setShowEpisodeImages(enabled: Boolean) =
+        prefsRepo.setShowEpisodeImages(enabled)
+
+    suspend fun fetchTitleLogoUrlById(animeId: String, malId: Int? = null): String? = withContext(Dispatchers.IO) {
+        val cleanId = animeId.trim()
+        val cacheKey = if (cleanId.isNotEmpty()) cleanId else "mal:${malId ?: 0}"
+        val cached = titleLogoUrlCache[cacheKey]
         if (cached != null) return@withContext cached.ifBlank { null }
 
-        val anilistId = anime.id.toIntOrNull()
-            ?: anime.malId?.let { malId ->
-                AniListMapper.peekAniListIdByMalId(malId)?.toIntOrNull()
-            }
-        val logo = if (anilistId != null && anilistId > 0) {
-            runCatching { aniZipClient.fetchMappings(anilistId).logoUrl }.getOrNull()
-                ?.takeIf { it.startsWith("http", ignoreCase = true) }
-        } else {
+        val numericId = cleanId.toIntOrNull()
+            ?: cleanId.removePrefix("mal_").removePrefix("mal-").removePrefix("anilist_").toIntOrNull()
+        val mappedAniListId = if (cleanId.startsWith("mal", ignoreCase = true)) {
             null
+        } else {
+            numericId ?: malId?.let { mId ->
+                AniListMapper.peekAniListIdByMalId(mId)?.toIntOrNull()
+            }
         }
-        titleLogoUrlCache[anime.id] = logo.orEmpty()
+
+        var logo: String? = null
+        if (mappedAniListId != null && mappedAniListId > 0) {
+            logo = runCatching { aniZipClient.fetchMappings(mappedAniListId).logoUrl }.getOrNull()
+                ?.takeIf { it.startsWith("http", ignoreCase = true) }
+        }
+        val resolvedMalId = malId?.takeIf { it > 0 }
+            ?: if (cleanId.startsWith("mal", ignoreCase = true)) numericId else null
+        if (logo.isNullOrBlank() && resolvedMalId != null && resolvedMalId > 0) {
+            logo = runCatching { aniZipClient.fetchMappingsByMalId(resolvedMalId).logoUrl }.getOrNull()
+                ?.takeIf { it.startsWith("http", ignoreCase = true) }
+        }
+        // Last fallback: if animeId itself was a MAL id without a prefix (e.g. from MAL catalog mode)
+        if (logo.isNullOrBlank() && numericId != null && numericId > 0 && numericId != resolvedMalId) {
+            logo = runCatching { aniZipClient.fetchMappingsByMalId(numericId).logoUrl }.getOrNull()
+                ?.takeIf { it.startsWith("http", ignoreCase = true) }
+        }
+        titleLogoUrlCache[cacheKey] = logo.orEmpty()
         logo
     }
+
+    suspend fun fetchTitleLogoUrl(anime: AnimeItem): String? =
+        fetchTitleLogoUrlById(animeId = anime.id, malId = anime.malId)
 
     suspend fun setCatalogSource(source: CatalogSource) {
         cachedNormalHomeFeed = null

@@ -213,6 +213,10 @@ data class UserPreferences(
     val showRatingBadge: Boolean = true,
     val showHdBadge: Boolean = true,
     val showHomeCardTitle: Boolean = false,
+    val showDetailTitleArt: Boolean = false,
+    val detailTitleArtUserSet: Boolean = false,
+    val showEpisodeImages: Boolean = false,
+    val episodeImagesUserSet: Boolean = false,
     val summonRarityTitles: Map<String, String> = emptyMap(),
     val commentsBackendUrl: String = DEFAULT_COMMENTS_BACKEND_URL,
     val commentUserId: String = "",
@@ -312,6 +316,10 @@ class UserPreferencesRepository(private val context: Context) {
         val SHOW_RATING_BADGE = booleanPreferencesKey("show_rating_badge")
         val SHOW_HD_BADGE = booleanPreferencesKey("show_hd_badge")
         val SHOW_HOME_CARD_TITLE = booleanPreferencesKey("show_home_card_title")
+        val SHOW_DETAIL_TITLE_ART = booleanPreferencesKey("show_detail_title_art")
+        val DETAIL_TITLE_ART_USER_SET = booleanPreferencesKey("detail_title_art_user_set")
+        val SHOW_EPISODE_IMAGES = booleanPreferencesKey("show_episode_images")
+        val EPISODE_IMAGES_USER_SET = booleanPreferencesKey("episode_images_user_set")
         val SUMMON_RARITY_TITLES = stringPreferencesKey("summon_rarity_titles")
         val MIGRATED_MIXED_V119 = booleanPreferencesKey("migrated_mixed_v119")
         val MIGRATED_DECODE_THREAD_1 = booleanPreferencesKey("migrated_decode_thread_1")
@@ -440,6 +448,12 @@ class UserPreferencesRepository(private val context: Context) {
             showRatingBadge = prefs[Keys.SHOW_RATING_BADGE] ?: true,
             showHdBadge = prefs[Keys.SHOW_HD_BADGE] ?: true,
             showHomeCardTitle = prefs[Keys.SHOW_HOME_CARD_TITLE] ?: false,
+            showDetailTitleArt = prefs[Keys.SHOW_DETAIL_TITLE_ART]
+                ?: com.example.util.TvUtils.isAndroidTv(context),
+            detailTitleArtUserSet = prefs[Keys.DETAIL_TITLE_ART_USER_SET] ?: false,
+            showEpisodeImages = prefs[Keys.SHOW_EPISODE_IMAGES]
+                ?: com.example.util.TvUtils.isAndroidTv(context),
+            episodeImagesUserSet = prefs[Keys.EPISODE_IMAGES_USER_SET] ?: false,
             summonRarityTitles = parseSummonRarities(prefs[Keys.SUMMON_RARITY_TITLES]),
             commentsBackendUrl = prefs[Keys.COMMENTS_BACKEND_URL]?.trim()
                 ?.takeIf { it.startsWith("https://", ignoreCase = true) }
@@ -798,6 +812,36 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setShowHomeCardTitle(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_HOME_CARD_TITLE] = enabled }
+    }
+
+    suspend fun setShowDetailTitleArt(enabled: Boolean) {
+        context.dataStore.edit {
+            it[Keys.SHOW_DETAIL_TITLE_ART] = enabled
+            it[Keys.DETAIL_TITLE_ART_USER_SET] = true
+        }
+    }
+
+    suspend fun setShowEpisodeImages(enabled: Boolean) {
+        context.dataStore.edit {
+            it[Keys.SHOW_EPISODE_IMAGES] = enabled
+            it[Keys.EPISODE_IMAGES_USER_SET] = true
+        }
+    }
+
+    suspend fun applyRemoteTitleArtIfNotUserSet(enabled: Boolean) {
+        context.dataStore.edit {
+            if (it[Keys.DETAIL_TITLE_ART_USER_SET] != true) {
+                it[Keys.SHOW_DETAIL_TITLE_ART] = enabled
+            }
+        }
+    }
+
+    suspend fun applyRemoteEpisodeImagesIfNotUserSet(enabled: Boolean) {
+        context.dataStore.edit {
+            if (it[Keys.EPISODE_IMAGES_USER_SET] != true) {
+                it[Keys.SHOW_EPISODE_IMAGES] = enabled
+            }
+        }
     }
 
     suspend fun setSummonRarityTitle(animeId: String, title: String) {

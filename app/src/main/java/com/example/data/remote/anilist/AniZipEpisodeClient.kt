@@ -12,7 +12,8 @@ data class AniZipEpisodeMeta(
     val episodeNumber: Int,
     val title: String,
     val airDate: String = "",
-    val runtimeMinutes: Int? = null
+    val runtimeMinutes: Int? = null,
+    val imageUrl: String = ""
 )
 
 data class AniZipMappingsResult(
@@ -32,11 +33,48 @@ class AniZipEpisodeClient(
     private val client: OkHttpClient
 ) {
     private val cache = ConcurrentHashMap<Int, CachedResult>()
+    private val malCache = ConcurrentHashMap<Int, CachedResult>()
 
     private data class CachedResult(
         val data: AniZipMappingsResult,
         val fetchedAtMs: Long
     )
+
+    suspend fun fetchMappingsByMalId(malId: Int): AniZipMappingsResult = withContext(Dispatchers.IO) {
+        if (malId <= 0) return@withContext AniZipMappingsResult()
+        val now = System.currentTimeMillis()
+        malCache[malId]?.let { cached ->
+            if (now - cached.fetchedAtMs < CACHE_TTL_MS) return@withContext cached.data
+        }
+        val parsed = runCatching {
+            val req = Request.Builder()
+                .url("https://api.ani.zip/mappings?mal_id=$malId")
+                .header("Accept", "application/json")
+                .build()
+            client.newBuilder()
+                .callTimeout(5, TimeUnit.SECONDS)
+                .build()
+                .newCall(req)
+                .execute()
+                .use { resp ->
+                    if (!resp.isSuccessful) return@use AniZipMappingsResult()
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isBlank()) return@use AniZipMappingsResult()
+                    parseMappingsJson(body)
+                }
+        }.getOrDefault(AniZipMappingsResult())
+
+        if (parsed.episodes.isNotEmpty() ||
+            parsed.malId != null ||
+            !parsed.posterUrl.isNullOrBlank() ||
+            !parsed.fanartUrl.isNullOrBlank() ||
+            !parsed.bannerUrl.isNullOrBlank() ||
+            !parsed.logoUrl.isNullOrBlank()
+        ) {
+            malCache[malId] = CachedResult(parsed, now)
+        }
+        parsed
+    }
 
     suspend fun fetchMappings(anilistId: Int): AniZipMappingsResult = withContext(Dispatchers.IO) {
         if (anilistId <= 0) return@withContext AniZipMappingsResult()
@@ -115,11 +153,16 @@ class AniZipEpisodeClient(
                     ?: "Episode $epNum"
                 val airDate = epObj.optString("airDate").takeIf { it.isNotBlank() }.orEmpty()
                 val runtime = epObj.optInt("length", 0).takeIf { it > 0 }
+                val imageUrl = epObj.optString("image")
+                    .trim()
+                    .takeIf { it.startsWith("http", ignoreCase = true) }
+                    .orEmpty()
                 episodeMap[epNum] = AniZipEpisodeMeta(
                     episodeNumber = epNum,
                     title = epTitle,
                     airDate = airDate,
-                    runtimeMinutes = runtime
+                    runtimeMinutes = runtime,
+                    imageUrl = imageUrl
                 )
             }
         }

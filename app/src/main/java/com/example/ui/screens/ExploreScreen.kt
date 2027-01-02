@@ -277,15 +277,16 @@ fun ExploreScreen(
                 )
             }
             else -> {
+                val isTvGrid = LocalIsTv.current
                 val safeCols = gridColumns.coerceIn(2, 4)
-                val spacing = if (safeCols == 2) 12.dp else 10.dp
-                val ratio = if (safeCols == 2) 0.70f else 5f / 7f
+                val spacing = if (isTvGrid) 14.dp else if (safeCols == 2) 12.dp else 10.dp
+                val ratio = if (isTvGrid) 150f / 200f else if (safeCols == 2) 0.70f else 5f / 7f
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Fixed(safeCols),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    columns = if (isTvGrid) GridCells.Adaptive(minSize = 158.dp) else GridCells.Fixed(safeCols),
+                    contentPadding = if (isTvGrid) PaddingValues(horizontal = 28.dp, vertical = 14.dp) else PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(spacing),
-                    verticalArrangement = Arrangement.spacedBy(spacing),
+                    verticalArrangement = Arrangement.spacedBy(if (isTvGrid) 18.dp else spacing),
                     modifier = Modifier.testTag("explore_grid")
                 ) {
                     gridItemsIndexed(
@@ -294,12 +295,37 @@ fun ExploreScreen(
                         contentType = { _, _ -> "poster_card" }
                     ) { _, anime ->
                         val itemClick = remember(anime.id, onAnimeClick) { { onAnimeClick(anime.id) } }
-                        AnimePosterCard(
-                            anime = anime,
-                            onClick = itemClick,
-                            modifier = Modifier.fillMaxWidth(),
-                            aspectRatio = ratio
-                        )
+                        if (isTvGrid) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                AnimePosterCard(
+                                    anime = anime,
+                                    onClick = itemClick,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    aspectRatio = ratio,
+                                    scaleBadgesWithCard = true
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = anime.title,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        lineHeight = 16.sp
+                                    ),
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        } else {
+                            AnimePosterCard(
+                                anime = anime,
+                                onClick = itemClick,
+                                modifier = Modifier.fillMaxWidth(),
+                                aspectRatio = ratio
+                            )
+                        }
                     }
                     if (state.isLoadingMore) {
                         item(

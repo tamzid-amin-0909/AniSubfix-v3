@@ -78,6 +78,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -342,9 +344,13 @@ fun AnimeCharactersRow(
                 }
             }
         } else {
+            val isTv = LocalIsTv.current
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(
+                    horizontal = 24.dp,
+                    vertical = if (isTv) 8.dp else 0.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 items(characters, key = { it.id }) { character ->
@@ -354,6 +360,7 @@ fun AnimeCharactersRow(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .width(56.dp)
+                            .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.08f, borderWidth = 2.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { pendingCharacter = character }
                             .padding(vertical = 2.dp)
@@ -748,8 +755,8 @@ fun CommentGifPreview(
     val showKlipyWatermark = showBranding && isKlipyHostedUrl(gifUrl)
     Box(
         modifier = modifier
-            .fillMaxWidth(0.50f)
-            .heightIn(min = 72.dp, max = 112.dp)
+            .width(108.dp)
+            .aspectRatio(1.1f)
             .clip(RoundedCornerShape(10.dp))
             .background(AniLabCard)
             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
@@ -758,9 +765,7 @@ fun CommentGifPreview(
             model = gifUrl,
             contentDescription = "Animated GIF",
             contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 72.dp, max = 112.dp)
+            modifier = Modifier.fillMaxSize()
         )
         Box(
             modifier = Modifier
