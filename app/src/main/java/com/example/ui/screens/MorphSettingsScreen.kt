@@ -45,7 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
+import com.example.util.LocalIsTv
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -142,10 +144,12 @@ fun MorphSettingsSubScreen(
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val isTv = LocalIsTv.current
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
+                    .focusProperties { canFocus = !isTv }
                     .testTag("morph_settings_back")
             ) {
                 Image(

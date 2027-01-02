@@ -46,9 +46,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.testTag
+import com.example.util.LocalIsTv
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -145,11 +147,13 @@ fun ExploreScreen(
                 modifier = Modifier.weight(1f)
             ) {
                 if (onBack != null) {
+                    val isTv = LocalIsTv.current
                     IconButton(
                         onClick = onBack,
                         modifier = Modifier
                             .size(44.dp)
                             .minimumInteractiveComponentSize()
+                            .focusProperties { canFocus = !isTv }
                             .testTag("filter_result_back")
                     ) {
                         Image(
@@ -383,11 +387,13 @@ fun FilterScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val isTv = LocalIsTv.current
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
                     .size(44.dp)
                     .minimumInteractiveComponentSize()
+                    .focusProperties { canFocus = !isTv }
                     .testTag("filter_back_button")
             ) {
                 Image(

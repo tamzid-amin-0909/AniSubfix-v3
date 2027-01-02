@@ -32,8 +32,6 @@ import com.example.data.model.StreamServer
 import com.example.data.model.SubtitleTrack
 import com.example.data.model.VideoQuality
 import com.example.data.model.WatchlistStatus
-import com.example.data.download.GalleryExportResult
-import com.example.data.download.GalleryVideoExporter
 import com.example.data.download.SubtitleDownloadTarget
 import com.example.data.model.HomeSectionBlock
 import com.example.data.player.StreamPlaylistParser
@@ -113,7 +111,6 @@ class AniLabRepository(context: Context) {
     private val dao = AniLabDatabase.getInstance(appContext).aniLabDao()
     private val prefsRepo = UserPreferencesRepository(appContext)
     private val hlsDownloader = HlsEpisodeDownloader(appContext, networkModule.mediaOkHttpClient)
-    private val galleryVideoExporter = GalleryVideoExporter(appContext)
     private val titleLogoUrlCache = ConcurrentHashMap<String, String>()
 
     private val aniZipClient = AniZipEpisodeClient(networkModule.mediaOkHttpClient)
@@ -900,8 +897,12 @@ class AniLabRepository(context: Context) {
                 }
                 val aniCfg = aniCfgDeferred.await()
                 val malCfg = malCfgDeferred.await()
+                if (aniCfg == null && malCfg == null) {
+                    throw java.io.IOException("Network error: could not load home configuration.")
+                }
 
                 val malDeferred = async {
+                    if (malCfg == null) return@async null
                     runCatching {
                         malApiClient.fetchHomeFeed(
                             hideAdult = hideAdult,
@@ -911,6 +912,7 @@ class AniLabRepository(context: Context) {
                     }.getOrNull()?.takeIf(::isSubstantialHomeFeed)
                 }
                 val aniDeferred = async {
+                    if (aniCfg == null) return@async null
                     runCatching {
                         aniListClient.fetchHomeFeed(
                             hideAdult = hideAdult,
@@ -949,10 +951,8 @@ class AniLabRepository(context: Context) {
                 val malToMerge = latestMal ?: lastGoodMixedMal
                 val aniToMerge = latestAni ?: lastGoodMixedAni
 
-                // If both sources are temporarily unavailable, preserve whatever Mixed feed we already have.
                 if (malToMerge == null && aniToMerge == null) {
-                    if (cachedMixed != null) return@coroutineScope cachedMixed
-                    return@coroutineScope aniListClient.fetchHomeFeed(hideAdult = hideAdult, remoteConfig = aniCfg)
+                    throw java.io.IOException("Network error: could not load home feed.")
                 }
 
                 // If one source has no snapshot at all yet, don't clobber an existing richer Mixed cache.
@@ -969,13 +969,15 @@ class AniLabRepository(context: Context) {
                 if (merged != null && isSubstantialHomeFeed(merged)) {
                     return@coroutineScope merged
                 }
-                cachedMixed ?: latestMal ?: latestAni ?: aniListClient.fetchHomeFeed(hideAdult = hideAdult, remoteConfig = aniCfg)
+                cachedMixed ?: latestMal ?: latestAni
+                    ?: throw java.io.IOException("Network error: could not load home feed.")
             }
         }
 
         if (catalogSource == CatalogSource.MAL) {
             val existingMal = existingCachedFeed ?: lastCachedBySource[CatalogSource.MAL]
             val malCfg = remoteHomeConfigRepo.fetchMalConfig(overrideUrl = remoteMalConfigUrl)
+                ?: throw java.io.IOException("Network error: could not load MAL home configuration.")
             val malFeed = runCatching {
                 malApiClient.fetchHomeFeed(
                     hideAdult = hideAdult,
@@ -992,10 +994,11 @@ class AniLabRepository(context: Context) {
             if (isSubstantialHomeFeed(malFeed)) {
                 return malFeed!!
             }
-            if (existingMal != null) return existingMal
+            throw java.io.IOException("Network error: could not load MAL home feed.")
         }
 
         val aniCfg = remoteHomeConfigRepo.fetchAniListConfig(overrideUrl = remoteAniListConfigUrl)
+            ?: throw java.io.IOException("Network error: could not load AniList home configuration.")
         val baseFeed = aniListClient.fetchHomeFeed(hideAdult = hideAdult, remoteConfig = aniCfg)
         val cachedTop100 = (existingCachedFeed ?: lastCachedBySource[catalogSource] ?: cachedNormalHomeFeed)?.top100Mal.orEmpty()
         val initialFeed = if (baseFeed.top100Mal.isEmpty() && cachedTop100.isNotEmpty()) {
@@ -2911,38 +2914,6 @@ class AniLabRepository(context: Context) {
                             errorMessage = null
                         )
                     )
-                    val saveToGallery = runCatching {
-                        prefsRepo.preferencesFlow.first().saveToGalleryEnabled
-                    }.getOrDefault(false)
-                    if (saveToGallery) {
-                        val exportedEntity = currentEntity
-                        downloadScope.launch {
-                            val res = galleryVideoExporter.exportEpisodeToGallery(
-                                animeTitle = exportedEntity.animeTitle,
-                                episodeNumber = exportedEntity.episodeNumber,
-                                localMediaPath = artifact.localMediaUri,
-                                localSubtitlePath = artifact.localSubtitleUri
-                            )
-                            when (res) {
-                                is GalleryExportResult.Success -> {
-                                    val extra = buildList {
-                                        if (res.includedIntroBumper) add("with AniLab intro")
-                                        if (res.exportedSubtitleName != null) add("+ .srt")
-                                    }.joinToString(" ")
-                                    emitDownloadToast(
-                                        title = "Saved to Gallery",
-                                        subtitle = "Movies/AniLab/${res.displayName}${if (extra.isNotBlank()) " ($extra)" else ""}"
-                                    )
-                                }
-                                is GalleryExportResult.Skipped -> {
-                                    emitDownloadToast(
-                                        title = "Gallery export skipped",
-                                        subtitle = res.reason
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             } catch (ce: CancellationException) {
                 val latest = dao.getDownloadById(currentEntity.id)
@@ -3552,9 +3523,6 @@ class AniLabRepository(context: Context) {
 
     suspend fun setShowHomeCardTitle(enabled: Boolean) =
         prefsRepo.setShowHomeCardTitle(enabled)
-
-    suspend fun setSaveToGalleryEnabled(enabled: Boolean) =
-        prefsRepo.setSaveToGalleryEnabled(enabled)
 
     suspend fun fetchTitleLogoUrl(anime: AnimeItem): String? = withContext(Dispatchers.IO) {
         val cached = titleLogoUrlCache[anime.id]

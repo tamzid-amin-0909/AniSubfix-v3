@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -115,6 +116,7 @@ fun TvHeroSlider(
     val heroAutoSlideEnabled = AniLabPerfConfig.heroAutoSlideEnabled
     val pagerState = rememberPagerState(pageCount = { items.size })
     val logoUrls = remember { mutableStateMapOf<String, String>() }
+    val logoLoadSuccess = remember { mutableStateMapOf<String, String>() }
 
     val currentPage by remember { derivedStateOf { pagerState.currentPage.coerceIn(0, items.lastIndex) } }
     val currentAnime = items[currentPage]
@@ -248,34 +250,51 @@ fun TvHeroSlider(
                     label = "tv_hero_details"
                 ) { anime ->
                     val logoUrl = logoUrls[anime.id].orEmpty()
+                    val logoLoaded = logoUrl.isNotBlank() && logoLoadSuccess[anime.id] == logoUrl
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (logoUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current)
-                                    .data(logoUrl)
-                                    .crossfade(true)
-                                    .memoryCachePolicy(CachePolicy.ENABLED)
-                                    .diskCachePolicy(CachePolicy.ENABLED)
-                                    .build(),
-                                contentDescription = anime.title,
-                                contentScale = ContentScale.Fit,
-                                alignment = Alignment.CenterStart,
-                                modifier = Modifier
-                                    .height(92.dp)
-                                    .widthIn(max = 420.dp)
-                            )
-                        } else {
-                            Text(
-                                text = anime.title,
-                                style = MaterialTheme.typography.headlineLarge.copy(
-                                    fontSize = 36.sp,
-                                    lineHeight = 40.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                ),
-                                color = Color.White,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 56.dp, max = 96.dp)
+                                .widthIn(max = 460.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (!logoLoaded) {
+                                Text(
+                                    text = anime.title,
+                                    style = MaterialTheme.typography.headlineLarge.copy(
+                                        fontSize = 36.sp,
+                                        lineHeight = 40.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (logoUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(logoUrl)
+                                        .crossfade(true)
+                                        .memoryCachePolicy(CachePolicy.ENABLED)
+                                        .diskCachePolicy(CachePolicy.ENABLED)
+                                        .build(),
+                                    contentDescription = anime.title,
+                                    contentScale = ContentScale.Fit,
+                                    alignment = Alignment.CenterStart,
+                                    onSuccess = {
+                                        logoLoadSuccess[anime.id] = logoUrl
+                                    },
+                                    onError = {
+                                        if (logoLoadSuccess[anime.id] == logoUrl) {
+                                            logoLoadSuccess.remove(anime.id)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .height(92.dp)
+                                        .widthIn(max = 420.dp)
+                                )
+                            }
                         }
 
                         // Metadata pills row

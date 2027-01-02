@@ -76,7 +76,10 @@ class MalApiClient(
     ): HomeFeedResponse? = coroutineScope {
         val now = System.currentTimeMillis()
         val cacheKey = "${hideAdult}_${malAccessToken.isNotBlank()}"
-        if (!forceRefresh && remoteConfig == null) {
+        if (remoteConfig == null || remoteConfig.sections.isEmpty()) {
+            return@coroutineScope null
+        }
+        if (!forceRefresh) {
             homeCache[cacheKey]?.let { (ts, cached) ->
                 if (now - ts < LIST_CACHE_TTL_MS) return@coroutineScope cached
             }
@@ -87,152 +90,75 @@ class MalApiClient(
         val (curYear, curSeason) = currentSeasonInfo(now)
         val curSeasonTitle = "${curSeason.replaceFirstChar { it.uppercase(Locale.US) }} $curYear"
 
-        if (remoteConfig != null && remoteConfig.sections.isNotEmpty()) {
-            val sectionJobs = remoteConfig.sections.map { sec ->
-                async {
-                    val res = fetchSectionFromConfig(
-                        section = sec,
-                        curYear = curYear,
-                        curSeason = curSeason,
-                        malAccessToken = malAccessToken,
-                        includeNsfw = includeNsfw
-                    )
-                    sec to res.items
-                }
-            }
-            val pairs = sectionJobs.map { it.await() }
-            val customSections = pairs.mapNotNull { (sec, items) ->
-                if (items.isEmpty()) null
-                else HomeSectionBlock(
-                    id = sec.id,
-                    title = sec.displayName,
-                    items = items,
-                    source = "mal",
-                    seeAllKey = sec.seeAllKey
+        val sectionJobs = remoteConfig.sections.map { sec ->
+            async {
+                val res = fetchSectionFromConfig(
+                    section = sec,
+                    curYear = curYear,
+                    curSeason = curSeason,
+                    malAccessToken = malAccessToken,
+                    includeNsfw = includeNsfw
                 )
-            }
-            if (customSections.isNotEmpty()) {
-                fun byIdOrTitle(vararg keys: String): List<AnimeItem> =
-                    customSections.firstOrNull { block ->
-                        keys.any { k ->
-                            block.id.equals(k, ignoreCase = true) ||
-                                block.title.equals(k, ignoreCase = true)
-                        }
-                    }?.items.orEmpty()
-
-                val tvItems = byIdOrTitle("topTvSeries", "tv", "Top TV Series")
-                val seasonalItems = byIdOrTitle("seasonalAnime", "seasonal", "New Releases")
-                val airingItems = byIdOrTitle("topAiring", "airing", "Top Hits Anime")
-                val favItems = byIdOrTitle("trending", "favorite", "bypopularity", "Most Favorite")
-                val allItems = byIdOrTitle("topAllTime", "all", "Top All-Time")
-                val movieItems = byIdOrTitle("popularMovies", "movie", "Top Movies")
-                val ovaItems = byIdOrTitle("topOva", "ova", "Top OVA")
-                val specialItems = byIdOrTitle("topSpecials", "special", "Top Specials")
-                val suggestionItems = byIdOrTitle("malSuggestions", "suggestions", "Suggested For You")
-                val releaseItems = seasonalItems.ifEmpty { airingItems }.ifEmpty { tvItems }
-                    .ifEmpty { customSections.first().items }
-                val heroItems = releaseItems.ifEmpty { favItems }.ifEmpty { tvItems }.take(6)
-
-                val remoteFeed = HomeFeedResponse(
-                    spotlight = heroItems,
-                    trending = favItems,
-                    latestEpisodes = releaseItems,
-                    topAiring = airingItems,
-                    popularMovies = movieItems,
-                    top100Mal = allItems,
-                    topTvSeries = tvItems,
-                    seasonalAnime = seasonalItems,
-                    seasonalTitle = curSeasonTitle,
-                    topUpcoming = emptyList(),
-                    topOva = ovaItems,
-                    topSpecials = specialItems,
-                    personalizedSuggestions = suggestionItems,
-                    genres = AniListMapper.DEFAULT_ANILIST_GENRES,
-                    serverTimestamp = nowIso,
-                    customSections = customSections
-                )
-                homeCache[cacheKey] = System.currentTimeMillis() to remoteFeed
-                onPartialUpdate?.invoke(remoteFeed)
-                return@coroutineScope remoteFeed
+                sec to res.items
             }
         }
-
-        // Eager phase: Hero (from New Releases) + Top TV Series + Current Season Releases + Most Favorite + Top Hits Anime
-        val tvDeferred = async { fetchRanking("tv", page = 1, limit = 18, includeNsfw = includeNsfw) }
-        val airingDeferred = async { fetchRanking("airing", page = 1, limit = 18, includeNsfw = includeNsfw) }
-        val seasonalDeferred = async {
-            fetchSeasonal(
-                year = curYear,
-                season = curSeason,
-                sort = "anime_num_list_users",
-                page = 1,
-                limit = 18,
-                includeNsfw = includeNsfw
+        val pairs = sectionJobs.map { it.await() }
+        val customSections = pairs.mapNotNull { (sec, items) ->
+            if (items.isEmpty()) null
+            else HomeSectionBlock(
+                id = sec.id,
+                title = sec.displayName,
+                items = items,
+                source = "mal",
+                seeAllKey = sec.seeAllKey
             )
         }
-        val favoriteDeferred = async { fetchRanking("favorite", page = 1, limit = 18, includeNsfw = includeNsfw) }
-        val popDeferred = async { fetchRanking("bypopularity", page = 1, limit = 18, includeNsfw = includeNsfw) }
-
-        val tvRes = tvDeferred.await()
-        val airingRes = airingDeferred.await()
-        val seasonalRes = seasonalDeferred.await()
-        val favRes = favoriteDeferred.await()
-        val popRes = popDeferred.await()
-
-        val releaseItems = seasonalRes.items.ifEmpty { airingRes.items }.ifEmpty { tvRes.items }
-        val heroItems = releaseItems.ifEmpty { popRes.items }.ifEmpty { tvRes.items }.take(6)
-        if (heroItems.isEmpty() && tvRes.items.isEmpty() && popRes.items.isEmpty()) {
+        if (customSections.isEmpty()) {
             return@coroutineScope null
         }
 
-        val partialFeed = HomeFeedResponse(
+        fun byIdOrTitle(vararg keys: String): List<AnimeItem> =
+            customSections.firstOrNull { block ->
+                keys.any { k ->
+                    block.id.equals(k, ignoreCase = true) ||
+                        block.title.equals(k, ignoreCase = true)
+                }
+            }?.items.orEmpty()
+
+        val tvItems = byIdOrTitle("topTvSeries", "tv", "Top TV Series")
+        val seasonalItems = byIdOrTitle("seasonalAnime", "seasonal", "New Releases")
+        val airingItems = byIdOrTitle("topAiring", "airing", "Top Hits Anime")
+        val favItems = byIdOrTitle("trending", "favorite", "bypopularity", "Most Favorite")
+        val allItems = byIdOrTitle("topAllTime", "all", "Top All-Time")
+        val movieItems = byIdOrTitle("popularMovies", "movie", "Top Movies")
+        val ovaItems = byIdOrTitle("topOva", "ova", "Top OVA")
+        val specialItems = byIdOrTitle("topSpecials", "special", "Top Specials")
+        val suggestionItems = byIdOrTitle("malSuggestions", "suggestions", "Suggested For You")
+        val releaseItems = seasonalItems.ifEmpty { airingItems }.ifEmpty { tvItems }
+            .ifEmpty { customSections.first().items }
+        val heroItems = releaseItems.ifEmpty { favItems }.ifEmpty { tvItems }.take(6)
+
+        val remoteFeed = HomeFeedResponse(
             spotlight = heroItems,
-            trending = favRes.items.ifEmpty { popRes.items },
+            trending = favItems,
             latestEpisodes = releaseItems,
-            topAiring = airingRes.items.ifEmpty { popRes.items },
-            popularMovies = emptyList(),
-            top100Mal = emptyList(),
-            topTvSeries = tvRes.items,
-            seasonalAnime = releaseItems,
+            topAiring = airingItems,
+            popularMovies = movieItems,
+            top100Mal = allItems,
+            topTvSeries = tvItems,
+            seasonalAnime = seasonalItems,
             seasonalTitle = curSeasonTitle,
             topUpcoming = emptyList(),
+            topOva = ovaItems,
+            topSpecials = specialItems,
+            personalizedSuggestions = suggestionItems,
             genres = AniListMapper.DEFAULT_ANILIST_GENRES,
-            serverTimestamp = nowIso
+            serverTimestamp = nowIso,
+            customSections = customSections
         )
-        onPartialUpdate?.invoke(partialFeed)
-
-        // Secondary phase in parallel: Top All-Time, Top Movies, Top OVA, Top Specials, Suggestions
-        val allDeferred = async { fetchRanking("all", page = 1, limit = 25, includeNsfw = includeNsfw) }
-        val movieDeferred = async { fetchRanking("movie", page = 1, limit = 18, includeNsfw = includeNsfw) }
-        val ovaDeferred = async { fetchRanking("ova", page = 1, limit = 18, includeNsfw = includeNsfw) }
-        val specialDeferred = async { fetchRanking("special", page = 1, limit = 18, includeNsfw = includeNsfw) }
-        val suggestionsDeferred = async {
-            if (malAccessToken.isNotBlank()) {
-                fetchPersonalizedSuggestions(malAccessToken, page = 1, limit = 18, includeNsfw = includeNsfw)
-            } else {
-                MalPagedResult(emptyList(), 1, false, 0)
-            }
-        }
-
-        val allRes = allDeferred.await()
-        val movieRes = movieDeferred.await()
-        val ovaRes = ovaDeferred.await()
-        val specialRes = specialDeferred.await()
-        val suggestionsRes = suggestionsDeferred.await()
-
-        val finalFeed = partialFeed.copy(
-            seasonalAnime = releaseItems,
-            seasonalTitle = curSeasonTitle,
-            top100Mal = allRes.items,
-            topUpcoming = emptyList(),
-            popularMovies = movieRes.items,
-            topOva = ovaRes.items,
-            topSpecials = specialRes.items,
-            personalizedSuggestions = suggestionsRes.items
-        )
-        homeCache[cacheKey] = System.currentTimeMillis() to finalFeed
-        onPartialUpdate?.invoke(finalFeed)
-        finalFeed
+        homeCache[cacheKey] = System.currentTimeMillis() to remoteFeed
+        onPartialUpdate?.invoke(remoteFeed)
+        remoteFeed
     }
 
     private suspend fun fetchSectionFromConfig(

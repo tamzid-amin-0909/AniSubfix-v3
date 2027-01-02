@@ -15,7 +15,6 @@
     "releaseNotes": [
       "Remote home sections via anilist.json and mal.json with matching displayName merge",
       "Mixed mode ordering flag (normal/anilab, anilist, mal)",
-      "Save Downloads to Gallery with lightweight AniLab intro bumper (no FFmpeg)",
       "Compact Home layout with Show Title toggle and slow Details title glow fade",
       "Android TV hero slider with transparent title logos and D-pad/hover focus glow"
     ]

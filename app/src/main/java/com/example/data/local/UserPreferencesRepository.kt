@@ -213,7 +213,6 @@ data class UserPreferences(
     val showRatingBadge: Boolean = true,
     val showHdBadge: Boolean = true,
     val showHomeCardTitle: Boolean = false,
-    val saveToGalleryEnabled: Boolean = false,
     val summonRarityTitles: Map<String, String> = emptyMap(),
     val commentsBackendUrl: String = DEFAULT_COMMENTS_BACKEND_URL,
     val commentUserId: String = "",
@@ -313,7 +312,6 @@ class UserPreferencesRepository(private val context: Context) {
         val SHOW_RATING_BADGE = booleanPreferencesKey("show_rating_badge")
         val SHOW_HD_BADGE = booleanPreferencesKey("show_hd_badge")
         val SHOW_HOME_CARD_TITLE = booleanPreferencesKey("show_home_card_title")
-        val SAVE_TO_GALLERY_ENABLED = booleanPreferencesKey("save_to_gallery_enabled")
         val SUMMON_RARITY_TITLES = stringPreferencesKey("summon_rarity_titles")
         val MIGRATED_MIXED_V119 = booleanPreferencesKey("migrated_mixed_v119")
         val MIGRATED_DECODE_THREAD_1 = booleanPreferencesKey("migrated_decode_thread_1")
@@ -442,7 +440,6 @@ class UserPreferencesRepository(private val context: Context) {
             showRatingBadge = prefs[Keys.SHOW_RATING_BADGE] ?: true,
             showHdBadge = prefs[Keys.SHOW_HD_BADGE] ?: true,
             showHomeCardTitle = prefs[Keys.SHOW_HOME_CARD_TITLE] ?: false,
-            saveToGalleryEnabled = prefs[Keys.SAVE_TO_GALLERY_ENABLED] ?: false,
             summonRarityTitles = parseSummonRarities(prefs[Keys.SUMMON_RARITY_TITLES]),
             commentsBackendUrl = prefs[Keys.COMMENTS_BACKEND_URL]?.trim()
                 ?.takeIf { it.startsWith("https://", ignoreCase = true) }
@@ -801,10 +798,6 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setShowHomeCardTitle(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_HOME_CARD_TITLE] = enabled }
-    }
-
-    suspend fun setSaveToGalleryEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.SAVE_TO_GALLERY_ENABLED] = enabled }
     }
 
     suspend fun setSummonRarityTitle(animeId: String, title: String) {

@@ -168,7 +168,7 @@ class AniListGraphQlClient(
         remoteConfig: AniListHomeConfig? = null
     ): HomeFeedResponse {
         val now = System.currentTimeMillis()
-        if (!forceRefresh && remoteConfig == null) {
+        if (!forceRefresh && remoteConfig != null) {
             cachedHomeFeed?.let { (ts, cached) ->
                 if (now - ts < HOME_CACHE_TTL_MS) return cached
             }
@@ -176,42 +176,6 @@ class AniListGraphQlClient(
         val adultArg = if (hideAdult) ", isAdult: false" else ""
         val nowSec = now / 1000L
         val weekAgoSec = nowSec - (7L * 24 * 3600)
-        val defaultQuery = """
-            query {
-              trending: Page(page: 1, perPage: 20) {
-                media(type: ANIME, sort: [TRENDING_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
-              }
-              latestSchedules: Page(page: 1, perPage: 36) {
-                airingSchedules(airingAt_greater: $weekAgoSec, airingAt_lesser: $nowSec, sort: [TIME_DESC]) {
-                  episode
-                  airingAt
-                  media { $MEDIA_LIST_FIELDS }
-                }
-              }
-              topTvSeries: Page(page: 1, perPage: 20) {
-                media(type: ANIME, format: TV, sort: [SCORE_DESC, POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
-              }
-              topAiring: Page(page: 1, perPage: 20) {
-                media(type: ANIME, status: RELEASING, sort: [POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
-              }
-              popularMovies: Page(page: 1, perPage: 20) {
-                media(type: ANIME, format: MOVIE, sort: [POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
-              }
-              topUpcoming: Page(page: 1, perPage: 18) {
-                media(type: ANIME, status: NOT_YET_RELEASED, sort: [POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
-              }
-              topOva: Page(page: 1, perPage: 18) {
-                media(type: ANIME, format: OVA, sort: [POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
-              }
-              topSpecials: Page(page: 1, perPage: 18) {
-                media(type: ANIME, format: SPECIAL, sort: [POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
-              }
-              topAllTime: Page(page: 1, perPage: 25) {
-                media(type: ANIME, sort: [SCORE_DESC, POPULARITY_DESC]$adultArg) { $MEDIA_LIST_FIELDS }
-              }
-              GenreCollection
-            }
-        """.trimIndent()
 
         val resolvedRemoteQuery = remoteConfig?.query
             ?.trim()
@@ -219,13 +183,9 @@ class AniListGraphQlClient(
             ?.replace("{nowSec}", nowSec.toString())
             ?.replace("{weekAgoSec}", weekAgoSec.toString())
             ?.replace("{adultArg}", adultArg)
+            ?: throw java.io.IOException("Network error: AniList home config unavailable")
 
-        val root = if (resolvedRemoteQuery != null) {
-            runCatching { postGraphQl(resolvedRemoteQuery) }.getOrNull()
-                ?: postGraphQl(defaultQuery)
-        } else {
-            postGraphQl(defaultQuery)
-        }
+        val root = postGraphQl(resolvedRemoteQuery)
         val data = root.optJSONObject("data") ?: error("Empty AniList home response")
 
         fun hasValidImg(item: AnimeItem): Boolean =

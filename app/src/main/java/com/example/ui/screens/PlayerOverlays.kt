@@ -39,6 +39,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,10 +48,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
+import kotlinx.coroutines.delay
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -138,6 +144,14 @@ fun PlayerQualityDrawer(
     val audioRows = remember(audioOptions) { audioOptions.chunked(2) }
     val serverRows = remember(servers) { servers.chunked(2) }
     val listState = rememberLazyListState()
+    val isTv = LocalIsTv.current
+    val initialFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            delay(100L)
+            runCatching { initialFocusRequester.requestFocus() }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -169,18 +183,21 @@ fun PlayerQualityDrawer(
                 verticalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                itemsIndexed(qualityRows, key = { index, row -> "q_${index}_" + row.joinToString("_") { it.id } }) { _, row ->
+                itemsIndexed(qualityRows, key = { index, row -> "q_${index}_" + row.joinToString("_") { it.id } }) { rowIdx, row ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        row.forEach { quality ->
+                        row.forEachIndexed { colIdx, quality ->
                             val selected = selectedQualityId == quality.id
+                            val isFirst = rowIdx == 0 && colIdx == 0
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(30.dp)
+                                    .height(if (isTv) 40.dp else 30.dp)
                                     .clip(DrawerChipShape8)
+                                    .then(if (isFirst && isTv) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                    .tvFocusGlow(shape = DrawerChipShape8, focusedScale = 1.05f)
                                     .background(if (selected) AniLabRed else AniLabChipInactive)
                                     .clickable {
                                         onSelectQuality(quality)
@@ -242,8 +259,9 @@ fun PlayerQualityDrawer(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(30.dp)
+                                        .height(if (isTv) 40.dp else 30.dp)
                                         .clip(DrawerChipShape8)
+                                        .tvFocusGlow(shape = DrawerChipShape8, focusedScale = 1.05f)
                                         .background(if (audio.isSelected) AniLabRedOpacity else AniLabChipInactive)
                                         .border(
                                             1.dp,
@@ -316,8 +334,9 @@ fun PlayerQualityDrawer(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(34.dp)
+                                        .height(if (isTv) 46.dp else 34.dp)
                                         .clip(DrawerChipShape8)
+                                        .tvFocusGlow(shape = DrawerChipShape8, focusedScale = 1.05f)
                                         .background(if (selected) AniLabRedOpacity else AniLabChipInactive)
                                         .border(
                                             1.dp,
@@ -383,6 +402,14 @@ fun PlayerSubtitleDrawer(
     val showAudioSection = audioOptions.size >= 2 || audioOptions.any { !it.isServerTrack }
     val audioRows = remember(audioOptions) { audioOptions.chunked(2) }
     val listState = rememberLazyListState()
+    val isTv = LocalIsTv.current
+    val initialFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            delay(100L)
+            runCatching { initialFocusRequester.requestFocus() }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -464,23 +491,26 @@ fun PlayerSubtitleDrawer(
                     }
                 }
 
-                itemsIndexed(subRows, key = { index, row -> "sub_row_${index}_" + row.joinToString("_") { it.id } }) { _, row ->
+                itemsIndexed(subRows, key = { index, row -> "sub_row_${index}_" + row.joinToString("_") { it.id } }) { rowIdx, row ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        row.forEach { sub ->
+                        row.forEachIndexed { colIdx, sub ->
                             val selected = when {
                                 sub.isOff -> selectedSubtitleCode == "OFF"
                                 !selectedSubtitleId.isNullOrBlank() -> selectedSubtitleId == sub.id
                                 sub.isEmbeddedTrack -> selectedEmbeddedSubId == sub.id
                                 else -> false
                             }
+                            val isFirst = rowIdx == 0 && colIdx == 0
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(28.dp)
+                                    .height(if (isTv) 40.dp else 28.dp)
                                     .clip(DrawerChipShape7)
+                                    .then(if (isFirst && isTv) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                    .tvFocusGlow(shape = DrawerChipShape7, focusedScale = 1.05f)
                                     .background(if (selected) AniLabRed else AniLabChipInactive)
                                     .clickable {
                                         onSelectSubtitle(sub)
@@ -542,8 +572,9 @@ fun PlayerSubtitleDrawer(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(28.dp)
+                                        .height(if (isTv) 40.dp else 28.dp)
                                         .clip(DrawerChipShape7)
+                                        .tvFocusGlow(shape = DrawerChipShape7, focusedScale = 1.05f)
                                         .background(if (audio.isSelected) AniLabRedOpacity else AniLabChipInactive)
                                         .border(
                                             1.dp,
@@ -604,6 +635,14 @@ fun PlayerSpeedDrawer(
     modifier: Modifier = Modifier
 ) {
     val speedRows = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).chunked(2) }
+    val isTv = LocalIsTv.current
+    val initialFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            delay(100L)
+            runCatching { initialFocusRequester.requestFocus() }
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -640,8 +679,10 @@ fun PlayerSpeedDrawer(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(32.dp)
+                                    .height(if (isTv) 42.dp else 32.dp)
                                     .clip(DrawerChipShape8)
+                                    .then(if (selected && isTv) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                    .tvFocusGlow(shape = DrawerChipShape8, focusedScale = 1.06f)
                                     .background(if (selected) AniLabRed else AniLabChipInactive)
                                     .clickable {
                                         onSelectSpeed(speed)
@@ -792,6 +833,14 @@ fun PlayerEpisodesDrawer(
         episodeList.indexOf(currentEpisodeNumber).coerceAtLeast(0)
     }
     val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex)
+    val isTv = LocalIsTv.current
+    val currentEpFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv, currentEpisodeNumber) {
+        if (isTv) {
+            delay(120L)
+            runCatching { currentEpFocusRequester.requestFocus() }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -834,8 +883,10 @@ fun PlayerEpisodesDrawer(
                     val isSavedOffline = epNum in stream.downloadedEpisodeNumbers
                     Box(
                         modifier = Modifier
-                            .height(98.dp)
+                            .height(if (isTv) 110.dp else 98.dp)
                             .clip(DrawerEpCardShape10)
+                            .then(if (selected && isTv) Modifier.focusRequester(currentEpFocusRequester) else Modifier)
+                            .tvFocusGlow(shape = DrawerEpCardShape10, focusedScale = 1.05f)
                             .background(if (isFiller && !selected) AniLabFiller else AniLabChipInactive)
                             .then(
                                 when {

@@ -103,6 +103,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -341,6 +342,7 @@ fun PlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val isTv = LocalIsTv.current
     val tvFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var lockIndicatorVisible by remember { mutableStateOf(false) }
@@ -575,6 +577,13 @@ fun PlayerScreen(
             showVolumeSlider = false
             embedControlsVisible = true
             embedTouchNonce++
+        }
+    }
+
+    // Auto-enter fullscreen immediately on Android TV so remote playback is always full screen
+    LaunchedEffect(isTv) {
+        if (isTv && !viewModel.uiState.value.isFullscreen) {
+            viewModel.setFullscreen(true)
         }
     }
 
@@ -1138,10 +1147,14 @@ fun PlayerScreen(
         }
     }
 
-    BackHandler(enabled = activePanel != PlayerOverlayPanel.NONE || showCommentsPanel || state.isFullscreen) {
+    BackHandler(enabled = isTv || activePanel != PlayerOverlayPanel.NONE || showCommentsPanel || state.isFullscreen) {
         when {
             activePanel != PlayerOverlayPanel.NONE -> activePanel = PlayerOverlayPanel.NONE
             showCommentsPanel -> showCommentsPanel = false
+            isTv -> {
+                viewModel.persistProgressNow()
+                onBack()
+            }
             state.isFullscreen -> viewModel.toggleFullscreen()
         }
     }
@@ -1171,8 +1184,14 @@ fun PlayerScreen(
             val firstComment = state.comments.firstOrNull()
 
             if (isTv) {
-                LaunchedEffect(stream.episodeNumber, state.isUsingEmbedPlayer) {
-                    runCatching { tvFocusRequester.requestFocus() }
+                LaunchedEffect(controlsVisible, activePanel, state.isUsingEmbedPlayer, stream.episodeNumber) {
+                    if (activePanel != PlayerOverlayPanel.NONE || state.isUsingEmbedPlayer) return@LaunchedEffect
+                    if (controlsVisible) {
+                        delay(80L)
+                        runCatching { playPauseFocusRequester.requestFocus() }
+                    } else {
+                        runCatching { tvFocusRequester.requestFocus() }
+                    }
                 }
             }
 
@@ -1189,19 +1208,18 @@ fun PlayerScreen(
                                     if (event.type != KeyEventType.KeyDown || state.controlsLocked || state.isUsingEmbedPlayer) {
                                         return@onPreviewKeyEvent false
                                     }
+                                    if (activePanel != PlayerOverlayPanel.NONE) {
+                                        return@onPreviewKeyEvent false
+                                    }
                                     when (event.key) {
-                                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> {
-                                            if (activePanel == PlayerOverlayPanel.NONE) {
-                                                val nextPlaying = !viewModel.uiState.value.isPlaying
-                                                viewModel.togglePlayPause()
-                                                seekFeedbackIsCenter = true
-                                                seekFeedbackLabel = if (nextPlaying) "Playing" else "Paused"
-                                                seekFeedbackNonce++
-                                                controlsVisible = true
-                                                true
-                                            } else {
-                                                false
-                                            }
+                                        Key.MediaPlayPause -> {
+                                            val nextPlaying = !viewModel.uiState.value.isPlaying
+                                            viewModel.togglePlayPause()
+                                            seekFeedbackIsCenter = true
+                                            seekFeedbackLabel = if (nextPlaying) "Playing" else "Paused"
+                                            seekFeedbackNonce++
+                                            controlsVisible = true
+                                            true
                                         }
                                         Key.MediaPlay -> {
                                             if (!viewModel.uiState.value.isPlaying) viewModel.togglePlayPause()
@@ -1213,8 +1231,26 @@ fun PlayerScreen(
                                             controlsVisible = true
                                             true
                                         }
-                                        Key.DirectionLeft, Key.MediaRewind -> {
-                                            if (activePanel == PlayerOverlayPanel.NONE) {
+                                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                            // Only intercept OK/Enter when controls are hidden so focused buttons work normally!
+                                            if (!controlsVisible) {
+                                                controlsVisible = true
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        Key.MediaRewind -> {
+                                            viewModel.seekBy(-10)
+                                            seekFeedbackIsLeft = true
+                                            seekFeedbackIsCenter = false
+                                            seekFeedbackLabel = "« 10s"
+                                            seekFeedbackNonce++
+                                            controlsVisible = true
+                                            true
+                                        }
+                                        Key.DirectionLeft -> {
+                                            if (!controlsVisible) {
                                                 viewModel.seekBy(-10)
                                                 seekFeedbackIsLeft = true
                                                 seekFeedbackIsCenter = false
@@ -1226,8 +1262,17 @@ fun PlayerScreen(
                                                 false
                                             }
                                         }
-                                        Key.DirectionRight, Key.MediaFastForward -> {
-                                            if (activePanel == PlayerOverlayPanel.NONE) {
+                                        Key.MediaFastForward -> {
+                                            viewModel.seekBy(10)
+                                            seekFeedbackIsLeft = false
+                                            seekFeedbackIsCenter = false
+                                            seekFeedbackLabel = "10s »"
+                                            seekFeedbackNonce++
+                                            controlsVisible = true
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            if (!controlsVisible) {
                                                 viewModel.seekBy(10)
                                                 seekFeedbackIsLeft = false
                                                 seekFeedbackIsCenter = false
@@ -1550,71 +1595,76 @@ fun PlayerScreen(
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(
-                                    onClick = {
-                                        if (state.isFullscreen) {
-                                            viewModel.toggleFullscreen()
-                                        } else {
-                                            viewModel.persistProgressNow()
-                                            onBack()
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x88121318))
-                                        .testTag("player_embed_back_button")
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.ic_back),
-                                        contentDescription = "Back",
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                if (!isTv) {
+                                    IconButton(
+                                        onClick = {
+                                            if (state.isFullscreen) {
+                                                viewModel.toggleFullscreen()
+                                            } else {
+                                                viewModel.persistProgressNow()
+                                                onBack()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x88121318))
+                                            .testTag("player_embed_back_button")
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.ic_back),
+                                            contentDescription = "Back",
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                                 Spacer(modifier = Modifier.weight(1f))
                                 Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
-                                        .height(34.dp)
+                                        .height(if (isTv) 38.dp else 34.dp)
                                         .clip(RoundedCornerShape(8.dp))
+                                        .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.08f)
                                         .background(Color(0x99121318))
                                         .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                                         .clickable { activePanel = PlayerOverlayPanel.QUALITY_SETTINGS }
-                                        .padding(horizontal = 10.dp)
+                                        .padding(horizontal = 12.dp)
                                         .testTag("player_embed_switch_server_button"),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = "Switch Server",
-                                        fontSize = 11.sp,
+                                        fontSize = if (isTv) 13.sp else 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                IconButton(
-                                    onClick = viewModel::toggleFullscreen,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x88121318))
-                                        .testTag("player_embed_fullscreen_button")
-                                ) {
-                                    Image(
-                                        painter = painterResource(
-                                            id = if (state.isFullscreen) {
-                                                R.drawable.exo_ic_fullscreen_exit
+                                if (!isTv) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    IconButton(
+                                        onClick = viewModel::toggleFullscreen,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x88121318))
+                                            .testTag("player_embed_fullscreen_button")
+                                    ) {
+                                        Image(
+                                            painter = painterResource(
+                                                id = if (state.isFullscreen) {
+                                                    R.drawable.exo_ic_fullscreen_exit
+                                                } else {
+                                                    R.drawable.exo_ic_fullscreen_enter
+                                                }
+                                            ),
+                                            contentDescription = if (state.isFullscreen) {
+                                                "Exit fullscreen"
                                             } else {
-                                                R.drawable.exo_ic_fullscreen_enter
-                                            }
-                                        ),
-                                        contentDescription = if (state.isFullscreen) {
-                                            "Exit fullscreen"
-                                        } else {
-                                            "Rotate to fullscreen"
-                                        },
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                                "Rotate to fullscreen"
+                                            },
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else if (state.controlsLocked && !state.isUsingEmbedPlayer) {
@@ -1656,33 +1706,36 @@ fun PlayerScreen(
                                         ),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    IconButton(
-                                        onClick = {
-                                            if (state.isFullscreen) {
-                                                viewModel.toggleFullscreen()
-                                            } else {
-                                                viewModel.persistProgressNow()
-                                                onBack()
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("player_back_button")
-                                    ) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.ic_back),
-                                            contentDescription = "Back",
-                                            modifier = Modifier.size(24.dp)
-                                        )
+                                    if (!isTv) {
+                                        IconButton(
+                                            onClick = {
+                                                if (state.isFullscreen) {
+                                                    viewModel.toggleFullscreen()
+                                                } else {
+                                                    viewModel.persistProgressNow()
+                                                    onBack()
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("player_back_button")
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.ic_back),
+                                                contentDescription = "Back",
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    } else {
+                                        Spacer(modifier = Modifier.width(8.dp))
                                     }
-
-                                    Spacer(modifier = Modifier.width(6.dp))
 
                                     Text(
                                         text = stream.episodeTitle,
                                         style = MaterialTheme.typography.titleMedium.copy(
-                                            fontSize = 17.sp,
+                                            fontSize = if (isTv) 19.sp else 17.sp,
                                             fontWeight = FontWeight.Bold
                                         ),
                                         color = Color.White,
@@ -1691,112 +1744,196 @@ fun PlayerScreen(
                                         modifier = Modifier.weight(1f)
                                     )
 
-                                    if (state.isFullscreen) {
-                                        Box(
-                                            modifier = Modifier
-                                                .padding(end = 6.dp)
-                                                .height(30.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.08f)
-                                                .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                                                .background(Color(0x55121318))
-                                                .clickable { activePanel = PlayerOverlayPanel.QUALITY_SETTINGS }
-                                                .padding(horizontal = 10.dp)
-                                                .testTag("player_fullscreen_server_pill"),
-                                            contentAlignment = Alignment.Center
+                                    if (isTv) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = state.activeServerPillLabel,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White
-                                            )
-                                        }
-
-                                        IconButton(
-                                            onClick = { activePanel = PlayerOverlayPanel.SPEED },
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
-                                                .testTag("player_speed_button")
-                                        ) {
-                                            Image(
-                                                painter = painterResource(id = R.drawable.exo_ic_speed),
-                                                contentDescription = "Playback speed",
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                    }
-
-                                    IconButton(
-                                        onClick = {
-                                            if (!state.isUsingEmbedPlayer) {
-                                                activePanel = PlayerOverlayPanel.SUBTITLES
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.07f)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                                    .background(Color(0x99121318))
+                                                    .clickable { activePanel = PlayerOverlayPanel.EPISODES }
+                                                    .padding(horizontal = 12.dp)
+                                                    .testTag("player_episodes_button"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "Episodes",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
                                             }
-                                        },
-                                        enabled = !state.isUsingEmbedPlayer,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .tvFocusGlow(shape = CircleShape, focusedScale = 1.12f)
-                                            .testTag("player_subtitle_button")
-                                    ) {
-                                        val subOn = !state.isUsingEmbedPlayer &&
-                                            state.selectedSubtitle != null &&
-                                            state.selectedSubtitle?.code != "OFF"
-                                        Image(
-                                            painter = painterResource(
-                                                id = if (subOn) R.drawable.exo_ic_subtitle_on else R.drawable.exo_ic_subtitle_off
-                                            ),
-                                            contentDescription = if (state.isUsingEmbedPlayer) "Subtitles off for embed" else "Subtitles and Audio",
-                                            modifier = Modifier.size(22.dp),
-                                            alpha = if (state.isUsingEmbedPlayer) 0.4f else 1f
-                                        )
-                                    }
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.07f)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                                    .background(Color(0x99121318))
+                                                    .clickable { activePanel = PlayerOverlayPanel.QUALITY_SETTINGS }
+                                                    .padding(horizontal = 12.dp)
+                                                    .testTag("player_fullscreen_server_pill"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "Server • ${state.activeServerPillLabel}",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.07f)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                                    .background(Color(0x99121318))
+                                                    .clickable { activePanel = PlayerOverlayPanel.SUBTITLES }
+                                                    .padding(horizontal = 12.dp)
+                                                    .testTag("player_subtitle_button"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "Subtitles",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .tvFocusGlow(shape = RoundedCornerShape(10.dp), focusedScale = 1.07f)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                                    .background(Color(0x99121318))
+                                                    .clickable { activePanel = PlayerOverlayPanel.SPEED }
+                                                    .padding(horizontal = 12.dp)
+                                                    .testTag("player_speed_button"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "Speed",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        if (state.isFullscreen) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(end = 6.dp)
+                                                    .height(30.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .tvFocusGlow(shape = RoundedCornerShape(8.dp), focusedScale = 1.08f)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                                    .background(Color(0x55121318))
+                                                    .clickable { activePanel = PlayerOverlayPanel.QUALITY_SETTINGS }
+                                                    .padding(horizontal = 10.dp)
+                                                    .testTag("player_fullscreen_server_pill"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = state.activeServerPillLabel,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
 
-                                    IconButton(
-                                        onClick = {
-                                            castStatusBanner = "Casting ${stream.animeTitle} Ep ${stream.episodeNumber} ready"
-                                        },
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
-                                            .testTag("player_cast_button")
-                                    ) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.ic_cast),
-                                            contentDescription = "Cast",
-                                            modifier = Modifier.size(22.dp),
-                                            colorFilter = ColorFilter.tint(Color.White)
-                                        )
-                                    }
+                                            IconButton(
+                                                onClick = { activePanel = PlayerOverlayPanel.SPEED },
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
+                                                    .testTag("player_speed_button")
+                                            ) {
+                                                Image(
+                                                    painter = painterResource(id = R.drawable.exo_ic_speed),
+                                                    contentDescription = "Playback speed",
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
 
-                                    if (state.isFullscreen) {
                                         IconButton(
-                                            onClick = { activePanel = PlayerOverlayPanel.EPISODES },
+                                            onClick = {
+                                                if (!state.isUsingEmbedPlayer) {
+                                                    activePanel = PlayerOverlayPanel.SUBTITLES
+                                                }
+                                            },
+                                            enabled = !state.isUsingEmbedPlayer,
                                             modifier = Modifier
-                                                .size(38.dp)
-                                                .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
-                                                .testTag("player_episodes_button")
+                                                .size(48.dp)
+                                                .tvFocusGlow(shape = CircleShape, focusedScale = 1.12f)
+                                                .testTag("player_subtitle_button")
                                         ) {
+                                            val subOn = !state.isUsingEmbedPlayer &&
+                                                state.selectedSubtitle != null &&
+                                                state.selectedSubtitle?.code != "OFF"
                                             Image(
-                                                painter = painterResource(id = R.drawable.ic_episode),
-                                                contentDescription = "Episodes",
-                                                modifier = Modifier.size(22.dp)
+                                                painter = painterResource(
+                                                    id = if (subOn) R.drawable.exo_ic_subtitle_on else R.drawable.exo_ic_subtitle_off
+                                                ),
+                                                contentDescription = if (state.isUsingEmbedPlayer) "Subtitles off for embed" else "Subtitles and Audio",
+                                                modifier = Modifier.size(22.dp),
+                                                alpha = if (state.isUsingEmbedPlayer) 0.4f else 1f
                                             )
                                         }
 
                                         IconButton(
-                                            onClick = { activePanel = PlayerOverlayPanel.QUALITY_SETTINGS },
+                                            onClick = {
+                                                castStatusBanner = "Casting ${stream.animeTitle} Ep ${stream.episodeNumber} ready"
+                                            },
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
-                                                .testTag("player_quality_button")
+                                                .testTag("player_cast_button")
                                         ) {
                                             Image(
-                                                painter = painterResource(id = R.drawable.ic_settings),
-                                                contentDescription = "Quality settings",
-                                                modifier = Modifier.size(22.dp)
+                                                painter = painterResource(id = R.drawable.ic_cast),
+                                                contentDescription = "Cast",
+                                                modifier = Modifier.size(22.dp),
+                                                colorFilter = ColorFilter.tint(Color.White)
                                             )
+                                        }
+
+                                        if (state.isFullscreen) {
+                                            IconButton(
+                                                onClick = { activePanel = PlayerOverlayPanel.EPISODES },
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
+                                                    .testTag("player_episodes_button")
+                                            ) {
+                                                Image(
+                                                    painter = painterResource(id = R.drawable.ic_episode),
+                                                    contentDescription = "Episodes",
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+
+                                            IconButton(
+                                                onClick = { activePanel = PlayerOverlayPanel.QUALITY_SETTINGS },
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
+                                                    .testTag("player_quality_button")
+                                            ) {
+                                                Image(
+                                                    painter = painterResource(id = R.drawable.ic_settings),
+                                                    contentDescription = "Quality settings",
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1880,18 +2017,20 @@ fun PlayerScreen(
                                             modifier = Modifier.align(Alignment.CenterStart),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            IconButton(
-                                                onClick = viewModel::toggleLock,
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
-                                                    .testTag("player_lock_button")
-                                            ) {
-                                                Image(
-                                                    painter = painterResource(id = R.drawable.ic_unlock),
-                                                    contentDescription = "Lock controls",
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                            if (!isTv) {
+                                                IconButton(
+                                                    onClick = viewModel::toggleLock,
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
+                                                        .testTag("player_lock_button")
+                                                ) {
+                                                    Image(
+                                                        painter = painterResource(id = R.drawable.ic_unlock),
+                                                        contentDescription = "Lock controls",
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
                                             }
                                             IconButton(
                                                 onClick = { showVolumeSlider = !showVolumeSlider },
@@ -1956,6 +2095,7 @@ fun PlayerScreen(
                                                 onClick = viewModel::togglePlayPause,
                                                 modifier = Modifier
                                                     .size(44.dp)
+                                                    .focusRequester(playPauseFocusRequester)
                                                     .tvFocusGlow(shape = CircleShape, focusedScale = 1.16f)
                                                     .testTag("player_play_pause_button")
                                             ) {
@@ -2033,24 +2173,26 @@ fun PlayerScreen(
                                                 )
                                             }
 
-                                            IconButton(
-                                                onClick = viewModel::toggleFullscreen,
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
-                                                    .testTag("player_fullscreen_button")
-                                            ) {
-                                                Image(
-                                                    painter = painterResource(
-                                                        id = if (state.isFullscreen) {
-                                                            R.drawable.exo_ic_fullscreen_exit
-                                                        } else {
-                                                            R.drawable.exo_ic_fullscreen_enter
-                                                        }
-                                                    ),
-                                                    contentDescription = "Toggle fullscreen",
-                                                    modifier = Modifier.size(24.dp)
-                                                )
+                                            if (!isTv) {
+                                                IconButton(
+                                                    onClick = viewModel::toggleFullscreen,
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .tvFocusGlow(shape = CircleShape, focusedScale = 1.15f)
+                                                        .testTag("player_fullscreen_button")
+                                                ) {
+                                                    Image(
+                                                        painter = painterResource(
+                                                            id = if (state.isFullscreen) {
+                                                                R.drawable.exo_ic_fullscreen_exit
+                                                            } else {
+                                                                R.drawable.exo_ic_fullscreen_enter
+                                                            }
+                                                        ),
+                                                        contentDescription = "Toggle fullscreen",
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }

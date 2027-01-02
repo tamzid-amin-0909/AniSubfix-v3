@@ -51,23 +51,30 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import com.example.util.LocalIsTv
+import com.example.util.tvFocusGlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -147,6 +154,7 @@ fun DetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val reduceAnimations = LocalReduceAnimations.current
+    val isTv = LocalIsTv.current
 
     AnimatedContent(
         targetState = state,
@@ -191,6 +199,13 @@ fun DetailScreen(
             var showGifPicker by remember { mutableStateOf(false) }
             var showNameRequiredDialog by remember { mutableStateOf(false) }
             var statusMessage by remember { mutableStateOf<String?>(null) }
+            val playButtonFocusRequester = remember { FocusRequester() }
+            LaunchedEffect(anime.id, isTv) {
+                if (isTv) {
+                    delay(120)
+                    runCatching { playButtonFocusRequester.requestFocus() }
+                }
+            }
             val navigateToDownloads = LocalNavigateToDownloads.current
             val commentsExtras = current.commentsExtras
             val currentAnimeShareCard = remember(anime.id, anime.title, anime.posterKey, anime.type, current.watchProgress?.episodeNumber) {
@@ -423,6 +438,7 @@ fun DetailScreen(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .minimumInteractiveComponentSize()
+                                    .focusProperties { canFocus = !isTv }
                                     .testTag("detail_back_button")
                             ) {
                                 Image(
@@ -432,19 +448,21 @@ fun DetailScreen(
                                 )
                             }
 
-                            IconButton(
-                                onClick = { statusMessage = "Cast ready on local stream server" },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("detail_cast_button")
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_cast),
-                                    contentDescription = "Cast",
-                                    modifier = Modifier.size(24.dp),
-                                    colorFilter = ColorFilter.tint(Color.White)
-                                )
+                            if (!isTv) {
+                                IconButton(
+                                    onClick = { statusMessage = "Cast ready on local stream server" },
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("detail_cast_button")
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_cast),
+                                        contentDescription = "Cast",
+                                        modifier = Modifier.size(24.dp),
+                                        colorFilter = ColorFilter.tint(Color.White)
+                                    )
+                                }
                             }
                         }
                     }
@@ -490,6 +508,7 @@ fun DetailScreen(
                                 modifier = Modifier
                                     .size(42.dp)
                                     .minimumInteractiveComponentSize()
+                                    .tvFocusGlow(shape = CircleShape, focusedScale = 1.1f)
                                     .testTag("detail_bookmark_button")
                             ) {
                                 Image(
@@ -499,30 +518,32 @@ fun DetailScreen(
                                     colorFilter = ColorFilter.tint(if (inWatchlist) AniLabRed else Color.White)
                                 )
                             }
-                            IconButton(
-                                onClick = {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(
-                                            Intent.EXTRA_TEXT,
-                                            "Watch ${anime.title} on AniLab (${anime.rating}★)"
-                                        )
-                                    }
-                                    runCatching {
-                                        context.startActivity(Intent.createChooser(shareIntent, "Share Anime"))
-                                    }
-                                },
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("detail_share_button")
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_share),
-                                    contentDescription = "Share",
-                                    modifier = Modifier.size(22.dp),
-                                    colorFilter = ColorFilter.tint(Color.White)
-                                )
+                            if (!isTv) {
+                                IconButton(
+                                    onClick = {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(
+                                                Intent.EXTRA_TEXT,
+                                                "Watch ${anime.title} on AniLab (${anime.rating}★)"
+                                            )
+                                        }
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(shareIntent, "Share Anime"))
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("detail_share_button")
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_share),
+                                        contentDescription = "Share",
+                                        modifier = Modifier.size(22.dp),
+                                        colorFilter = ColorFilter.tint(Color.White)
+                                    )
+                                }
                             }
                         }
 
@@ -590,6 +611,8 @@ fun DetailScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(40.dp)
+                                    .focusRequester(playButtonFocusRequester)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.04f)
                                     .testTag("detail_watch_button")
                             ) {
                                 Image(
@@ -622,6 +645,7 @@ fun DetailScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(40.dp)
+                                    .tvFocusGlow(shape = RoundedCornerShape(100.dp), focusedScale = 1.04f)
                                     .testTag("detail_download_button")
                             ) {
                                 Image(

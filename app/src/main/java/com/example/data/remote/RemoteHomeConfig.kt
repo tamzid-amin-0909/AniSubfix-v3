@@ -163,7 +163,7 @@ class RemoteHomeConfigRepository(
         if (parsed != null) {
             cachedAniList = now to parsed
         }
-        parsed ?: cachedAniList?.second
+        parsed
     }
 
     suspend fun fetchMalConfig(
@@ -184,7 +184,7 @@ class RemoteHomeConfigRepository(
         if (parsed != null) {
             cachedMal = now to parsed
         }
-        parsed ?: cachedMal?.second
+        parsed
     }
 
     private companion object {

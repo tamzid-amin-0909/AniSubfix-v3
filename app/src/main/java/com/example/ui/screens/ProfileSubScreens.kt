@@ -76,7 +76,9 @@ import com.example.data.remote.comments.SafeGifFilter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
+import com.example.util.LocalIsTv
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -193,11 +195,13 @@ private fun SubScreenTopBar(
             .padding(start = 12.dp, end = 20.dp, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val isTv = LocalIsTv.current
         IconButton(
             onClick = onBack,
             modifier = Modifier
                 .size(44.dp)
                 .minimumInteractiveComponentSize()
+                .focusProperties { canFocus = !isTv }
                 .testTag(backTestTag)
         ) {
             Image(
@@ -1450,11 +1454,13 @@ fun AuthSubScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
+            val isTv = LocalIsTv.current
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .size(44.dp)
+                    .focusProperties { canFocus = !isTv }
                     .testTag("auth_back")
             ) {
                 Image(
@@ -2102,8 +2108,7 @@ fun PlayerSettingsSubScreen(
     onHomeCardScaleChange: (Float) -> Unit = {},
     onShowRatingBadgeChange: (Boolean) -> Unit = {},
     onShowHdBadgeChange: (Boolean) -> Unit = {},
-    onShowHomeCardTitleChange: (Boolean) -> Unit = {},
-    onSaveToGalleryEnabledChange: (Boolean) -> Unit = {}
+    onShowHomeCardTitleChange: (Boolean) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -2395,35 +2400,6 @@ fun PlayerSettingsSubScreen(
                                 checkedTrackColor = AniLabRed
                             ),
                             modifier = Modifier.testTag("settings_show_home_card_title_switch")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "Save Downloads to Gallery",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "Export finished downloads to Movies/AniLab with intro",
-                                fontSize = 11.sp,
-                                color = Color(0xFF9EA2AE)
-                            )
-                        }
-                        Switch(
-                            checked = prefs.saveToGalleryEnabled,
-                            onCheckedChange = onSaveToGalleryEnabledChange,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = AniLabRed
-                            ),
-                            modifier = Modifier.testTag("settings_save_to_gallery_switch")
                         )
                     }
                 }

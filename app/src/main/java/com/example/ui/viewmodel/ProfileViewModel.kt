@@ -250,10 +250,6 @@ class ProfileViewModel(
         viewModelScope.launch { repository.setShowHomeCardTitle(enabled) }
     }
 
-    fun setSaveToGalleryEnabled(enabled: Boolean) {
-        viewModelScope.launch { repository.setSaveToGalleryEnabled(enabled) }
-    }
-
     fun setMalAccessToken(token: String) {
         viewModelScope.launch { repository.setMalAccessToken(token) }
     }

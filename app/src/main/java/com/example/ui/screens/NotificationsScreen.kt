@@ -37,7 +37,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import com.example.util.LocalIsTv
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -93,11 +95,13 @@ fun NotificationsScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val isTv = LocalIsTv.current
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
                         .size(44.dp)
                         .minimumInteractiveComponentSize()
+                        .focusProperties { canFocus = !isTv }
                         .testTag("notifications_back_button")
                 ) {
                     Image(
